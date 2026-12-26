@@ -184,6 +184,7 @@ impl Workspace {
     pub(crate) fn reload_config(&mut self, cx: &mut Context<Self>) -> Vec<String> {
         let mut problems = keymap::load(cx);
         problems.extend(look::load());
+        look::match_window(cx);
         self.refresh_shortcuts();
         self.refresh_settings();
         // Files from the folder that are open in a tab, and have nothing unsaved, follow along.

@@ -1,5 +1,5 @@
 use editor::{keymap, look, session, settings_screen::data_folder, workspace::Workspace};
-use gpui::{App, Bounds, Focusable, WindowBounds, WindowOptions, point, prelude::*, px, size};
+use gpui::{App, Bounds, Focusable, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size};
 use std::path::PathBuf;
 
 fn main() {
@@ -7,6 +7,7 @@ fn main() {
     gpui_platform::application().run(move |cx: &mut App| {
         let mut problems = keymap::load(cx);
         problems.extend(look::load());
+        look::match_window(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let folder = data_folder().join("session");
         let last = session::last_window(&folder)
@@ -16,6 +17,12 @@ fn main() {
         let bounds = last.unwrap_or_else(|| Bounds::centered(None, size(px(1100.), px(760.)), cx));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            // On a Mac the tabs are the title bar, so it's always in the theme's colours.
+            titlebar: Some(TitlebarOptions {
+                title: None,
+                appears_transparent: cfg!(target_os = "macos"),
+                traffic_light_position: cfg!(target_os = "macos").then(|| point(px(12.), px(11.))),
+            }),
             ..Default::default()
         };
         let opening = cx.open_window(options, |window, cx| cx.new(|cx| Workspace::new(window, cx)));

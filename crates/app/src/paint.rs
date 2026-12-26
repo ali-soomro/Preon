@@ -1,7 +1,7 @@
 //! Draws the window. Only the visible lines are read and laid out, whatever the file's size.
 
 use crate::{
-    keymap::{Command, Run},
+    keymap::{self, Command, Run},
     look::look,
     workspace::{Page, Workspace},
 };
@@ -248,7 +248,8 @@ impl Workspace {
 
         let (mut quads, mut lines, mut numbers) = (vec![], vec![], vec![]);
         let mut caret = None;
-        let last = last.min(document.line_count());
+        // No line number or cursor when no file is open.
+        let last = if workspace.nothing_open() { first } else { last.min(document.line_count()) };
         let char_width = char_width(window);
         let visible = if first < last { document.line_start(first)..document.line_end(last - 1) } else { 0..0 };
         let tree = tab.colours.as_ref().and_then(|colours| Some((colours.grammar, colours.tree.as_ref()?)));
@@ -456,7 +457,45 @@ impl Workspace {
         )
     }
 
-    fn render_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
+    /// What to do next, when no files are open.
+    fn render_start(&self, window: &Window, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        if !self.nothing_open() || self.is_starting() || self.goto.is_some() {
+            return None;
+        }
+        let choices = [
+            ("Practice problems", Command::Problems),
+            ("Go to file", Command::Goto),
+            ("Open file", Command::Open),
+            ("Open folder", Command::OpenFolder),
+            ("New file", Command::New),
+        ];
+        let rows = choices.map(|(label, command)| {
+            let keys = window.highest_precedence_binding_for_action(&Run(command)).map(|binding| {
+                let keys: Vec<String> = binding.keystrokes().iter().map(|key| key.inner().unparse(gpui::OperatingSystem::Mac)).collect();
+                keymap::pretty(&keys.join(" "))
+            });
+            div()
+                .flex()
+                .justify_between()
+                .px_3()
+                .py(px(6.))
+                .rounded(px(4.))
+                .cursor_pointer()
+                .hover(|row| row.bg(rgb(look().theme.panel)))
+                .child(div().text_color(rgb(look().theme.text)).child(label))
+                .children(keys)
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    window.focus(&this.focus, cx);
+                    this.run(&Run(command), window, cx);
+                    cx.notify();
+                }))
+        });
+        let list = div().w(px(280.)).flex().flex_col().text_size(px(13.)).children(rows);
+        Some(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(list))
+    }
+
+    fn render_tabs(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let page = |label: &'static str, page: Page, cx: &mut Context<Self>| {
             div()
                 .px_4()
@@ -475,7 +514,8 @@ impl Workspace {
         let shortcuts = self.shortcuts.is_some().then(|| page("Keyboard Shortcuts", Page::Shortcuts, cx));
         let settings = self.settings.is_some().then(|| page("Settings", Page::Settings, cx));
         let problems = self.problems_screen.is_some().then(|| page("Problems", Page::Problems, cx));
-        let files = div().flex().children(self.tabs.iter().enumerate().map(|(index, tab)| {
+        let tabs = if self.nothing_open() { &[] } else { &self.tabs[..] };
+        let files = div().flex().children(tabs.iter().enumerate().map(|(index, tab)| {
             let dot = if tab.document.is_modified() { " ●" } else { "" };
             div()
                 .px_4()
@@ -488,7 +528,17 @@ impl Workspace {
                     }
                 }))
         }));
-        div().flex().bg(rgb(look().theme.panel)).items_center().children(problems).child(files).children(shortcuts).children(settings).child(div().flex_1()).children(self.problems_screen.is_none().then(|| {
+        let mac = cfg!(target_os = "macos");
+        // The rest of the row moves the window, like any title bar.
+        let space = div().flex_1().h(px(36.)).when(mac, |it| {
+            it.on_mouse_down(MouseButton::Left, |event: &MouseDownEvent, window, _| {
+                if event.click_count == 2 { window.titlebar_double_click() } else { window.start_window_move() }
+            })
+        });
+        let bar = div().flex().flex_none().bg(rgb(look().theme.panel)).items_center();
+        // Room for the close, minimise and zoom buttons. Full screen has none.
+        let bar = bar.when(mac && !window.is_fullscreen(), |it| it.pl(px(84.)));
+        bar.children(problems).child(files).children(shortcuts).children(settings).child(space).children(self.problems_screen.is_none().then(|| {
             div().px_4().py_2().child("Problems").on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 this.open_problems();
                 cx.notify();
@@ -510,14 +560,18 @@ impl Workspace {
         };
         let count = |wanted| self.tab().problems.iter().filter(|(severity, _)| *severity == wanted).count();
         let cursors = self.tab().document.selections().len();
-        let mut right = format!("{} errors  {} warnings   ", count(Severity::Error), count(Severity::Warning));
+        // These describe a file, so they're left out when there isn't one on screen.
+        let empty = self.nothing_open() || self.front.is_some();
+        let mut right = if empty { String::new() } else { format!("{} errors  {} warnings   ", count(Severity::Error), count(Severity::Warning)) };
         if let Some(sync) = self.sync_status() {
             right = format!("{sync}   {right}");
         }
         if cursors > 1 {
             right += &format!("{cursors} cursors   ");
         }
-        right += &format!("Line {}, Column {}", position.line + 1, position.utf16 + 1);
+        if !empty {
+            right += &format!("Line {}, Column {}", position.line + 1, position.utf16 + 1);
+        }
         div()
             .flex()
             .justify_between()
@@ -540,6 +594,7 @@ impl Render for Workspace {
             Some(Page::Shortcuts) => "Keyboard Shortcuts".into(),
             Some(Page::Settings) => "Settings".into(),
             Some(Page::Problems) => "Problems".into(),
+            None if self.nothing_open() => "Preon".into(),
             None => self.tab().name(),
         });
         window.set_window_edited(self.tabs.iter().any(|tab| tab.document.is_modified()));
@@ -560,7 +615,7 @@ impl Render for Workspace {
             .track_focus(&self.focus)
             .key_context(if self.find.focus.is_some() && self.rename.is_none() && self.goto.is_none() { "Workspace find" } else { "Workspace" })
             .on_action(cx.listener(|this, run: &Run, window, cx| this.run(run, window, cx)))
-            .child(self.render_tabs(cx))
+            .child(self.render_tabs(window, cx))
             .children(self.render_shortcuts(cx))
             .children(self.render_settings(cx))
             .children(self.render_problems(cx))
@@ -605,6 +660,7 @@ impl Render for Workspace {
                         cx.notify();
                     }))
                     .child(canvas(|_, _, _| (), move |bounds, _, window, cx| Self::paint(&this, bounds, window, cx)).size_full())
+                    .children(self.render_start(window, cx))
                     .children(self.render_popup(cx))
                     .children(self.render_goto(cx)),
             ).children(self.render_find(cx)).children(self.render_tests(cx)))

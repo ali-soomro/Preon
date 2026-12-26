@@ -52,6 +52,8 @@ pub struct Tab {
     /// Where a save is being written right now.
     pub(crate) saving: Option<PathBuf>,
     close_when_saved: bool,
+    /// You made this empty file or typed in it, so it's more than a stand-in for no files.
+    wanted: bool,
     /// Asked to save while a save was running. Only one runs at a time.
     save_again: bool,
 }
@@ -512,6 +514,26 @@ impl Workspace {
         self.tabs.len() == 1 && self.tabs[0].path.is_none() && self.tabs[0].document.is_empty() && !self.tabs[0].document.is_modified()
     }
 
+    /// Whether no files are open. The one empty tab isn't drawn then, but typing goes into it.
+    pub(crate) fn nothing_open(&self) -> bool {
+        self.is_blank() && !self.tabs[0].wanted
+    }
+
+    /// Whether files from the last session may still appear.
+    pub(crate) fn is_starting(&self) -> bool {
+        (self.session.is_none() && !self.session_problem) || self.restoring || !self.arriving.is_empty()
+    }
+
+    fn new_file(&mut self) {
+        if self.nothing_open() {
+            self.front = None;
+            self.close_popups();
+        } else {
+            self.add_tab(None, Document::new(""), None);
+        }
+        self.tab_mut().wanted = true;
+    }
+
     fn current_session(&mut self) -> (Session, Vec<(u64, u64)>, u64) {
         self.snapshots += 1;
         // A tab that's being saved counts as unsaved until that has worked.
@@ -617,6 +639,7 @@ impl Workspace {
             order: None,
             saving: None,
             close_when_saved: false,
+            wanted: false,
             save_again: false,
         };
         // A file replaces the empty tab the window started with.
@@ -984,7 +1007,7 @@ impl Workspace {
         let (language, unit) = self.indentation();
         let document = &mut self.tabs[self.active].document;
         match command {
-            New => return self.add_tab(None, Document::new(""), None),
+            New => return self.new_file(),
             Open => return self.choose_file(window, cx),
             OpenFolder => return self.choose_folder(cx),
             Goto => return self.open_goto("", cx),
@@ -1482,6 +1505,7 @@ impl Workspace {
             return;
         }
         self.edits += 1;
+        self.tabs[index].wanted = true;
         // You're editing again, so don't run the tests later when it would be a surprise.
         self.tests.after_saving = None;
         if let Some((client, path)) = self.client(index) {
@@ -2241,6 +2265,32 @@ mod tests {
     fn list(range: [usize; 2], text: &str) -> serde_json::Value {
         json!([{ "label": text, "textEdit": { "newText": text, "range": {
             "start": { "line": 0, "character": range[0] }, "end": { "line": 0, "character": range[1] } } } }])
+    }
+
+    #[gpui::test]
+    fn closing_the_last_tab_leaves_nothing_open(cx: &mut TestAppContext) {
+        cx.update(|cx| drop(keymap::load(cx)));
+        let (workspace, cx) = cx.add_window_view(Workspace::new);
+        cx.update(|window, cx| window.focus(&workspace.focus_handle(cx), cx));
+        let check = |cx: &mut gpui::VisualTestContext, nothing: bool, tabs: usize| {
+            workspace.read_with(cx, |w, _| assert_eq!((w.nothing_open(), w.tabs.len()), (nothing, tabs)));
+        };
+        check(cx, true, 1);
+        // The first new file uses the empty tab that was there. The second needs its own.
+        cx.simulate_keystrokes("cmd-n");
+        check(cx, false, 1);
+        cx.simulate_keystrokes("cmd-n");
+        check(cx, false, 2);
+        cx.simulate_keystrokes("cmd-w cmd-w");
+        check(cx, true, 1);
+        cx.simulate_keystrokes("cmd-w");
+        check(cx, true, 1);
+        // Typing starts a file, which stays even if you undo it all.
+        cx.simulate_input("a");
+        check(cx, false, 1);
+        workspace.read_with(cx, |w, _| assert_eq!(w.text(), "a"));
+        cx.simulate_keystrokes("cmd-z");
+        check(cx, false, 1);
     }
 
     #[gpui::test]

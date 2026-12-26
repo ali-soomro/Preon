@@ -84,7 +84,7 @@ fn random_editing_undoes_and_redoes_exactly() {
         Motion::LineStart, Motion::LineEnd, Motion::DocumentStart, Motion::DocumentEnd, Motion::Rows(3),
     ];
     for seed in 1..=150u64 {
-        let mut rng = Rng(seed * 0x9E37_79B9_7F4A_7C15);
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         // Longer than one rope chunk, so characters cross chunk edges.
         let original = "fn main() {\n\tlet 漢字 = \"🙂🇬🇧\";\r\n}\n\n".repeat(1 + rng.below(80));
         let mut document = Document::new(&original);
@@ -260,8 +260,9 @@ fn typing_with_very_many_cursors() {
     document.set_selections((0..count).map(|i| Selection { anchor: i * 2, head: i * 2 + 1 }).collect());
     let started = std::time::Instant::now();
     document.insert("bc");
-    // Looking at every edit for every cursor would take many seconds.
-    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+    // Looking at every edit for every cursor would take far longer, even more so without optimisation.
+    let limit = if cfg!(debug_assertions) { 30 } else { 5 };
+    assert!(started.elapsed().as_secs() < limit, "{:?}", started.elapsed());
     assert_eq!(text(&document), "bc\n".repeat(count));
     assert_eq!(document.selections()[count - 1], Selection::cursor(count * 3 - 1));
 }

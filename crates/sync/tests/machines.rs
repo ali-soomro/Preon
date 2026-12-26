@@ -176,7 +176,7 @@ fn random_use(seed: u64) {
     {
         let folder = folder(&format!("random{seed}"));
         let remote = server(&folder);
-        let mut rng = Rng(seed * 0x9E37_79B9_7F4A_7C15);
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut machines: Vec<_> = (0..3).map(|i| Machine::new(&folder, &format!("m{i}"))).collect();
         // The last change to each setting, by anyone who was up to date with it.
         let mut expected = Values::new();

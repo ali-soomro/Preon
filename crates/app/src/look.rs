@@ -289,6 +289,18 @@ pub fn load() -> Vec<String> {
     problems
 }
 
+/// Makes the parts that the system draws, such as dialogs and the window's edge, light or dark
+/// like the theme, whatever the rest of the computer is set to.
+pub fn match_window(cx: &gpui::App) {
+    let light = is_light(look().theme.background);
+    cx.set_window_appearance(Some(if light { gpui::WindowAppearance::Light } else { gpui::WindowAppearance::Dark }));
+}
+
+fn is_light(color: u32) -> bool {
+    let [_, red, green, blue] = color.to_be_bytes().map(u32::from);
+    red * 299 + green * 587 + blue * 114 > 127_500
+}
+
 /// Changes one setting in its file. `None` goes back to the layer below.
 pub fn change(name: &str, value: Option<&Value>, layer: Layer) -> Result<(), String> {
     let path = settings_file(layer);
@@ -334,6 +346,12 @@ mod tests {
     }
 
     /// Text must be readable on every background it's drawn on.
+    #[test]
+    fn themes_are_light_or_dark() {
+        let light = BUILT_IN.map(|name| is_light(built_in(name).unwrap().background));
+        assert_eq!(light, [false, true, false]);
+    }
+
     #[test]
     fn built_in_themes_have_enough_contrast() {
         let light = |color: u32| {
