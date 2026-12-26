@@ -1,0 +1,11 @@
+[package]
+name = "editor-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# No UI, file or network libraries here. Core only knows about text.
+[dependencies]
+# Only "\n" ends a line, which is also how language servers count lines here.
+ropey = { version = "=1.6.1", default-features = false, features = ["simd"] }
+unicode-segmentation = "1.14"

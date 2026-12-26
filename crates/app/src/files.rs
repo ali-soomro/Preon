@@ -1,0 +1,283 @@
+//! Reading and writing files without ever leaving a half-written one behind.
+
+use serde_json::{Value, json};
+use std::{
+    fs::{self, File},
+    io::{self, Write},
+    os::unix::fs::MetadataExt,
+    path::Path,
+    time::{Duration, SystemTime},
+};
+
+/// Identifies a version of a file on disk, to notice when another program changes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    modified: Option<SystemTime>,
+    length: u64,
+    /// Tells apart two files with the same time and length.
+    inode: u64,
+}
+
+impl Stamp {
+    fn of(metadata: &fs::Metadata) -> Self {
+        Stamp { modified: metadata.modified().ok(), length: metadata.len(), inode: metadata.ino() }
+    }
+
+    pub fn to_json(self) -> Value {
+        let since = self.modified.and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok());
+        json!({ "modified": since.map(|time| [time.as_secs(), time.subsec_nanos() as u64]), "length": self.length, "inode": self.inode })
+    }
+
+    pub fn from_json(value: &Value) -> Option<Self> {
+        let time = &value["modified"];
+        let modified = time[0].as_u64().zip(time[1].as_u64()).and_then(|(seconds, nanos)| {
+            SystemTime::UNIX_EPOCH.checked_add(Duration::new(seconds, u32::try_from(nanos).ok().filter(|n| *n < 1_000_000_000)?))
+        });
+        Some(Stamp { modified, length: value["length"].as_u64()?, inode: value["inode"].as_u64()? })
+    }
+}
+
+pub fn stamp(path: &Path) -> Option<Stamp> {
+    fs::metadata(path).ok().map(|metadata| Stamp::of(&metadata))
+}
+
+pub fn read(path: &Path) -> io::Result<(String, Option<Stamp>)> {
+    let stamp = stamp(path);
+    // Showing damaged text would mean damaging the file on the next save, so refuse instead.
+    let text = String::from_utf8(fs::read(path)?)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "it isn't UTF-8 text"))?;
+    Ok((text, stamp))
+}
+
+/// Writes a new file next to the old one, then swaps it in. A crash at any point leaves
+/// either the complete old file or the complete new one.
+///
+/// `expected` is the version it may replace. If another program changed the file since,
+/// nothing is written.
+pub fn write<'a>(path: &Path, expected: Option<Stamp>, parts: impl Iterator<Item = &'a str>) -> io::Result<Stamp> {
+    // Save through a symlink instead of replacing it.
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let folder = target.parent().ok_or_else(|| io::Error::other("no folder to save in"))?;
+    let name = target.file_name().ok_or_else(|| io::Error::other("no file name"))?.to_string_lossy();
+    let existing = fs::metadata(&target).ok();
+    if existing.as_ref().is_some_and(|metadata| metadata.permissions().readonly()) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only"));
+    }
+    let unique = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_nanos());
+    let temporary = folder.join(format!(".{name}.{}-{unique}.tmp", std::process::id()));
+    let mut ours = None;
+    let result = (|| {
+        let mut file = File::options().write(true).create_new(true).open(&temporary)?;
+        for part in parts {
+            file.write_all(part.as_bytes())?;
+        }
+        if let Some(existing) = &existing {
+            file.set_permissions(existing.permissions())?;
+        }
+        file.sync_all()?;
+        // Taken before the swap, so a later change by another program can't be mistaken for ours.
+        let written = Stamp::of(&file.metadata()?);
+        ours = Some(written);
+        replace(&temporary, &target, expected)?;
+        Ok(written)
+    })();
+    if result.is_ok() {
+        // Makes the new name survive a power cut too. Not every drive can do this.
+        let _ = File::open(folder).and_then(|folder| folder.sync_all());
+    }
+    clean_up(&temporary, ours, result)
+}
+
+/// Deletes a file, but only if it's still the expected version.
+pub fn remove(path: &Path, expected: Stamp) -> io::Result<()> {
+    let folder = path.parent().ok_or_else(|| io::Error::other("no folder"))?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let aside = folder.join(format!(".{name}.{}.deleted", std::process::id()));
+    // Move it out of the way first. Then nobody can change it between checking and deleting.
+    fs::rename(path, &aside)?;
+    if stamp(&aside) == Some(expected) {
+        return fs::remove_file(&aside);
+    }
+    match replace(&aside, path, None) {
+        Ok(()) => Err(io::Error::other("another program changed the file")),
+        Err(_) => Err(io::Error::other(format!("another program changed the file. A version of it is in {}", aside.display()))),
+    }
+}
+
+/// Removes the leftover file: the old version after a save, or our own text after a failure.
+/// If it's anything else, another program saved in the middle of ours, so it's kept.
+fn clean_up<T>(leftover: &Path, ours: Option<Stamp>, result: io::Result<T>) -> io::Result<T> {
+    if result.is_err() && ours.is_some() && stamp(leftover).is_some_and(|found| Some(found) != ours) {
+        let message = format!("another program was saving too. Its version is in {}", leftover.display());
+        return Err(io::Error::other(message));
+    }
+    let _ = fs::remove_file(leftover);
+    result
+}
+
+/// Puts `new` at `target`, but only if `target` is still the expected version.
+fn replace(new: &Path, target: &Path, expected: Option<Stamp>) -> io::Result<()> {
+    let conflict = || io::Error::other("another program changed the file. Save again to choose what to keep");
+    let ours = stamp(new);
+    match exchange(new, target, expected.is_some()) {
+        // The old version is now at `new`, so it can be checked with no gap for others to slip into.
+        Ok(()) if expected.is_none() || stamp(new) == expected => Ok(()),
+        Ok(()) => {
+            put_back(new, target, ours)?;
+            Err(conflict())
+        }
+        Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists) => Err(conflict()),
+        // Some drives, such as network ones, can't swap. Check just before replacing instead.
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+            if stamp(target) != expected {
+                return Err(conflict());
+            }
+            fs::rename(new, target)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Undoes a swap: `held` is someone else's version, and `target` has ours, which was `placed`
+/// there. If something newer was saved meanwhile, that's what stays.
+fn put_back(held: &Path, target: &Path, mut placed: Option<Stamp>) -> io::Result<()> {
+    for _ in 0..20 {
+        let holding = stamp(held);
+        exchange(held, target, true)?;
+        // Out comes what was put there, unless someone saved in between. Then that goes back.
+        if stamp(held) == placed {
+            return Ok(());
+        }
+        placed = holding;
+    }
+    Ok(())
+}
+
+/// Swaps two files in one step, or moves `new` to `target` if nothing is there.
+#[cfg(target_os = "macos")]
+fn exchange(new: &Path, target: &Path, swap: bool) -> io::Result<()> {
+    use std::{ffi::{CString, c_char, c_int, c_uint}, os::unix::ffi::OsStrExt};
+    const RENAME_SWAP: c_uint = 2;
+    const RENAME_EXCL: c_uint = 4;
+    unsafe extern "C" {
+        fn renamex_np(from: *const c_char, to: *const c_char, flags: c_uint) -> c_int;
+    }
+    let (new, target) = (CString::new(new.as_os_str().as_bytes())?, CString::new(target.as_os_str().as_bytes())?);
+    // SAFETY: both are valid C strings that outlive the call.
+    let result = unsafe { renamex_np(new.as_ptr(), target.as_ptr(), if swap { RENAME_SWAP } else { RENAME_EXCL }) };
+    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn exchange(_: &Path, _: &Path, _: bool) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    fn folder(name: &str) -> std::path::PathBuf {
+        let folder = std::env::temp_dir().join(format!("editor-files-{}-{name}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    #[test]
+    fn saving_keeps_permissions_and_symlinks() {
+        let folder = folder("keep");
+        let (real, link) = (folder.join("real.sh"), folder.join("link.sh"));
+        fs::write(&real, "old").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o750)).unwrap();
+        symlink(&real, &link).unwrap();
+        let written = write(&link, stamp(&link), ["new ", "漢字"].into_iter()).unwrap();
+        assert_eq!(stamp(&link), Some(written), "our own save must not look like someone else's");
+        assert_eq!(fs::read_to_string(&real).unwrap(), "new 漢字");
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o750);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 2, "a temporary file was left behind");
+    }
+
+    #[test]
+    fn a_change_during_the_save_is_kept() {
+        let path = folder("race").join("a.txt");
+        fs::write(&path, "old").unwrap();
+        let before = stamp(&path);
+        let parts = ["mine"].into_iter().inspect(|_| fs::write(&path, "theirs").unwrap());
+        assert!(write(&path, before, parts).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn replacing_an_unexpected_version_puts_it_back() {
+        let folder = folder("replace");
+        let (new, target) = (folder.join("new"), folder.join("target"));
+        fs::write(&new, "mine").unwrap();
+        fs::write(&target, "theirs").unwrap();
+        for expected in [stamp(&new), None] {
+            assert!(replace(&new, &target, expected).is_err());
+            assert_eq!(fs::read_to_string(&target).unwrap(), "theirs");
+            assert_eq!(fs::read_to_string(&new).unwrap(), "mine");
+        }
+        // Deleted by another program: don't quietly bring it back.
+        let before = stamp(&target);
+        fs::remove_file(&target).unwrap();
+        assert!(replace(&new, &target, before).is_err());
+        replace(&new, &target, None).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "mine");
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn undoing_a_swap_keeps_the_newest_version() {
+        let folder = folder("newest");
+        let (held, target) = (folder.join("held"), folder.join("target"));
+        fs::write(&held, "first").unwrap();
+        fs::write(&target, "ours").unwrap();
+        let ours = stamp(&target);
+        // Someone saves again before it's undone.
+        fs::write(&target, "second, newer").unwrap();
+        put_back(&held, &target, ours).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "second, newer");
+        assert_eq!(fs::read_to_string(&held).unwrap(), "first", "and the other isn't lost");
+    }
+
+    #[test]
+    fn only_the_expected_version_is_deleted() {
+        let path = folder("remove").join("a.json");
+        fs::write(&path, "old").unwrap();
+        let old = stamp(&path).unwrap();
+        fs::write(&path, "newer").unwrap();
+        assert!(remove(&path, old).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "newer");
+        remove(&path, stamp(&path).unwrap()).unwrap();
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn someone_elses_text_is_never_deleted() {
+        let folder = folder("leftover");
+        let (leftover, other) = (folder.join("leftover"), folder.join("other"));
+        fs::write(&leftover, "theirs").unwrap();
+        fs::write(&other, "mine").unwrap();
+        let failed = || Err::<(), _>(io::Error::other("conflict"));
+        let error = clean_up(&leftover, stamp(&other), failed()).unwrap_err();
+        assert!(error.to_string().contains("leftover") && leftover.exists());
+        assert!(clean_up(&leftover, stamp(&leftover), failed()).is_err() && !leftover.exists());
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_old_file() {
+        let folder = folder("fail");
+        let path = folder.join("a.txt");
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+        assert!(write(&path, stamp(&path), ["new"].into_iter()).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        assert!(write(&folder.join("missing/a.txt"), None, ["new"].into_iter()).is_err());
+        fs::write(folder.join("binary"), [0xff, 0xfe]).unwrap();
+        assert!(read(&folder.join("binary")).is_err());
+    }
+}

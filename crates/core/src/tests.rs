@@ -1,0 +1,400 @@
+use super::*;
+
+struct Rng(u64);
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+}
+
+fn text(document: &Document) -> String {
+    document.slice(0..document.len())
+}
+
+/// `|` marks a cursor and `[` `]` a selection.
+fn doc(marked: &str) -> Document {
+    let (mut plain, mut selections, mut open) = (String::new(), vec![], None);
+    for c in marked.chars() {
+        match c {
+            '|' => selections.push(Selection::cursor(plain.len())),
+            '[' => open = Some(plain.len()),
+            ']' => selections.push(Selection { anchor: open.take().unwrap(), head: plain.len() }),
+            c => plain.push(c),
+        }
+    }
+    let mut document = Document::new(&plain);
+    document.set_selections(selections);
+    document
+}
+
+fn show(document: &Document) -> String {
+    let mut out = text(document);
+    for s in document.selections().iter().rev() {
+        if s.is_empty() {
+            out.insert(s.head, '|');
+        } else {
+            out.insert(s.range().end, ']');
+            out.insert(s.range().start, '[');
+        }
+    }
+    out
+}
+
+fn check(document: &Document) {
+    let selections = document.selections();
+    assert!(!selections.is_empty());
+    let text = text(document);
+    for s in selections {
+        assert!(text.is_char_boundary(s.anchor) && text.is_char_boundary(s.head));
+    }
+    for pair in selections.windows(2) {
+        assert!(pair[0].range().end <= pair[1].range().start, "{selections:?}");
+        assert_ne!(pair[0], pair[1]);
+    }
+}
+
+/// Replays changes the way a language server would, using UTF-16 positions.
+fn replay(server: &mut String, changes: Vec<Change>) {
+    for change in changes {
+        let offset = |p: Position| {
+            let start: usize = server.split_inclusive('\n').take(p.line).map(str::len).sum();
+            let (mut units, mut at) = (0, start);
+            for c in server[start..].chars() {
+                if units >= p.utf16 {
+                    break;
+                }
+                units += c.len_utf16();
+                at += c.len_utf8();
+            }
+            at
+        };
+        let range = offset(change.start)..offset(change.end);
+        server.replace_range(range, &change.text);
+    }
+}
+
+#[test]
+fn random_editing_undoes_and_redoes_exactly() {
+    let pieces = ["a", " ", "\n", "é", "漢", "🙂", "🇬🇧", "\r\n", "word word", "e\u{301}", "(x)"];
+    let motions = [
+        Motion::Left, Motion::Right, Motion::Up, Motion::Down, Motion::WordLeft, Motion::WordRight,
+        Motion::LineStart, Motion::LineEnd, Motion::DocumentStart, Motion::DocumentEnd, Motion::Rows(3),
+    ];
+    for seed in 1..=150u64 {
+        let mut rng = Rng(seed * 0x9E37_79B9_7F4A_7C15);
+        // Longer than one rope chunk, so characters cross chunk edges.
+        let original = "fn main() {\n\tlet 漢字 = \"🙂🇬🇧\";\r\n}\n\n".repeat(1 + rng.below(80));
+        let mut document = Document::new(&original);
+        let mut server = original.clone();
+        for _ in 0..200 {
+            match rng.below(15) {
+                13 => document.backspace("    "),
+                14 => { document.type_aligned([")", "}", ":"][rng.below(3)], [Indent::Python, Indent::Braces][rng.below(2)]); }
+                12 => document.move_lines(rng.below(2) == 0),
+                0..=3 => document.insert(pieces[rng.below(pieces.len())]),
+                4 => document.newline_as([Indent::Keep, Indent::Python, Indent::Braces][rng.below(3)], "    "),
+                5 => document.delete(motions[rng.below(6)]),
+                6 => document.add_cursor(rng.below(2) == 0),
+                7 => document.select_next(),
+                8 => { document.undo(); }
+                9 => { document.redo(); }
+                10 => {
+                    let at = rng.below(document.len() + 1);
+                    let to = rng.below(document.len() + 1);
+                    document.set_selections(vec![Selection { anchor: at, head: at }, Selection { anchor: to, head: (to + 9).min(document.len()) }]);
+                }
+                _ => document.move_all(motions[rng.below(motions.len())], rng.below(2) == 0),
+            }
+            check(&document);
+            replay(&mut server, document.take_changes());
+            assert_eq!(server, text(&document), "language server went out of step");
+        }
+        let last = text(&document);
+        while document.undo() { check(&document); }
+        assert_eq!(text(&document), original);
+        assert!(!document.is_modified());
+        while document.redo() { check(&document); }
+        // Anything already undone during the run comes back too, so compare only if none was.
+        if document.undo.len() == 0 { assert_eq!(text(&document), last); }
+        replay(&mut server, document.take_changes());
+        assert_eq!(server, text(&document));
+    }
+}
+
+#[test]
+fn redo_restores_the_text() {
+    let mut document = doc("one| two");
+    document.insert("!");
+    document.newline();
+    document.insert("x");
+    let end = show(&document);
+    while document.undo() {}
+    assert_eq!(show(&document), "one| two");
+    while document.redo() {}
+    assert_eq!(show(&document), end);
+}
+
+#[test]
+fn typing_is_one_undo_step_until_the_cursor_moves() {
+    let mut document = doc("|");
+    for c in ["a", "b", "c"] { document.insert(c); }
+    document.move_all(Motion::Left, false);
+    document.insert("X");
+    assert_eq!(show(&document), "abX|c");
+    document.undo();
+    assert_eq!(show(&document), "ab|c");
+    document.undo();
+    assert_eq!(show(&document), "|");
+}
+
+#[test]
+fn several_cursors() {
+    let mut document = doc("|foo bar foo\nfoo");
+    document.select_next();
+    assert_eq!(show(&document), "[foo] bar foo\nfoo");
+    document.select_next();
+    document.select_next();
+    document.insert("x");
+    assert_eq!(show(&document), "x| bar x|\nx|");
+    document.delete(Motion::Left);
+    assert_eq!(show(&document), "| bar |\n|");
+    document.undo();
+    document.undo();
+    assert_eq!(show(&document), "[foo] bar [foo]\n[foo]");
+    document.paste("1\n2\n3");
+    assert_eq!(show(&document), "1| bar 2|\n3|");
+}
+
+#[test]
+fn cursors_that_meet_become_one() {
+    let mut document = doc("a|b|c");
+    document.delete(Motion::Left);
+    assert_eq!(show(&document), "|c");
+}
+
+#[test]
+fn moving() {
+    let mut document = doc("  let x|_1 = 🇬🇧e\u{301};");
+    document.move_all(Motion::WordRight, false);
+    assert_eq!(show(&document), "  let x_1| = 🇬🇧e\u{301};");
+    document.move_all(Motion::WordLeft, true);
+    assert_eq!(document.slice(document.selections()[0].range()), "x_1");
+    document.move_all(Motion::LineStart, false);
+    assert_eq!(document.selections()[0].head, 2);
+    document.move_all(Motion::LineStart, false);
+    assert_eq!(document.selections()[0].head, 0);
+    document.move_all(Motion::LineEnd, false);
+    for expected in ["🇬🇧e\u{301}|;", "🇬🇧|e\u{301};", "|🇬🇧e\u{301};"] {
+        document.move_all(Motion::Left, false);
+        assert!(show(&document).ends_with(expected), "{}", show(&document));
+    }
+}
+
+#[test]
+fn up_and_down_remember_the_column() {
+    let mut document = doc("abcdef|\nab\nabcdef");
+    document.move_all(Motion::Down, false);
+    assert_eq!(show(&document), "abcdef\nab|\nabcdef");
+    document.move_all(Motion::Down, false);
+    assert_eq!(show(&document), "abcdef\nab\nabcdef|");
+}
+
+#[test]
+fn newline_keeps_indentation_and_line_endings() {
+    let mut document = doc("a\r\n    b|");
+    document.newline();
+    assert_eq!(show(&document), "a\r\n    b\r\n    |");
+    let mut document = doc("a|\r\nb");
+    document.newline();
+    assert_eq!(show(&document), "a\r\n|\r\nb");
+}
+
+#[test]
+fn undo_during_a_save_is_still_unsaved() {
+    let mut document = doc("|A");
+    document.insert("B");
+    let saving = document.begin_save();
+    document.undo();
+    document.mark_saved(saving);
+    assert!(document.is_modified(), "the file has BA, but the screen shows A");
+    document.redo();
+    assert!(!document.is_modified());
+    document.insert("C");
+    document.undo();
+    assert!(!document.is_modified());
+}
+
+#[test]
+fn modified_state_follows_saves_and_undo() {
+    let mut document = doc("|");
+    assert!(!document.is_modified());
+    document.insert("a");
+    let saved = document.begin_save();
+    document.mark_saved(saved);
+    document.insert("b");
+    assert!(document.is_modified());
+    document.undo();
+    assert!(!document.is_modified(), "typing after a save must be its own undo step");
+    document.undo();
+    assert!(document.is_modified());
+    document.insert("c");
+    assert!(document.is_modified(), "same undo depth as the save, but different text");
+}
+
+#[test]
+fn positions_use_utf16() {
+    let document = Document::new("a🙂b\r\nc");
+    assert_eq!(document.position(5), Position { line: 0, utf16: 3 });
+    assert_eq!(document.offset(Position { line: 0, utf16: 3 }), 5);
+    assert_eq!(document.offset(Position { line: 0, utf16: 99 }), 6);
+    assert_eq!(document.offset(Position { line: 9, utf16: 0 }), 9);
+}
+
+#[test]
+fn typing_with_very_many_cursors() {
+    let count = 100_000;
+    let mut document = Document::new(&"a\n".repeat(count));
+    document.set_selections((0..count).map(|i| Selection { anchor: i * 2, head: i * 2 + 1 }).collect());
+    let started = std::time::Instant::now();
+    document.insert("bc");
+    // Looking at every edit for every cursor would take many seconds.
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+    assert_eq!(text(&document), "bc\n".repeat(count));
+    assert_eq!(document.selections()[count - 1], Selection::cursor(count * 3 - 1));
+}
+
+#[test]
+fn moving_lines() {
+    let mut document = doc("one\nt|wo\nthree");
+    document.move_lines(false);
+    assert_eq!(show(&document), "t|wo\none\nthree");
+    document.move_lines(false);
+    assert_eq!(show(&document), "t|wo\none\nthree", "already at the top");
+    document.move_lines(true);
+    document.move_lines(true);
+    assert_eq!(show(&document), "one\nthree\nt|wo");
+    document.move_lines(true);
+    assert_eq!(show(&document), "one\nthree\nt|wo", "already at the bottom");
+    document.undo();
+    assert_eq!(show(&document), "one\nt|wo\nthree");
+    // Several lines, several cursors, Windows line endings and other alphabets.
+    let mut document = doc("a\r\n[b\r\nc]\r\n漢\r\ne|\r\nf");
+    document.move_lines(true);
+    assert_eq!(show(&document), "a\r\n漢\r\n[b\r\nc]\r\nf\r\ne|");
+    document.move_lines(false);
+    assert_eq!(show(&document), "a\r\n[b\r\nc]\r\n漢\r\ne|\r\nf");
+}
+
+/// Types into a document as the editor does. `⏎` is Enter and `⌫` is Backspace.
+fn typing(start: &str, keys: &str, language: Indent) -> String {
+    let mut document = doc(start);
+    for key in keys.chars() {
+        match key {
+            '⏎' => document.newline_as(language, "    "),
+            '⌫' => document.backspace("    "),
+            key => {
+                let key = key.to_string();
+                if !document.type_aligned(&key, language) {
+                    document.insert(&key);
+                }
+            }
+        }
+    }
+    show(&document)
+}
+
+#[test]
+fn python_indents_itself() {
+    let solution = "def two_sum(numbers, target):⏎seen = {}⏎for i, n in enumerate(numbers):⏎if target - n in seen:  # found⏎return [seen[target - n], i]⏎seen[n] = i⏎⌫return []⏎⏎x = 1";
+    assert_eq!(typing("|", solution, Indent::Python),
+        "def two_sum(numbers, target):\n    seen = {}\n    for i, n in enumerate(numbers):\n        if target - n in seen:  # found\n            return [seen[target - n], i]\n        seen[n] = i\n    return []\n\nx = 1|");
+    let branches = "while a:⏎if b:⏎x = 1⏎elif c:⏎x = 2⏎else:⏎try:⏎x()⏎except E:⏎break⏎finally:⏎y()";
+    assert_eq!(typing("|", branches, Indent::Python),
+        "while a:\n    if b:\n        x = 1\n    elif c:\n        x = 2\n    else:\n        try:\n            x()\n        except E:\n            break\n        finally:\n            y()|");
+    for (keys, expected) in [
+        ("x = [⏎1,⏎2,⏎]", "x = [\n    1,\n    2,\n]|"),
+        ("f(a, {'b':⏎", "f(a, {'b':\n|"),
+        ("x = 'a:'⏎y", "x = 'a:'\ny|"),
+        ("# note:⏎y", "# note:\ny|"),
+        ("returned = 1⏎y", "returned = 1\ny|"),
+        ("if a:⏎x = b if c else d⏎y", "if a:\n    x = b if c else d\n    y|"),
+        ("if a:⏎return (1 +⏎", "if a:\n    return (1 +\n    |"),
+    ] {
+        assert_eq!(typing("|", keys, Indent::Python), expected, "{keys}");
+    }
+    assert_eq!(typing("f(|)", "⏎1", Indent::Python), "f(\n    1|\n)");
+    assert_eq!(typing("  |  |", "⏎", Indent::Python).matches('|').count(), 2, "two cursors on a blank line");
+}
+
+#[test]
+fn braces_indent_themselves() {
+    let code = "int f(int a) {⏎if (a) { // {⏎return 1;⏎}⏎switch (a) {⏎case 1:⏎x();⏎}⏎}⏎int b;";
+    assert_eq!(typing("|", code, Indent::Braces),
+        "int f(int a) {\n    if (a) { // {\n        return 1;\n    }\n    switch (a) {\n        case 1:\n            x();\n    }\n}\nint b;|");
+    assert_eq!(typing("  void f() {|}", "⏎x;", Indent::Braces), "  void f() {\n      x;|\n  }");
+    assert_eq!(typing("a\r\nf() {|\r\n", "⏎", Indent::Braces), "a\r\nf() {\r\n    |\r\n");
+}
+
+#[test]
+fn text_isnt_mistaken_for_code() {
+    // In strings and comments that go on over several lines, spaces are yours.
+    let string = "x = \"\"\"\n    (\n        |\n\"\"\"";
+    assert_eq!(typing(string, ")", Indent::Python), string.replace('|', ")|"));
+    assert_eq!(typing("x = \"\"\"\nnote:|\n\"\"\"", "⏎", Indent::Python), "x = \"\"\"\nnote:\n|\n\"\"\"");
+    assert_eq!(typing("/* if (\n   {|\n*/", "⏎", Indent::Braces), "/* if (\n   {\n   |\n*/");
+    assert_eq!(typing("void f() { /* note */|", "⏎", Indent::Braces), "void f() { /* note */\n    |");
+    assert_eq!(typing("int a = 1'000; if (x) {|", "⏎", Indent::Braces), "int a = 1'000; if (x) {\n    |");
+    let raw = "auto s = R\"tag(\n    (\n        |\n)tag\";";
+    assert_eq!(typing(raw, ")", Indent::Braces), raw.replace('|', ")|"));
+    assert_eq!(typing("auto s = R\"(\n)x\n)\"; f() {|", "⏎", Indent::Braces), "auto s = R\"(\n)x\n)\"; f() {\n    |");
+    assert_eq!(typing("x = \"\"\"\n        |\n\"\"\"", "⏎", Indent::Python), "x = \"\"\"\n        \n        |\n\"\"\"");
+    assert_eq!(typing("void f() {\n    use(0xFF'FFFF);\n    |", "}", Indent::Braces), "void f() {\n    use(0xFF'FFFF);\n}|");
+    assert_eq!(typing("void f() {\n    use(L'(');\n    |", "}", Indent::Braces), "void f() {\n    use(L'(');\n}|");
+    // Brackets in them don't count when looking for the one to line up with.
+    assert_eq!(typing("f(\n    \"\"\"1) one\n    2) two\"\"\",\n    |", ")", Indent::Python), "f(\n    \"\"\"1) one\n    2) two\"\"\",\n)|");
+    assert_eq!(typing("def f():\n    \"\"\"What it does:\"\"\"|", "⏎", Indent::Python), "def f():\n    \"\"\"What it does:\"\"\"\n    |");
+    assert_eq!(typing("elif a == \"b|", ":", Indent::Python), "elif a == \"b:|");
+}
+
+#[test]
+fn else_finds_the_block_that_still_needs_one() {
+    let nested = "if a:\n    if b:\n        x\n    else:\n        y\n        |";
+    assert_eq!(typing(nested, "else:", Indent::Python), "if a:\n    if b:\n        x\n    else:\n        y\nelse:|");
+    let tried = "try:\n    if a:\n        x\n    else:\n        y\n        |";
+    assert_eq!(typing(tried, "except:", Indent::Python), "try:\n    if a:\n        x\n    else:\n        y\nexcept:|");
+    let all = "try:\n    x\nexcept E:\n    y\nelse:\n    z\n    |";
+    assert_eq!(typing(all, "finally:", Indent::Python), "try:\n    x\nexcept E:\n    y\nelse:\n    z\nfinally:|");
+    let between = "if a:\n    if b:\n        x\n    y()\n    |";
+    assert_eq!(typing(between, "else:", Indent::Python), "if a:\n    if b:\n        x\n    y()\nelse:|");
+    let done = "if a:\n    if b:\n        x\n    if c:\n        y\n    else:\n        z\n        |";
+    assert_eq!(typing(done, "else:", Indent::Python), "if a:\n    if b:\n        x\n    if c:\n        y\n    else:\n        z\nelse:|");
+    let long = "if f(\n    a,\n):\n    x\n    |";
+    assert_eq!(typing(long, "else:", Indent::Python), "if f(\n    a,\n):\n    x\nelse:|");
+    let twice = "if a:\n    x\nelse:\n    y\nif b:\n    z\n    |";
+    assert_eq!(typing(twice, "else:", Indent::Python), "if a:\n    x\nelse:\n    y\nif b:\n    z\nelse:|");
+}
+
+#[test]
+fn several_cursors_line_up_too() {
+    assert_eq!(typing("f() {\n    |\n\ng() {\n    |", "}", Indent::Braces), "f() {\n}|\n\ng() {\n}|");
+    assert_eq!(typing("if a:\n    x\n    |\nif b:\n    y\n    |", "else:", Indent::Python), "if a:\n    x\nelse:|\nif b:\n    y\nelse:|");
+    // One of them has nothing to line up with.
+    assert_eq!(typing("    |\ng() {\n    |", "}", Indent::Braces), "    }|\ng() {\n}|");
+}
+
+#[test]
+fn indentation_details() {
+    assert_eq!(typing("        |x", "⌫", Indent::Python), "    |x");
+    assert_eq!(typing("      |x", "⌫⌫", Indent::Python), "|x");
+    assert_eq!(typing("    a |", "⌫", Indent::Python), "    a|");
+    assert_eq!(typing("    |", "⏎", Indent::Python), "\n    |", "no spaces are left behind");
+    assert_eq!(typing("note:|", "⏎", Indent::Keep), "note:\n|");
+    assert_eq!(typing("if a:|\nif b:|", "⏎x", Indent::Python), "if a:\n    x|\nif b:\n    x|");
+    let mut document = doc("if a:|");
+    document.newline_as(Indent::Python, "    ");
+    document.undo();
+    assert_eq!(show(&document), "if a:|");
+}

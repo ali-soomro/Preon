@@ -1,0 +1,293 @@
+//! Running tests with one key, and the panel that shows the results.
+
+use crate::{languages, look::look, paint::*, workspace::*};
+use editor_core::{Motion, Position};
+use editor_runner::{Event, Run, Status, TestResult, Tools, can_run};
+use futures::{StreamExt, channel::mpsc};
+use gpui::{Context, MouseButton, ScrollHandle, Window, div, prelude::*, px, rgb};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+/// How long one test may take.
+const LIMIT: Duration = Duration::from_secs(10);
+
+#[derive(Default)]
+pub(crate) struct Tests {
+    pub(crate) open: bool,
+    /// Dropping this stops the run.
+    run: Option<Run>,
+    /// Tells apart results of this run from those of an earlier one.
+    number: u64,
+    /// Failures first.
+    pub(crate) results: Vec<TestResult>,
+    file: PathBuf,
+    progress: String,
+    note: String,
+    started: Option<Instant>,
+    took: Duration,
+    selected: Option<usize>,
+    scroll: ScrollHandle,
+    /// Run this as soon as everything is saved.
+    pub(crate) after_saving: Option<PathBuf>,
+}
+
+fn tools(file: &Path) -> Tools {
+    // A project's own Python comes first, because it has the project's packages.
+    let own = file.ancestors().skip(1).flat_map(|folder| {
+        [".venv", "venv"].map(|name| folder.join(name).join("bin/python"))
+    });
+    Tools {
+        python: own.into_iter().find(|python| python.is_file()).or_else(|| languages::find("python3")),
+        c: languages::find("clang"),
+        cpp: languages::find("clang++"),
+        search_path: languages::search_path(),
+        limit: LIMIT,
+    }
+}
+
+impl Workspace {
+    /// Saves everything, then runs the tests that belong to the current file.
+    pub(crate) fn run_tests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.tab().path.clone() else {
+            self.message = "Save this file first, so it can be run".into();
+            return;
+        };
+        if !can_run(&path) {
+            self.message = "Only Python, C and C++ files can be run so far".into();
+            return;
+        }
+        self.renew_tests();
+        self.tests.after_saving = Some(path);
+        for index in 0..self.tabs.len() {
+            if self.tabs[index].path.is_some() && self.tabs[index].document.is_modified() {
+                self.save(index, window, cx);
+            }
+        }
+        self.run_if_saved(cx);
+    }
+
+    /// Called whenever a save has finished.
+    pub(crate) fn run_if_saved(&mut self, cx: &mut Context<Self>) {
+        if self.tabs.iter().any(|tab| tab.saving.is_some() || (tab.path.is_some() && tab.document.is_modified())) {
+            return;
+        }
+        let Some(file) = self.tests.after_saving.take() else { return };
+        let (send, mut events) = mpsc::unbounded();
+        let tests = &mut self.tests;
+        tests.number += 1;
+        tests.open = true;
+        tests.results.clear();
+        tests.note.clear();
+        tests.selected = None;
+        tests.progress = "Starting".into();
+        tests.started = Some(Instant::now());
+        tests.file = file.clone();
+        let number = tests.number;
+        // Replacing the old run stops it.
+        tests.run = Some(Run::start(file, tools, move |event| {
+            let _ = send.unbounded_send(event);
+        }));
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = events.next().await {
+                let current = this.update(cx, |this, cx| {
+                    let current = this.tests.number == number;
+                    if current {
+                        this.test_event(event);
+                        cx.notify();
+                    }
+                    current
+                });
+                if !current.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn test_event(&mut self, event: Event) {
+        let tests = &mut self.tests;
+        match event {
+            Event::File(file) => tests.file = file,
+            Event::Progress(what) => tests.progress = what,
+            Event::Result(result) => {
+                let failed = result.status == Status::Failed;
+                let failures = tests.results.iter().filter(|result| result.status == Status::Failed).count();
+                tests.results.insert(if failed { failures } else { tests.results.len() }, result);
+            }
+            Event::Finished(note) => {
+                tests.run = None;
+                tests.note = note;
+                tests.took = tests.started.take().map_or(Duration::ZERO, |started| started.elapsed());
+                // Something is written in the note if not everything was run.
+                if tests.note.is_empty() {
+                    let (file, results) = (tests.file.clone(), tests.results.clone());
+                    self.check_solved(&file, &results);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn stop_tests(&mut self) {
+        self.tests.after_saving = None;
+        match &self.tests.run {
+            Some(run) => run.stop(),
+            None => self.message = "Nothing is running".into(),
+        }
+    }
+
+    pub(crate) fn next_failure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let failures = self.tests.results.iter().filter(|result| result.status == Status::Failed).count();
+        if failures == 0 {
+            self.message = "No failed tests".into();
+            return;
+        }
+        let next = self.tests.selected.map_or(0, |selected| (selected + 1) % failures);
+        self.show_result(next, window, cx);
+    }
+
+    fn show_result(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(result) = self.tests.results.get(index) else { return };
+        self.tests.selected = Some(index);
+        self.tests.open = true;
+        self.tests.scroll.scroll_to_item(index);
+        if let Some((path, line)) = result.place.clone() {
+            let position = Position { line: line.saturating_sub(1), utf16: 0 };
+            self.open_then(path, Then::GoTo(position, Some(Motion::LineStart)), window, cx);
+        }
+        cx.notify();
+    }
+
+    /// For tests and the status line: "2 passed, 1 failed".
+    pub fn test_summary(&self) -> String {
+        let count = |status| self.tests.results.iter().filter(|result| result.status == status).count();
+        let (passed, failed, skipped) = (count(Status::Passed), count(Status::Failed), count(Status::Skipped));
+        let mut parts = vec![];
+        if failed > 0 {
+            parts.push(format!("{failed} failed"));
+        }
+        if passed > 0 || failed == 0 {
+            parts.push(format!("{passed} passed"));
+        }
+        if skipped > 0 {
+            parts.push(format!("{skipped} skipped"));
+        }
+        parts.join(", ")
+    }
+    pub fn tests_running(&self) -> bool {
+        self.tests.run.is_some() || self.tests.after_saving.is_some()
+    }
+    pub fn is_panel_open(&self) -> bool {
+        self.tests.open
+    }
+    pub fn test_results(&self) -> &[TestResult] {
+        &self.tests.results
+    }
+
+    pub(crate) fn render_tests(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let tests = &self.tests;
+        if !tests.open {
+            return None;
+        }
+        let failed = tests.results.iter().any(|result| result.status == Status::Failed);
+        let running = tests.run.is_some();
+        let tint = if failed { look().theme.failed } else if running || tests.results.is_empty() { look().theme.text } else { look().theme.passed };
+        let summary = match (running, tests.results.is_empty()) {
+            (true, true) => format!("{}…", tests.progress),
+            (true, false) => format!("{}  ·  running {}", self.test_summary(), tests.progress),
+            (false, _) => format!("{}  ·  {:.2} s", self.test_summary(), tests.took.as_secs_f64()),
+        };
+        let action = |label: String, cx: &mut Context<Self>, act: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            button(label, false).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                act(this, window, cx);
+                cx.notify();
+            }))
+        };
+        let header = div()
+            .flex()
+            .gap_4()
+            .items_center()
+            .px_4()
+            .py_1()
+            .child(div().text_color(rgb(tint)).child(summary))
+            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(format!(
+                "{}   {}",
+                tests.file.file_name().unwrap_or_default().to_string_lossy(),
+                tests.note
+            )))
+            .child(if running {
+                action("Stop".into(), cx, |this, _, _| this.stop_tests())
+            } else {
+                action("Run again".into(), cx, |this, _, cx| {
+                    // The same file, even if you've since moved to another one.
+                    this.tests.after_saving = Some(this.tests.file.clone());
+                    this.save_all_then_run(cx);
+                })
+            })
+            .child(action("Hide  `".into(), cx, |this, _, _| this.tests.open = false));
+
+        let rows = tests.results.iter().enumerate().map(|(index, result)| {
+            let (mark, tint) = match result.status {
+                Status::Passed => ("✓", look().theme.passed),
+                Status::Failed => ("✗", look().theme.failed),
+                Status::Skipped => ("–", look().theme.dim),
+            };
+            let place = result.place.as_ref().map(|(path, line)| {
+                format!("{}:{line}", path.file_name().unwrap_or_default().to_string_lossy())
+            });
+            let detail = |text: String, tint: u32| div().pl(px(22.)).text_color(rgb(tint)).child(text);
+            let mut row = div()
+                .flex()
+                .flex_col()
+                .px_4()
+                .py(px(2.))
+                .when(tests.selected == Some(index), |row| row.bg(rgb(look().theme.selected)))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| this.show_result(index, window, cx)))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(div().w(px(14.)).text_color(rgb(tint)).child(mark))
+                        .child(div().text_color(rgb(look().theme.text)).child(result.name.clone()))
+                        .child(place.unwrap_or_default())
+                        .child(format!("{:.0} ms", result.millis)),
+                );
+            if result.status == Status::Passed && tests.selected != Some(index) {
+                return row;
+            }
+            row = row.children(result.message.lines().take(8).map(|line| detail(clip(line), tint)));
+            if let Some((left, right)) = &result.sides {
+                row = row.child(detail(format!("left:   {}", clip(left)), look().theme.text)).child(detail(format!("right:  {}", clip(right)), look().theme.text));
+            }
+            if !result.output.is_empty() {
+                let lines = result.output.lines();
+                let more = lines.clone().count().saturating_sub(MAX_LINES);
+                row = row.child(detail("printed:".into(), look().theme.dim)).children(lines.take(MAX_LINES).map(|line| detail(clip(line), look().theme.dim)));
+                if more > 0 {
+                    row = row.child(detail(format!("… and {more} more lines"), look().theme.dim));
+                }
+            }
+            row
+        });
+        let list = div().id("tests").flex_1().min_h_0().overflow_y_scroll().track_scroll(&tests.scroll).children(rows);
+        Some(div().flex().flex_col().h(px(230.)).bg(rgb(look().theme.panel)).border_t_1().border_color(rgb(look().theme.selected)).child(header).child(list))
+    }
+
+    fn save_all_then_run(&mut self, cx: &mut Context<Self>) {
+        if self.tabs.iter().any(|tab| tab.path.is_some() && tab.document.is_modified()) {
+            self.tests.after_saving = None;
+            self.message = "Save your changes first, or use the shortcut to do both".into();
+            return;
+        }
+        self.run_if_saved(cx);
+    }
+}
+
+const MAX_LINES: usize = 30;
+
+/// Very long lines would be slow to draw and impossible to read.
+fn clip(line: &str) -> String {
+    if line.chars().count() > 300 { line.chars().take(300).chain(['…']).collect() } else { line.replace('\n', "⏎") }
+}

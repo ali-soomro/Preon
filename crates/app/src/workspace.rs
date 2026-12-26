@@ -1,0 +1,2364 @@
+//! The window's state: open files, commands, and conversations with language servers.
+
+use crate::{
+    files::{self, Stamp},
+    goto::Goto,
+    keymap::{self, Command, Run},
+    languages::{self, Language},
+    look::look,
+    problems::ProblemsScreen,
+    search::{MAX_MATCHES, Matches, Search},
+    session::{SavedTab, Session, Store},
+    settings_screen::{SettingsScreen, SyncStatus},
+    shortcuts_screen::Shortcuts,
+    tests_panel::Tests,
+};
+use editor_core::{Change, Document, Edit, Indent as Indentation, Motion, Position, Selection};
+use editor_lsp::{self as lsp, Client, Completion, Event, Severity, TextEdit};
+use editor_syntax::{Grammar, SyntaxTree, follow};
+use futures::{StreamExt, channel::mpsc};
+use gpui::{
+    App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable,
+    PathPromptOptions, Pixels, Point, PromptLevel, UTF16Selection, Window, prelude::*,
+};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+    ops::Range,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+/// Language servers get slow and use a lot of memory above this size.
+const MAX_SERVER_BYTES: usize = 20_000_000;
+
+pub struct Tab {
+    pub(crate) id: u64,
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) document: Document,
+    /// In pixels. `f64`, because `f32` can't address every pixel of a huge file.
+    pub(crate) scroll: (f64, f64),
+    /// Scroll the cursor into view when next drawn.
+    pub(crate) reveal: bool,
+    /// One for each of `document.marks()`.
+    pub(crate) problems: Vec<(Severity, String)>,
+    pub(crate) colours: Option<Colours>,
+    server: Option<ServerKey>,
+    /// The file on disk as we last read or wrote it.
+    pub(crate) disk: Option<Stamp>,
+    /// Its place among the tabs of the last session.
+    order: Option<usize>,
+    /// Where a save is being written right now.
+    pub(crate) saving: Option<PathBuf>,
+    close_when_saved: bool,
+    /// Asked to save while a save was running. Only one runs at a time.
+    save_again: bool,
+}
+
+impl Tab {
+    pub fn name(&self) -> String {
+        let name = self.path.as_ref().and_then(|path| path.file_name());
+        name.map_or("untitled".into(), |name| name.to_string_lossy().into_owned())
+    }
+    fn text(&self) -> String {
+        self.document.slice(0..self.document.len())
+    }
+}
+
+/// A file's syntax tree. After an edit, the old tree is shifted to fit and stays in use until
+/// the background parse is done.
+pub(crate) struct Colours {
+    /// Tells a parse for these colours from one for colours they replaced.
+    id: u64,
+    pub(crate) grammar: &'static Grammar,
+    pub(crate) tree: Option<SyntaxTree>,
+    /// Edits made since the running parse started, if one is running.
+    parsing: Option<Vec<Change>>,
+    outdated: bool,
+}
+
+/// The find bar. It keeps its contents while closed, so find next still works.
+pub(crate) struct Find {
+    pub(crate) open: bool,
+    pub(crate) replacing: bool,
+    /// Which box has the keyboard: 0 for find, 1 for replace, `None` for the editor.
+    pub(crate) focus: Option<usize>,
+    pub(crate) boxes: [Document; 2],
+    pub(crate) options: Search,
+    pub(crate) matches: Matches,
+    pub(crate) error: Option<String>,
+    /// What `matches` describes, and what's being searched right now.
+    found: Option<Searched>,
+    running: bool,
+    jump: Option<Jump>,
+    /// Where the cursor was when you started typing the query.
+    origin: usize,
+}
+
+type Searched = (u64, u64, Search);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Jump {
+    /// To the first match from where you started, while typing the query.
+    First,
+    Next,
+    Previous,
+    All,
+}
+
+/// Screens that open like a file, but aren't one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Page {
+    Shortcuts,
+    Settings,
+    Problems,
+}
+
+type ServerKey = (&'static str, PathBuf);
+
+struct Server {
+    /// Tells apart events from this server and one it replaced.
+    generation: u64,
+    client: Option<Client>,
+}
+
+enum Ask {
+    Completion,
+    Hover,
+    Definition,
+    Rename,
+    Format,
+}
+
+struct Pending {
+    ask: Ask,
+    tab: u64,
+    /// The value of `Workspace::edits` when asked. Answers about older text are dropped.
+    edits: u64,
+    cursor: Position,
+}
+
+pub(crate) struct Popup {
+    items: Vec<Completion>,
+    /// What each item replaces: from this offset, to this many bytes after the cursor.
+    /// Typing happens at the cursor, so both stay correct while the list is open.
+    replaces: Vec<Option<(usize, usize)>>,
+    /// Each item's changes elsewhere: as offsets if before the cursor, or distances if after.
+    extra: Vec<Vec<(bool, Edit)>>,
+    /// Indices into `items` that match what's typed.
+    pub(crate) shown: Vec<usize>,
+    pub(crate) selected: usize,
+}
+
+impl Popup {
+    pub(crate) fn item(&self, row: usize) -> &Completion {
+        &self.items[self.shown[row]]
+    }
+}
+
+pub struct Workspace {
+    pub(crate) focus: FocusHandle,
+    pub(crate) tabs: Vec<Tab>,
+    pub(crate) active: usize,
+    next_id: u64,
+    edits: u64,
+    pub(crate) message: String,
+    pub(crate) popup: Option<Popup>,
+    pub(crate) hover: Option<String>,
+    /// The new name being typed for a rename, and where the rename was started.
+    pub(crate) rename: Option<(Document, Position)>,
+    pub(crate) find: Find,
+    pub(crate) goto: Option<Goto>,
+    pub(crate) tests: Tests,
+    pub(crate) shortcuts: Option<Shortcuts>,
+    pub(crate) problems_screen: Option<ProblemsScreen>,
+    pub(crate) settings: Option<SettingsScreen>,
+    pub(crate) sync: SyncStatus,
+    /// The screen that's in front of the files, if any.
+    pub(crate) front: Option<Page>,
+    pub(crate) changing_shortcut: bool,
+    pub(crate) marked: Option<Range<usize>>,
+    pub(crate) bounds: Bounds<Pixels>,
+    /// Where the main cursor was last drawn.
+    pub(crate) caret: Point<Pixels>,
+    /// The same for the text box that has the keyboard.
+    pub(crate) box_caret: Point<Pixels>,
+    drag_from: Option<usize>,
+    servers: HashMap<ServerKey, Server>,
+    generation: u64,
+    pending: HashMap<(u64, u64), Pending>,
+    events: mpsc::UnboundedSender<(ServerKey, u64, Event)>,
+    closing: bool,
+    /// Where the session is kept. `None` if another running editor has it.
+    session: Option<Arc<Mutex<Store>>>,
+    /// Until the last session is back, it must not be written over.
+    restoring: bool,
+    snapshots: u64,
+    /// Tabs of the last session whose files are still being read, and their places.
+    arriving: Vec<(usize, SavedTab)>,
+    /// Unsaved text can't be kept right now, for example because the disk is full.
+    pub(crate) session_problem: bool,
+    pub(crate) window_bounds: Option<[f32; 4]>,
+    /// The folder you chose to work in.
+    pub(crate) folder: Option<PathBuf>,
+    pub(crate) recent: Vec<PathBuf>,
+    pub(crate) folders: Vec<PathBuf>,
+}
+
+/// What to do once a file has been read.
+pub(crate) enum Then {
+    Show,
+    /// To a place in the file, and then perhaps a little further.
+    GoTo(Position, Option<Motion>),
+    Apply(Vec<TextEdit>),
+}
+
+impl Workspace {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (events, mut incoming) = mpsc::unbounded();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some((key, generation, event)) = incoming.next().await {
+                if this.update_in(cx, |this, window, cx| this.server_event(key, generation, event, window, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        cx.observe_window_activation(window, |this, window, _| {
+            if window.is_window_active() {
+                this.window_activated();
+            }
+        })
+        .detach();
+
+        // While a new shortcut is being recorded, key presses must not do what they normally do.
+        let this = cx.weak_entity();
+        cx.intercept_keystrokes(move |event, _, cx| {
+            let recorded = this.update(cx, |this, cx| {
+                let recording = this.is_recording_shortcut();
+                if recording {
+                    this.record_key(&event.keystroke, cx);
+                }
+                recording
+            });
+            if recorded.unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        })
+        .detach();
+
+        let this = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            this.update(cx, |this, cx| this.may_close(window, cx)).unwrap_or(true)
+        });
+
+        let mut workspace = Workspace {
+            focus: cx.focus_handle(),
+            tabs: vec![],
+            active: 0,
+            next_id: 0,
+            edits: 0,
+            message: String::new(),
+            popup: None,
+            hover: None,
+            rename: None,
+            find: Find {
+                open: false,
+                replacing: false,
+                focus: None,
+                boxes: [Document::new(""), Document::new("")],
+                options: Search::default(),
+                matches: Matches { ranges: vec![], capped: false },
+                error: None,
+                found: None,
+                running: false,
+                jump: None,
+                origin: 0,
+            },
+            goto: None,
+            tests: Tests::default(),
+            shortcuts: None,
+            problems_screen: None,
+            settings: None,
+            sync: SyncStatus::default(),
+            front: None,
+            changing_shortcut: false,
+            marked: None,
+            bounds: Bounds::default(),
+            caret: Point::default(),
+            box_caret: Point::default(),
+            drag_from: None,
+            servers: HashMap::new(),
+            generation: 0,
+            pending: HashMap::new(),
+            events,
+            closing: false,
+            session: None,
+            restoring: false,
+            snapshots: 0,
+            arriving: vec![],
+            session_problem: false,
+            window_bounds: None,
+            folder: None,
+            recent: vec![],
+            folders: vec![],
+        };
+        workspace.add_tab(None, Document::new(""), None);
+        workspace.start_sync();
+        workspace.watch_config(cx);
+        workspace
+    }
+
+    pub fn report_config_problems(&mut self, problems: Vec<String>) {
+        if let Some(first) = problems.first() {
+            let more = if problems.len() > 1 { format!(" (and {} more)", problems.len() - 1) } else { String::new() };
+            self.message = format!("Settings problem: {first}{more}");
+        }
+    }
+
+    // ---- For tests and the status bar ----
+
+    pub fn text(&self) -> String {
+        self.tab().text()
+    }
+    pub fn is_unprotected(&self) -> bool {
+        self.session_problem
+    }
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+    pub fn problems(&self) -> Vec<String> {
+        self.tab().problems.iter().map(|(_, message)| message.clone()).collect()
+    }
+    pub fn completions(&self) -> Vec<String> {
+        self.popup.iter().flat_map(|p| (0..p.shown.len()).map(|row| p.item(row).label.clone())).collect()
+    }
+    pub fn hover_text(&self) -> Option<&str> {
+        self.hover.as_deref()
+    }
+    pub fn tab_names(&self) -> Vec<String> {
+        self.tabs.iter().map(Tab::name).collect()
+    }
+    /// The colour of the text at an offset, once it's known.
+    pub fn style_at(&self, at: usize) -> Option<editor_syntax::Style> {
+        let (tab, end) = (self.tab(), self.tab().document.len().min(at + 1));
+        let colours = tab.colours.as_ref()?;
+        let styles = colours.grammar.styles(colours.tree.as_ref()?, &tab.document.snapshot(), at..end);
+        styles.first().map(|(_, style)| *style)
+    }
+    pub fn match_count(&self) -> usize {
+        self.find.matches.ranges.len()
+    }
+    pub fn is_settled(&self) -> bool {
+        !self.find.running
+    }
+    pub fn selected(&self) -> Vec<String> {
+        let document = &self.tab().document;
+        document.selections().iter().map(|s| document.slice(s.range())).collect()
+    }
+    pub fn cursor(&self) -> Position {
+        let document = &self.tab().document;
+        document.position(document.selections()[0].head)
+    }
+    pub fn is_modified(&self) -> bool {
+        self.tab().document.is_modified()
+    }
+
+    pub(crate) fn tab(&self) -> &Tab {
+        &self.tabs[self.active]
+    }
+    pub(crate) fn tab_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[self.active]
+    }
+    fn index_of(&self, id: u64) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.id == id)
+    }
+
+    // ---- Sessions ----
+
+    /// Brings back the last session and opens `paths`. From then on, the session is kept up
+    /// to date, so nothing is lost even if the editor crashes.
+    pub fn restore(&mut self, folder: &Path, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let store = match Store::open(folder) {
+            Ok(store) => Arc::new(Mutex::new(store)),
+            Err(error) => {
+                self.session_problem = true;
+                self.message = format!("Unsaved text can't be kept safe: {error}");
+                for path in paths {
+                    self.open(path, window, cx);
+                }
+                return;
+            }
+        };
+        self.session = Some(store.clone());
+        self.restoring = true;
+        // The Dock, logging out and shutting down don't ask first. This still runs.
+        cx.on_app_quit(|this, _| {
+            this.save_session();
+            async {}
+        })
+        .detach();
+        let reading = cx.background_spawn(async move { store.lock().unwrap().read() });
+        cx.spawn_in(window, async move |this, cx| {
+            let (session, problem) = reading.await;
+            let started = this.update_in(cx, |this, window, cx| {
+                let Session { tabs, active, folder, recent, folders, window: _ } = session;
+                let mut active_id = None;
+                for (index, tab) in tabs.into_iter().enumerate() {
+                    // Unsaved text first. It's on this computer, so that's quick.
+                    let Some(text) = tab.unsaved.clone() else {
+                        this.arriving.push((index, tab));
+                        continue;
+                    };
+                    let id = this.add_restored(index, tab, Document::unsaved(text));
+                    if index == active {
+                        active_id = Some(id);
+                    }
+                }
+                if let Some(index) = active_id.and_then(|id| this.index_of(id)) {
+                    this.activate(index, cx);
+                }
+                this.folder = folder.filter(|folder| folder.is_dir());
+                this.recent = recent;
+                this.folders = folders;
+                this.restoring = false;
+                if let Some(problem) = problem {
+                    this.message = problem;
+                }
+                let show = (active_id.is_none() && paths.is_empty()).then_some(active);
+                for path in paths {
+                    this.open(path, window, cx);
+                }
+                this.keep_session(cx);
+                cx.notify();
+                (this.arriving.clone(), show, this.tab().id, this.edits)
+            });
+            // The rest comes from files, which can be on a slow drive.
+            let Ok((files, show, mut shown, edits)) = started else { return };
+            for (index, tab) in files {
+                let path = tab.path.clone();
+                let read = cx.background_spawn(async move {
+                    match path {
+                        Some(path) => files::read(&path).map(|(text, disk)| (Document::new(&text), disk)),
+                        None => Ok((Document::new(""), None)),
+                    }
+                });
+                let read = read.await;
+                let updated = this.update(cx, |this, cx| {
+                    this.arriving.retain(|(other, _)| *other != index);
+                    cx.notify();
+                    // Opened by you in the meantime.
+                    if tab.path.is_some() && this.tabs.iter().any(|open| open.path == tab.path) {
+                        return;
+                    }
+                    match read {
+                        Ok((document, disk)) => {
+                            let blank = this.is_blank();
+                            let id = this.add_restored(index, SavedTab { disk, ..tab }, document);
+                            // Go there, unless you've started on something else.
+                            let idle = this.edits == edits && (blank || this.tab().id == shown);
+                            if (blank || show == Some(index)) && idle
+                                && let Some(index) = this.index_of(id)
+                            {
+                                this.activate(index, cx);
+                                shown = id;
+                            }
+                        }
+                        // It had no unsaved changes, so nothing is lost.
+                        Err(error) => this.message = format!("Couldn't reopen {}: {error}", tab.path.unwrap_or_default().display()),
+                    }
+                });
+                if updated.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Adds a tab from the last session in its old place, without going to it.
+    fn add_restored(&mut self, order: usize, tab: SavedTab, mut document: Document) -> u64 {
+        let selections = tab.selections.iter().map(|s| Selection { anchor: s.anchor.min(document.len()), head: s.head.min(document.len()) });
+        let selections: Vec<Selection> = selections.collect();
+        if !selections.is_empty() {
+            document.set_selections(selections);
+        }
+        let before = self.tab().id;
+        if self.is_blank() {
+            self.tabs.clear();
+        }
+        let (mut path, mut disk) = (tab.path, tab.disk);
+        // Opened by you in the meantime. The unsaved text still needs a tab of its own.
+        if path.is_some() && self.tabs.iter().any(|open| open.path == path) {
+            self.message = format!("Unsaved text of {} is in a separate tab", path.take().unwrap_or_default().display());
+            disk = None;
+        }
+        self.add_tab(path, document, disk);
+        let index = self.active;
+        let mut tab_ = self.tabs.remove(index);
+        tab_.scroll = tab.scroll;
+        tab_.order = Some(order);
+        let id = tab_.id;
+        let place = place_for(order, self.tabs.iter().map(|tab| tab.order));
+        self.tabs.insert(place, tab_);
+        self.active = self.index_of(before).or(self.index_of(id)).unwrap_or(0);
+        id
+    }
+
+    /// Whether there's only the empty tab that a new window starts with.
+    fn is_blank(&self) -> bool {
+        self.tabs.len() == 1 && self.tabs[0].path.is_none() && self.tabs[0].document.is_empty() && !self.tabs[0].document.is_modified()
+    }
+
+    fn current_session(&mut self) -> (Session, Vec<(u64, u64)>, u64) {
+        self.snapshots += 1;
+        // A tab that's being saved counts as unsaved until that has worked.
+        let mut tabs: Vec<(Option<usize>, SavedTab, (u64, u64))> = self
+            .tabs
+            .iter()
+            .map(|tab| {
+                let saved = SavedTab {
+                    path: tab.path.clone(),
+                    disk: tab.disk,
+                    unsaved: (tab.document.is_modified() || tab.saving.is_some()).then(|| tab.document.snapshot()),
+                    selections: tab.document.selections().iter().take(1000).copied().collect(),
+                    scroll: tab.scroll,
+                };
+                (tab.order, saved, (tab.id, tab.document.version()))
+            })
+            .collect();
+        // Those that are still on their way belong to the session too.
+        let mut active = self.active;
+        for (order, tab) in &self.arriving {
+            let place = place_for(*order, tabs.iter().map(|(order, ..)| *order));
+            active += (place <= active) as usize;
+            tabs.insert(place, (Some(*order), tab.clone(), (u64::MAX, *order as u64)));
+        }
+        let (tabs, versions) = tabs.into_iter().map(|(_, tab, version)| (tab, version)).unzip();
+        let session = Session {
+            tabs,
+            active,
+            folder: self.folder.clone(),
+            recent: self.recent.clone(),
+            folders: self.folders.clone(),
+            window: self.window_bounds,
+        };
+        (session, versions, self.snapshots)
+    }
+
+    /// Writes the session within a second of any change, for as long as the window is open.
+    fn keep_session(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let mut last = None;
+            loop {
+                cx.background_executor().timer(Duration::from_millis(700)).await;
+                // Asked for each time, so that a closed window lets go of the session at once.
+                let Ok((Some(store), (session, versions, number))) = this.update(cx, |this, _| (this.session.clone(), this.current_session())) else { break };
+                // Comparing the text itself would be slow, and its version says the same.
+                let mut outline = session.clone();
+                let unsaved: Vec<bool> = outline.tabs.iter_mut().map(|tab| tab.unsaved.take().is_some()).collect();
+                let now = Some((outline, unsaved, versions.clone()));
+                if now == last {
+                    continue;
+                }
+                let result = cx.background_spawn(async move { store.lock().unwrap().write(&session, &versions, number) }).await;
+                let failed = result.is_err();
+                if !failed {
+                    last = now;
+                }
+                let updated = this.update(cx, |this, cx| {
+                    if this.session_problem != failed {
+                        this.session_problem = failed;
+                        this.message = match result {
+                            Ok(()) => "Unsaved text is kept safe again".into(),
+                            Err(error) => format!("Unsaved text can't be kept safe right now: {error}"),
+                        };
+                        cx.notify();
+                    }
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Writes the session right now. Returns whether everything unsaved is safe.
+    pub fn save_session(&mut self) -> bool {
+        let Some(store) = self.session.clone().filter(|_| !self.restoring) else { return false };
+        let (session, versions, number) = self.current_session();
+        let result = store.lock().unwrap().write(&session, &versions, number);
+        match result {
+            Ok(()) => true,
+            Err(error) => {
+                self.message = format!("Your session couldn't be saved: {error}");
+                false
+            }
+        }
+    }
+
+    // ---- Tabs and files ----
+
+    fn add_tab(&mut self, path: Option<PathBuf>, document: Document, disk: Option<Stamp>) {
+        self.next_id += 1;
+        let tab = Tab {
+            id: self.next_id,
+            colours: colours(path.as_deref(), &document),
+            path,
+            document,
+            scroll: (0., 0.),
+            reveal: false,
+            problems: vec![],
+            server: None,
+            disk,
+            order: None,
+            saving: None,
+            close_when_saved: false,
+            save_again: false,
+        };
+        // A file replaces the empty tab the window started with.
+        if self.is_blank() && tab.path.is_some() {
+            self.tabs[0] = tab;
+            self.active = 0;
+        } else {
+            self.tabs.push(tab);
+            self.active = self.tabs.len() - 1;
+        }
+        self.front = None;
+        self.close_popups();
+        self.connect(self.active);
+    }
+
+    pub(crate) fn activate(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.active = index;
+        self.front = None;
+        if let Some(path) = self.tab().path.clone() {
+            self.used(path);
+        }
+        self.close_popups();
+        cx.notify();
+    }
+
+    /// Updates a file with no unsaved changes to what's now on disk.
+    pub(crate) fn show_new_contents(&mut self, index: usize, text: &str, disk: Stamp) {
+        let tab = &mut self.tabs[index];
+        tab.disk = Some(disk);
+        tab.document.edit(smallest_edit(&tab.text(), text).into_iter().collect());
+        let state = tab.document.begin_save();
+        tab.document.mark_saved(state);
+        self.popup = None;
+        self.changed(index);
+    }
+
+    pub(crate) fn close_popups(&mut self) {
+        self.popup = None;
+        self.hover = None;
+        self.rename = None;
+        self.goto = None;
+        self.marked = None;
+    }
+
+    pub fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_then(path, Then::Show, window, cx);
+    }
+
+    pub(crate) fn open_then(&mut self, path: PathBuf, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        // One path per file, so a file can't be open twice under different names.
+        let path = std::fs::canonicalize(&path).or_else(|_| std::path::absolute(&path)).unwrap_or(path);
+        if let Some(index) = self.tabs.iter().position(|tab| tab.path.as_ref() == Some(&path)) {
+            self.opened(index, then, cx);
+            return;
+        }
+        let reading = cx.background_spawn({
+            let path = path.clone();
+            async move {
+                let (text, disk) = if path.exists() { files::read(&path)? } else { (String::new(), None) };
+                Ok::<_, std::io::Error>((Document::new(&text), disk))
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = reading.await;
+            this.update(cx, |this, cx| match result {
+                Ok((document, disk)) => {
+                    let before = this.tab().id;
+                    // It may have been opened again while this was reading.
+                    let index = this.tabs.iter().position(|tab| tab.path.as_ref() == Some(&path));
+                    if index.is_none() && this.tabs.iter().any(|tab| tab.saving.as_ref() == Some(&path)) {
+                        this.message = format!("{} is being saved from another tab. Try again in a moment.", path.display());
+                        return cx.notify();
+                    }
+                    let index = index.unwrap_or_else(|| {
+                        this.add_tab(Some(path), document, disk);
+                        this.active
+                    });
+                    if let Then::Apply(_) = then {
+                        // Stay where you were. And edits made since make the changes out of date.
+                        this.active = this.index_of(before).unwrap_or(this.active);
+                        if this.tabs[index].document.version() != 0 {
+                            this.message = format!("{} changed meanwhile, so it wasn't renamed there", this.tabs[index].name());
+                            return cx.notify();
+                        }
+                    }
+                    this.opened(index, then, cx);
+                }
+                Err(error) => {
+                    this.message = format!("Couldn't open {}: {error}", path.display());
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn opened(&mut self, index: usize, then: Then, cx: &mut Context<Self>) {
+        match then {
+            Then::Show => self.activate(index, cx),
+            Then::GoTo(position, motion) => {
+                self.activate(index, cx);
+                let document = &mut self.tab_mut().document;
+                let at = document.offset(position);
+                document.set_selections(vec![Selection::cursor(at)]);
+                if let Some(motion) = motion {
+                    document.move_all(motion, false);
+                }
+                self.tab_mut().reveal = true;
+            }
+            Then::Apply(edits) => {
+                self.apply(index, edits);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn save(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = &self.tabs[index];
+        let Some(path) = tab.path.clone() else {
+            return self.save_as(index, window, cx);
+        };
+        if tab.saving.is_some() {
+            self.tabs[index].save_again = true;
+            return;
+        }
+        let found = files::stamp(&path);
+        if found == tab.disk {
+            return self.write(index, path, found, window, cx);
+        }
+        let id = tab.id;
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("{} was changed by another program", tab.name()),
+            Some("Saving will replace those changes with yours."),
+            &["Replace", "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            if answer != Ok(0) {
+                this.update(cx, |this, _| this.tests.after_saving = None).ok();
+            }
+            if answer == Ok(0) {
+                this.update_in(cx, |this, window, cx| {
+                    if let Some(index) = this.index_of(id) {
+                        // `found` is the version you agreed to replace.
+                        this.write(index, path, found, window, cx);
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn save_as(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = &self.tabs[index];
+        let id = tab.id;
+        let home = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let folder = tab.path.as_ref().and_then(|path| path.parent()).map_or_else(home, Path::to_path_buf);
+        // The system dialog itself asks before replacing an existing file.
+        let choice = cx.prompt_for_new_path(&folder, Some(&tab.name()));
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(path))) = choice.await {
+                this.update_in(cx, |this, window, cx| {
+                    if let Some(index) = this.index_of(id) {
+                        let found = files::stamp(&path);
+                        this.write(index, path, found, window, cx);
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn write(&mut self, index: usize, path: PathBuf, replaces: Option<Stamp>, window: &mut Window, cx: &mut Context<Self>) {
+        // The file itself may not exist yet, but its folder does. This also sees through links.
+        let path = std::fs::canonicalize(&path).unwrap_or_else(|_| {
+            let folder = path.parent().and_then(|folder| std::fs::canonicalize(folder).ok());
+            folder.zip(path.file_name()).map_or(path.clone(), |(folder, name)| folder.join(name))
+        });
+        let taken = |tab: &Tab| tab.path.as_ref() == Some(&path) || tab.saving.as_ref() == Some(&path);
+        if self.tabs.iter().enumerate().any(|(other, tab)| other != index && taken(tab)) {
+            self.message = format!("{} is open in another tab. Close it first.", path.display());
+            return cx.notify();
+        }
+        let tab = &mut self.tabs[index];
+        if tab.saving.is_some() {
+            // Two writes at once could finish in the wrong order and leave the older text.
+            self.message = "Still saving. Try again in a moment.".into();
+            return cx.notify();
+        }
+        tab.saving = Some(path.clone());
+        let (id, state, text) = (tab.id, tab.document.begin_save(), tab.document.snapshot());
+        let writing = cx.background_spawn({
+            let path = path.clone();
+            async move { files::write(&path, replaces, text.chunks()) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = writing.await;
+            this.update_in(cx, |this, window, cx| {
+                let Some(index) = this.index_of(id) else { return };
+                this.tabs[index].saving = None;
+                let close = std::mem::take(&mut this.tabs[index].close_when_saved);
+                match result {
+                    Ok(disk) => {
+                        let tab = &mut this.tabs[index];
+                        tab.disk = Some(disk);
+                        // If you kept typing during the save, those edits are still unsaved.
+                        tab.document.mark_saved(state);
+                        if tab.path.as_ref() != Some(&path) {
+                            this.disconnect(index);
+                            this.tabs[index].colours = colours(Some(&path), &this.tabs[index].document);
+                            this.tabs[index].path = Some(path);
+                            this.connect(index);
+                        } else if let Some((client, path)) = this.client(index) {
+                            client.did_save(path);
+                        }
+                        this.message = format!("Saved {}", this.tabs[index].name());
+                        if std::mem::take(&mut this.tabs[index].save_again) && this.tabs[index].document.is_modified() {
+                            this.save(index, window, cx);
+                        }
+                    }
+                    Err(error) => {
+                        this.tabs[index].save_again = false;
+                        this.tests.after_saving = None;
+                        this.message = format!("Couldn't save: {error}");
+                    }
+                }
+                if close {
+                    this.close_tab(index, window, cx);
+                }
+                this.run_if_saved(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = &mut self.tabs[index];
+        if tab.saving.is_some() {
+            // Until it finishes, there's no telling whether the file matches the screen.
+            tab.close_when_saved = true;
+            return;
+        }
+        if !tab.document.is_modified() {
+            let id = tab.id;
+            return self.remove_tab(id, cx);
+        }
+        let id = tab.id;
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Save changes to {}?", tab.name()),
+            Some("Your changes will be lost if you don't save them."),
+            &["Save", "Don't Save", "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            this.update_in(cx, |this, window, cx| match (answer, this.index_of(id)) {
+                // Saving can fail or need a name, so the tab stays open until you close it again.
+                (Ok(0), Some(index)) => this.save(index, window, cx),
+                (Ok(1), Some(_)) => this.remove_tab(id, cx),
+                _ => {}
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn remove_tab(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(index) = self.index_of(id) else { return };
+        // Answers still on their way may describe text that only this tab had.
+        self.edits += 1;
+        self.disconnect(index);
+        self.tabs.remove(index);
+        if self.tabs.is_empty() {
+            self.add_tab(None, Document::new(""), None);
+        }
+        if self.active > index || self.active >= self.tabs.len() {
+            self.active -= 1;
+        }
+        self.close_popups();
+        cx.notify();
+    }
+
+    /// Whether the window can close now. If not, asks what to do with unsaved files.
+    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.closing && self.tabs.iter().any(|tab| tab.saving.is_some()) {
+            self.message = "Still saving. Try again in a moment.".into();
+            cx.notify();
+            return false;
+        }
+        let unsaved: Vec<String> =
+            self.tabs.iter().filter(|tab| tab.document.is_modified()).map(Tab::name).collect();
+        // Unsaved text comes back next time, so there's nothing to ask.
+        if self.closing || self.save_session() || unsaved.is_empty() {
+            return true;
+        }
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Close without saving?",
+            Some(&format!("Unsaved changes: {}", unsaved.join(", "))),
+            &["Go Back", "Discard Changes"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(1) {
+                this.update_in(cx, |this, window, _| {
+                    this.closing = true;
+                    window.remove_window();
+                })
+                .ok();
+            }
+        })
+        .detach();
+        false
+    }
+
+    // ---- Commands ----
+
+    pub fn run(&mut self, Run(command): &Run, window: &mut Window, cx: &mut Context<Self>) {
+        use Command::*;
+        self.message.clear();
+        // Doing anything else means you no longer want to be taken to a match.
+        self.find.jump = None;
+        cx.notify();
+        let used = match self.front {
+            Some(Page::Shortcuts) => self.run_in_shortcuts(*command, cx),
+            Some(Page::Settings) => self.run_in_settings(*command, cx),
+            Some(Page::Problems) => self.run_in_problems(*command, window, cx),
+            None => false,
+        };
+        if used || (self.goto.is_some() && self.run_in_goto(*command, window, cx)) {
+            return;
+        }
+        if self.rename.is_some() && self.run_in_rename(*command, cx) {
+            return;
+        }
+        if self.find.focus.is_some() && self.run_in_find(*command, window, cx) {
+            return;
+        }
+        if let Some(popup) = &mut self.popup {
+            let count = popup.shown.len();
+            match command {
+                Up => return popup.selected = (popup.selected + count - 1) % count,
+                Down => return popup.selected = (popup.selected + 1) % count,
+                Newline | Indent => return self.accept_completion(),
+                Cancel => return self.popup = None,
+                _ => {}
+            }
+        }
+        let had_hover = self.hover.take().is_some();
+        // Deleting narrows or widens the list. Anything else closes it.
+        let keep_popup = *command == DeleteLeft && self.popup.is_some();
+        if !keep_popup {
+            self.popup = None;
+        }
+        self.marked = None;
+        let page = ((f32::from(self.bounds.size.height) / look().line_height) as isize - 2).max(1);
+        let (language, unit) = self.indentation();
+        let document = &mut self.tabs[self.active].document;
+        match command {
+            New => return self.add_tab(None, Document::new(""), None),
+            Open => return self.choose_file(window, cx),
+            OpenFolder => return self.choose_folder(cx),
+            Goto => return self.open_goto("", cx),
+            GotoSymbol => return self.open_goto("@", cx),
+            GotoLine => return self.open_goto(":", cx),
+            GotoCommand => return self.open_goto(">", cx),
+            GotoFolder => return self.open_recent_folders(cx),
+            ZoomIn => return self.zoom(Some(1.), cx),
+            ZoomOut => return self.zoom(Some(-1.), cx),
+            ZoomReset => return self.zoom(None, cx),
+            MoveLineUp => document.move_lines(false),
+            MoveLineDown => document.move_lines(true),
+            Save => return self.save(self.active, window, cx),
+            SaveAs => return self.save_as(self.active, window, cx),
+            CloseTab => return self.close_tab(self.active, window, cx),
+            NextTab => return self.activate((self.active + 1) % self.tabs.len(), cx),
+            PreviousTab => return self.activate((self.active + self.tabs.len() - 1) % self.tabs.len(), cx),
+            Quit => {
+                if self.may_close(window, cx) {
+                    window.remove_window();
+                }
+                return;
+            }
+            Keybindings => return self.open_shortcuts(),
+            Settings => return self.open_settings(cx),
+            Problems => return self.open_problems(),
+            SettingsFile => return self.open_settings_file(window, cx),
+            SyncNow => return self.sync_now(cx),
+            KeybindingsFile => {
+                match keymap::create_user_file() {
+                    Ok(path) => self.open(path, window, cx),
+                    Err(error) => self.message = format!("Couldn't create the keybindings file: {error}"),
+                }
+                return;
+            }
+
+            Newline => document.newline_as(language, &unit),
+            DeleteLeft => document.backspace(&unit),
+            Indent => indent(document),
+            Outdent => outdent(document),
+            SelectNext => document.select_next(),
+            CursorAbove => document.add_cursor(false),
+            CursorBelow => document.add_cursor(true),
+            Cancel if had_hover => {}
+            Cancel if self.find.open => {
+                self.close_find();
+                return;
+            }
+            Cancel if self.tests.open && document.selections().len() == 1 => {
+                self.tests.open = false;
+                return;
+            }
+            Cancel => document.single_cursor(),
+
+            Complete => self.ask(Ask::Completion),
+            Hover => self.ask(Ask::Hover),
+            Definition => self.ask(Ask::Definition),
+            Format => return self.format(window, cx),
+            Find | FindReplace | FindSelection => return self.open_find(*command),
+            FindNext => return self.jump(Jump::Next),
+            FindPrevious => return self.jump(Jump::Previous),
+            FindAll => return self.jump(Jump::All),
+            ReplaceOne => return self.replace(false, window, cx),
+            ReplaceAll => return self.replace(true, window, cx),
+            ToggleCase | ToggleWord | ToggleRegex => return self.toggle(*command),
+            RunTests => return self.run_tests(window, cx),
+            StopTests => return self.stop_tests(),
+            NextFailure => return self.next_failure(window, cx),
+            ToggleTests => return self.tests.open ^= true,
+            Rename => {
+                let at = document.selections()[0].head;
+                let word = document.slice(document.word_at(at));
+                let position = document.position(at);
+                if self.client(self.active).is_none() {
+                    self.message = "Renaming needs a language server for this file".into();
+                } else if word.is_empty() {
+                    self.message = "Put the cursor on a name first".into();
+                } else {
+                    let mut name = Document::new(&word);
+                    name.select_all();
+                    self.rename = Some((name, position));
+                }
+            }
+            NextProblem => self.next_problem(),
+            RestartServer => {
+                if let Some(key) = self.tab().server.clone() {
+                    self.servers.remove(&key);
+                    for index in 0..self.tabs.len() {
+                        if self.tabs[index].server.as_ref() == Some(&key) {
+                            self.tabs[index].server = None;
+                            self.connect(index);
+                        }
+                    }
+                }
+            }
+            command => {
+                edit_text(document, *command, page, false, cx);
+            }
+        }
+        // Selecting everything shouldn't jump to the end of the file.
+        self.tab_mut().reveal |= *command != SelectAll && *command != Copy;
+        self.changed(self.active);
+        if keep_popup {
+            self.filter_popup();
+        }
+    }
+
+    fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options = PathPromptOptions { files: true, directories: false, multiple: true, prompt: None };
+        let choice = cx.prompt_for_paths(options);
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = choice.await {
+                this.update_in(cx, |this, window, cx| {
+                    for path in paths {
+                        this.open(path, window, cx);
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Keys while the rename box is open. Returns whether the key was used.
+    fn run_in_rename(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
+        let Some((name, position)) = &mut self.rename else { return false };
+        match command {
+            Command::Cancel => self.rename = None,
+            Command::Newline => {
+                let (name, position) = (name.slice(0..name.len()).trim().to_string(), *position);
+                self.rename = None;
+                if !name.is_empty() {
+                    self.ask_with(Ask::Rename, |client, path, _| client.rename(path, position, &name));
+                }
+            }
+            command => {
+                self.marked = None;
+                if !edit_text(name, command, 1, true, cx) {
+                    self.rename = None;
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    // ---- Find and replace ----
+
+    /// Keys while a find box has the keyboard. Returns whether the key was used.
+    fn run_in_find(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(focus) = self.find.focus else { return false };
+        match command {
+            Command::Cancel => self.close_find(),
+            Command::Newline if focus == 0 => self.jump(Jump::Next),
+            Command::Newline => self.replace(false, window, cx),
+            Command::Indent | Command::Outdent => {
+                self.marked = None;
+                self.find.focus = Some(if self.find.replacing { 1 - focus } else { 0 });
+            }
+            command => {
+                if !edit_text(&mut self.find.boxes[focus], command, 1, true, cx) {
+                    return false;
+                }
+                self.marked = None;
+                self.query_changed();
+            }
+        }
+        true
+    }
+
+    fn open_find(&mut self, command: Command) {
+        self.close_popups();
+        let document = &self.tab().document;
+        let selection = document.selections()[0].range();
+        let word = document.word_at(selection.start);
+        let chosen = if !selection.is_empty() { selection.clone() } else if command == Command::FindSelection { word } else { 0..0 };
+        // Several lines are more likely to be something to search in than to search for.
+        let one_line = document.line_of(chosen.start) == document.line_of(chosen.end) && chosen.len() < 1000;
+        if one_line && !chosen.is_empty() {
+            self.find.boxes[0] = Document::new(&document.slice(chosen));
+            // The text is meant as it is, not as a pattern.
+            self.find.options.regex = false;
+        }
+        self.find.origin = selection.start;
+        self.query_changed();
+        if command == Command::FindSelection {
+            return self.jump(Jump::Next);
+        }
+        self.find.jump = None;
+        self.find.open = true;
+        self.find.replacing |= command == Command::FindReplace;
+        self.focus_find(0);
+        self.find.boxes[0].select_all();
+    }
+
+    pub(crate) fn focus_find(&mut self, index: usize) {
+        self.close_popups();
+        self.find.focus = Some(index);
+    }
+
+    fn close_find(&mut self) {
+        self.find.jump = None;
+        self.marked = None;
+        self.find.open = false;
+        self.find.focus = None;
+        self.find.replacing = false;
+    }
+
+    pub(crate) fn toggle(&mut self, command: Command) {
+        let options = &mut self.find.options;
+        match command {
+            Command::ToggleCase => options.case ^= true,
+            Command::ToggleWord => options.word ^= true,
+            _ => options.regex ^= true,
+        }
+        self.find.jump = None;
+    }
+
+    fn query_changed(&mut self) {
+        let query = self.find.boxes[0].slice(0..self.find.boxes[0].len());
+        if query != self.find.options.query {
+            self.find.options.query = query;
+            self.find.jump = Some(Jump::First);
+        }
+    }
+
+    /// Goes to a match, as soon as the search for the current text is done.
+    fn jump(&mut self, jump: Jump) {
+        if self.find.options.query.is_empty() {
+            self.message = "Nothing to search for yet".into();
+            return;
+        }
+        self.find.jump = Some(jump);
+        self.finish_jump();
+    }
+
+    fn searched(&self) -> Searched {
+        (self.tab().id, self.tab().document.version(), self.find.options.clone())
+    }
+
+    /// Whether the matches describe what's on screen.
+    pub(crate) fn matches_are_current(&self) -> bool {
+        self.find.found.as_ref() == Some(&self.searched())
+    }
+
+    fn finish_jump(&mut self) {
+        if !self.matches_are_current() {
+            return;
+        }
+        let Some(jump) = self.find.jump.take() else { return };
+        let ranges = &self.find.matches.ranges;
+        if ranges.is_empty() {
+            if jump != Jump::First {
+                self.message = "No matches".into();
+            }
+            return;
+        }
+        let selection = self.tab().document.selections()[0].range();
+        let from = |at: usize| ranges[ranges.partition_point(|range| range.start < at) % ranges.len()].clone();
+        let target = match jump {
+            Jump::First => from(self.find.origin),
+            Jump::Next => from(selection.end),
+            Jump::Previous => {
+                let before = ranges.partition_point(|range| range.end <= selection.start);
+                ranges[(before + ranges.len() - 1) % ranges.len()].clone()
+            }
+            Jump::All => {
+                let all = ranges.iter().map(|range| Selection { anchor: range.start, head: range.end }).collect();
+                self.tab_mut().document.set_selections(all);
+                self.find.focus = None;
+                return;
+            }
+        };
+        if jump != Jump::First {
+            self.find.origin = target.start;
+        }
+        self.tab_mut().document.set_selections(vec![Selection { anchor: target.start, head: target.end }]);
+        self.tab_mut().reveal = true;
+    }
+
+    pub(crate) fn replace(&mut self, all: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.find.open || !self.find.replacing {
+            return self.open_find(Command::FindReplace);
+        }
+        let selection = self.tab().document.selections()[0].range();
+        // The first press finds a match, and the next one replaces it.
+        let on_match = self.matches_are_current() && self.find.matches.ranges.binary_search_by_key(&selection.start, |range| range.start)
+            .is_ok_and(|index| self.find.matches.ranges[index] == selection);
+        if !all && !on_match {
+            return self.jump(Jump::Next);
+        }
+        if self.find.options.query.is_empty() {
+            return;
+        }
+        let searched = self.searched();
+        let (text, search) = (self.tab().document.snapshot(), self.find.options.clone());
+        let with = self.find.boxes[1].slice(0..self.find.boxes[1].len());
+        let working = cx.background_spawn(async move { search.replace(&text, &with, (!all).then_some(selection)) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = working.await;
+            this.update(cx, |this, cx| {
+                cx.notify();
+                if this.searched() != searched {
+                    this.message = "Nothing was replaced, because something changed meanwhile".into();
+                    return;
+                }
+                let edits = match result {
+                    Ok(edits) => edits,
+                    Err(error) => return this.message = error,
+                };
+                let count = edits.len();
+                this.popup = None;
+                this.tab_mut().document.edit(edits);
+                this.changed(this.active);
+                if all {
+                    this.message = format!("Replaced {count} {}", if count == 1 { "match" } else { "matches" });
+                } else {
+                    this.jump(Jump::Next);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Starts any background work that's needed. Called before each frame is drawn.
+    pub(crate) fn update_background(&mut self, cx: &mut Context<Self>) {
+        self.update_colours(cx);
+        self.update_matches(cx);
+    }
+
+    fn update_matches(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.find.open || self.find.jump.is_some();
+        if !wanted || self.find.running || self.matches_are_current() {
+            return;
+        }
+        let searched = self.searched();
+        let search = searched.2.clone();
+        if search.query.is_empty() {
+            self.find.matches = Matches { ranges: vec![], capped: false };
+            self.find.error = None;
+            self.find.found = Some(searched);
+            return;
+        }
+        self.find.running = true;
+        let text = self.tab().document.snapshot();
+        let working = cx.background_spawn(async move { search.find(&text) });
+        cx.spawn(async move |this, cx| {
+            let result = working.await;
+            this.update(cx, |this, cx| {
+                this.find.running = false;
+                // Drawing the next frame starts a new search if this one is already out of date.
+                cx.notify();
+                if this.searched() != searched {
+                    return;
+                }
+                this.find.error = result.as_ref().err().cloned();
+                this.find.matches = result.unwrap_or(Matches { ranges: vec![], capped: false });
+                this.find.found = Some(searched);
+                this.finish_jump();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Which match is selected, and how many there are.
+    pub(crate) fn find_summary(&self) -> String {
+        if let Some(error) = &self.find.error {
+            return error.clone();
+        }
+        if self.find.options.query.is_empty() || !self.matches_are_current() {
+            return String::new();
+        }
+        let (ranges, selection) = (&self.find.matches.ranges, self.tab().document.selections()[0].range());
+        let total = if self.find.matches.capped { format!("over {MAX_MATCHES}") } else { ranges.len().to_string() };
+        match ranges.binary_search_by_key(&selection.start, |range| range.start) {
+            _ if ranges.is_empty() => "No matches".into(),
+            Ok(index) if ranges[index] == selection => format!("{} of {total}", index + 1),
+            _ => format!("{total} found"),
+        }
+    }
+
+    // ---- Colours ----
+
+    fn update_colours(&mut self, cx: &mut Context<Self>) {
+        let tab = &mut self.tabs[self.active];
+        let Some(colours) = &mut tab.colours else { return };
+        if !colours.outdated || colours.parsing.is_some() {
+            return;
+        }
+        if tab.document.len() > editor_syntax::MAX_BYTES {
+            colours.tree = None;
+            return;
+        }
+        colours.outdated = false;
+        colours.parsing = Some(vec![]);
+        let (id, colours_id, grammar, old, text) = (tab.id, colours.id, colours.grammar, colours.tree.clone(), tab.document.snapshot());
+        let working = cx.background_spawn(async move { grammar.parse(&text, old.as_ref()) });
+        cx.spawn(async move |this, cx| {
+            let tree = working.await;
+            this.update(cx, |this, cx| {
+                let Some(index) = this.index_of(id) else { return };
+                let Some(colours) = &mut this.tabs[index].colours else { return };
+                // Saving under another name starts over.
+                if colours.id != colours_id {
+                    return;
+                }
+                let since = colours.parsing.take().unwrap_or_default();
+                colours.tree = tree.map(|mut tree| {
+                    since.iter().for_each(|change| follow(&mut tree, change));
+                    tree
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn typed(&mut self, text: &str) {
+        self.message.clear();
+        self.hover = None;
+        match self.front {
+            Some(Page::Shortcuts) => return self.search_shortcuts(text),
+            Some(Page::Settings | Page::Problems) => return self.input_document().insert(text),
+            None => {}
+        }
+        if let Some(goto) = &mut self.goto {
+            goto.input.insert(text);
+            return self.update_goto();
+        }
+        if let Some((name, _)) = &mut self.rename {
+            return name.insert(text);
+        }
+        if let Some(focus) = self.find.focus {
+            self.find.boxes[focus].insert(text);
+            return self.query_changed();
+        }
+        self.find.jump = None;
+        if text == "`" && self.marked.is_none() && self.backtick_is_free() {
+            self.tests.open ^= true;
+            return;
+        }
+        let (language, _) = self.indentation();
+        if self.marked.is_some() || !self.tab_mut().document.type_aligned(text, language) {
+            self.tab_mut().document.insert(text);
+        }
+        self.tab_mut().reveal = true;
+        self.changed(self.active);
+        let last = text.chars().last().unwrap_or(' ');
+        let word = last.is_alphanumeric() || last == '_';
+        if word || matches!(last, '.' | '>' | ':') {
+            if word { self.filter_popup() } else { self.popup = None }
+            if self.tab().document.selections().len() == 1 {
+                self.ask(Ask::Completion);
+            }
+        } else {
+            self.popup = None;
+        }
+    }
+
+    /// How this file is indented: the language's rules, and one step.
+    fn indentation(&self) -> (Indentation, String) {
+        let tab = self.tab();
+        let extension = tab.path.as_ref().and_then(|path| path.extension()).map(|extension| extension.to_string_lossy().to_lowercase());
+        let language = match extension.as_deref() {
+            Some("py" | "pyi") => Indentation::Python,
+            Some("c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" | "json" | "js" | "ts" | "java" | "rs" | "go" | "css") => Indentation::Braces,
+            _ => Indentation::Keep,
+        };
+        (language, if uses_tabs(&tab.document) { "\t".into() } else { look().tab.clone() })
+    }
+
+    /// Whether ` can show and hide the test panel here. Python and C++ only use it in
+    /// comments and strings, where it's typed as usual.
+    fn backtick_is_free(&self) -> bool {
+        let tab = self.tab();
+        if !tab.path.as_deref().is_some_and(editor_runner::can_run) {
+            return false;
+        }
+        let [cursor] = tab.document.selections() else { return false };
+        let at = cursor.range().start;
+        let before = at.checked_sub(1).and_then(|at| self.style_at(tab.document.floor(at)));
+        let after = if at < tab.document.len() { self.style_at(at) } else { None };
+        let string = |style| matches!(style, Some(editor_syntax::Style::String | editor_syntax::Style::Escape));
+        // Right after a comment still belongs to it. Right after a string doesn't.
+        before != Some(editor_syntax::Style::Comment) && !(string(before) && string(after))
+    }
+
+    /// Must follow every change to a document, so its language server stays in step.
+    pub(crate) fn changed(&mut self, index: usize) {
+        let changes = self.tabs[index].document.take_changes();
+        if changes.is_empty() {
+            return;
+        }
+        self.edits += 1;
+        // You're editing again, so don't run the tests later when it would be a surprise.
+        self.tests.after_saving = None;
+        if let Some((client, path)) = self.client(index) {
+            client.did_change(path, self.tabs[index].document.version(), &changes);
+        }
+        if let Some(colours) = &mut self.tabs[index].colours {
+            if let Some(tree) = &mut colours.tree {
+                changes.iter().for_each(|change| follow(tree, change));
+            }
+            if let Some(since) = &mut colours.parsing {
+                since.extend(changes);
+            }
+            colours.outdated = true;
+        }
+    }
+
+    // ---- Mouse ----
+
+    pub(crate) fn mouse_down(&mut self, at: usize, clicks: usize, add: bool, extend: bool, cx: &mut Context<Self>) {
+        self.close_popups();
+        self.message.clear();
+        self.find.focus = None;
+        self.find.jump = None;
+        let document = &mut self.tab_mut().document;
+        let mut selection = Selection::cursor(at);
+        if clicks == 2 {
+            let word = document.word_at(at);
+            selection = Selection { anchor: word.start, head: word.end };
+        } else if clicks >= 3 {
+            let line = document.line_of(at);
+            selection = Selection { anchor: document.line_start(line), head: document.line_end(line) };
+        } else if extend {
+            selection.anchor = document.selections()[0].anchor;
+        }
+        let mut selections = if add { document.selections().to_vec() } else { vec![] };
+        selections.push(selection);
+        document.set_selections(selections);
+        self.drag_from = (clicks == 1 && !add).then_some(selection.anchor);
+        cx.notify();
+    }
+
+    pub(crate) fn mouse_drag(&mut self, at: usize, cx: &mut Context<Self>) {
+        if let Some(anchor) = self.drag_from {
+            let anchor = anchor.min(self.tab().document.len());
+            self.tab_mut().document.set_selections(vec![Selection { anchor, head: at }]);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn mouse_up(&mut self) {
+        self.drag_from = None;
+    }
+
+    pub(crate) fn go_to_definition(&mut self, cx: &mut Context<Self>) {
+        self.ask(Ask::Definition);
+        cx.notify();
+    }
+
+    // ---- Language servers ----
+
+    fn client(&self, index: usize) -> Option<(&Client, &Path)> {
+        let tab = &self.tabs[index];
+        Some((self.servers.get(tab.server.as_ref()?)?.client.as_ref()?, tab.path.as_deref()?))
+    }
+
+    /// Finds or starts the right server for a tab, and tells it about the file.
+    fn connect(&mut self, index: usize) {
+        let Some(path) = self.tabs[index].path.clone() else { return };
+        let Some(language) = languages::for_path(&path) else { return };
+        if self.tabs[index].document.len() > MAX_SERVER_BYTES {
+            self.message = format!("This file is too big for the {} language server", language.name);
+            return;
+        }
+        let key = (language.name, language.root(&path));
+        if !self.servers.contains_key(&key) {
+            self.start_server(language, key.clone());
+        }
+        self.tabs[index].server = Some(key);
+        self.tabs[index].document.take_changes();
+        let tab = &self.tabs[index];
+        if let Some((client, path)) = self.client(index) {
+            client.did_open(path, language.id(path), tab.document.version(), tab.document.snapshot());
+        }
+    }
+
+    fn start_server(&mut self, language: &'static Language, key: ServerKey) {
+        self.generation += 1;
+        let generation = self.generation;
+        let Some(program) = language.program() else {
+            self.message = format!("No {} language server found: {}", language.name, language.install);
+            return;
+        };
+        let args: Vec<String> = language.args.iter().map(|arg| arg.to_string()).collect();
+        let (events, event_key) = (self.events.clone(), key.clone());
+        let started = Client::start(program, &args, &languages::search_path(), &key.1, language.settings(), move |event| {
+            let _ = events.unbounded_send((event_key.clone(), generation, event));
+        });
+        match started {
+            Ok(client) => {
+                self.servers.insert(key, Server { generation, client: Some(client) });
+            }
+            Err(error) => self.message = format!("Couldn't start the {} language server: {error}", language.name),
+        }
+    }
+
+    fn disconnect(&mut self, index: usize) {
+        if let Some((client, path)) = self.client(index) {
+            client.did_close(path);
+        }
+        let tab = &mut self.tabs[index];
+        tab.problems.clear();
+        tab.document.set_marks(vec![]);
+        if let Some(key) = tab.server.take()
+            && !self.tabs.iter().any(|tab| tab.server.as_ref() == Some(&key))
+        {
+            self.servers.remove(&key);
+        }
+    }
+
+    fn ask(&mut self, ask: Ask) {
+        let document = &self.tab().document;
+        let spaces = !uses_tabs(document);
+        let request = |client: &Client, path: &Path, at: Position| match ask {
+            Ask::Completion => client.completion(path, at),
+            Ask::Hover => client.hover(path, at),
+            Ask::Definition => client.definition(path, at),
+            _ => client.formatting(path, look().tab.len(), spaces),
+        };
+        let kind = match ask {
+            Ask::Completion => Ask::Completion,
+            Ask::Hover => Ask::Hover,
+            Ask::Definition => Ask::Definition,
+            _ => Ask::Format,
+        };
+        self.ask_with(kind, request);
+    }
+
+    fn ask_with(&mut self, ask: Ask, request: impl FnOnce(&Client, &Path, Position) -> u64) {
+        let at = self.cursor_of_main();
+        let Some((client, path)) = self.client(self.active) else {
+            if !matches!(ask, Ask::Completion) {
+                self.message = "There's no language server for this file".into();
+            }
+            return;
+        };
+        let id = request(client, path, at);
+        let generation = self.servers[self.tab().server.as_ref().unwrap()].generation;
+        // Only the newest request of each kind matters.
+        self.pending.retain(|_, pending| std::mem::discriminant(&pending.ask) != std::mem::discriminant(&ask));
+        let pending = Pending { ask, tab: self.tab().id, edits: self.edits, cursor: at };
+        self.pending.insert((generation, id), pending);
+    }
+
+    fn cursor_of_main(&self) -> Position {
+        let document = &self.tab().document;
+        document.position(document.selections()[0].head)
+    }
+
+    fn server_event(&mut self, key: ServerKey, generation: u64, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        if self.servers.get(&key).is_none_or(|server| server.generation != generation) {
+            return;
+        }
+        cx.notify();
+        match event {
+            Event::Ready => {}
+            Event::Diagnostics { path, version, items } => {
+                let Some(tab) = self.tabs.iter_mut().find(|tab| tab.path.as_ref() == Some(&path)) else { return };
+                // About older text. The server will send newer ones.
+                if version.is_some_and(|version| version != tab.document.version()) {
+                    return;
+                }
+                let marks = items.iter().map(|item| tab.document.offset(item.range.start)..tab.document.offset(item.range.end)).collect();
+                tab.document.set_marks(marks);
+                tab.problems = items.into_iter().map(|item| (item.severity, item.message)).collect();
+            }
+            Event::Exited(log) => {
+                self.servers.get_mut(&key).unwrap().client = None;
+                let reason = log.lines().last().unwrap_or("no reason given").to_string();
+                self.message = format!("The {} language server stopped: {reason}", key.0);
+            }
+            Event::Response { id, result } => {
+                let Some(pending) = self.pending.remove(&(generation, id)) else { return };
+                if pending.edits != self.edits || pending.tab != self.tab().id {
+                    if matches!(pending.ask, Ask::Rename | Ask::Format) {
+                        self.message = "Cancelled, because something changed while waiting".into();
+                    }
+                    return;
+                }
+                // Lists and descriptions belong where the cursor was.
+                if matches!(pending.ask, Ask::Completion | Ask::Hover) && pending.cursor != self.cursor_of_main() {
+                    return;
+                }
+                match result {
+                    Ok(value) => self.answered(pending.ask, value, window, cx),
+                    Err(_) if matches!(pending.ask, Ask::Completion) => {}
+                    Err(error) => self.message = error,
+                }
+            }
+        }
+    }
+
+    fn answered(&mut self, ask: Ask, value: serde_json::Value, window: &mut Window, cx: &mut Context<Self>) {
+        match ask {
+            Ask::Completion => {
+                let items = lsp::completions(&value);
+                let document = &self.tab().document;
+                let cursor = document.selections()[0].head;
+                let replaces = items.iter().map(|item| {
+                    let range = item.range.as_ref()?;
+                    let (start, end) = (document.offset(range.start), document.offset(range.end));
+                    Some((start.min(cursor), end.saturating_sub(cursor)))
+                });
+                let extra = items.iter().map(|item| {
+                    let edits = item.extra.iter().map(|edit| {
+                        let (start, end) = (document.offset(edit.range.start), document.offset(edit.range.end));
+                        let after = start >= cursor;
+                        let range = if after { start - cursor..end - cursor } else { start..end };
+                        (after, Edit { range, text: edit.text.clone() })
+                    });
+                    edits.collect()
+                });
+                let (replaces, extra) = (replaces.collect(), extra.collect());
+                self.popup = Some(Popup { items, replaces, extra, shown: vec![], selected: 0 });
+                self.filter_popup();
+            }
+            Ask::Hover => {
+                let text = lsp::hover_text(&value);
+                if text.is_empty() {
+                    self.message = "Nothing to show here".into();
+                } else {
+                    self.hover = Some(text);
+                }
+            }
+            Ask::Definition => match lsp::locations(&value).into_iter().next() {
+                Some(found) => self.open_then(found.path, Then::GoTo(found.range.start, None), window, cx),
+                None => self.message = "No definition found".into(),
+            },
+            Ask::Format => {
+                self.apply(self.active, lsp::text_edits(&value));
+            }
+            Ask::Rename => {
+                let Some(files) = lsp::workspace_edit(&value).filter(|files| !files.is_empty()) else {
+                    self.message = "That can't be renamed".into();
+                    return;
+                };
+                let count = files.len();
+                for (path, edits) in files {
+                    let path = std::fs::canonicalize(&path).unwrap_or(path);
+                    self.open_then(path, Then::Apply(edits), window, cx);
+                }
+                self.message = if count == 1 { "Renamed in this file only".into() } else { format!("Renamed in {count} files. Remember to save them all.") };
+            }
+        }
+    }
+
+    fn format(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = self.tab();
+        let formatter = tab.path.as_deref().and_then(languages::for_path).and_then(|language| language.formatter);
+        let (Some((name, args)), Some(path)) = (formatter, tab.path.clone()) else {
+            return self.ask(Ask::Format);
+        };
+        let Some(program) = languages::find(name) else {
+            self.message = format!("Formatting this file needs {name}");
+            return;
+        };
+        let (id, version, text) = (tab.id, tab.document.version(), tab.document.snapshot());
+        let running = cx.background_spawn(async move {
+            let text = text.to_string();
+            let formatted = pipe(&program, args, &path, &text)?;
+            Ok::<_, String>(smallest_edit(&text, &formatted))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = running.await;
+            this.update(cx, |this, cx| {
+                match (result, this.index_of(id)) {
+                    (Ok(Some(edit)), Some(index)) if this.tabs[index].document.version() == version => {
+                        this.tabs[index].document.edit(vec![edit]);
+                        this.popup = None;
+                        this.changed(index);
+                    }
+                    (Err(error), _) => this.message = format!("Couldn't format: {error}"),
+                    _ => {}
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Applies a server's edits to a tab as one undo step.
+    fn apply(&mut self, index: usize, edits: Vec<TextEdit>) -> bool {
+        let document = &mut self.tabs[index].document;
+        let mut edits: Vec<Edit> = edits
+            .into_iter()
+            .map(|edit| Edit { range: document.offset(edit.range.start)..document.offset(edit.range.end), text: edit.text })
+            .collect();
+        edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
+        let valid = edits.iter().all(|edit| edit.range.start <= edit.range.end)
+            && edits.windows(2).all(|pair| pair[0].range.end <= pair[1].range.start);
+        if !valid {
+            self.message = "The language server sent changes that don't make sense, so they were ignored".into();
+            return false;
+        }
+        document.edit(edits);
+        self.popup = None;
+        self.changed(index);
+        true
+    }
+
+    /// The part of a word before the cursor.
+    fn typed_word(&self) -> Range<usize> {
+        let document = &self.tab().document;
+        let at = document.selections()[0].head;
+        document.word_at(at).start..at
+    }
+
+    fn filter_popup(&mut self) {
+        let typed = self.tab().document.slice(self.typed_word()).to_lowercase();
+        let Some(popup) = &mut self.popup else { return };
+        let rank = |item: &Completion| {
+            let name = item.filter.to_lowercase();
+            if name.starts_with(&typed) {
+                return Some(0);
+            }
+            // Otherwise the letters must at least appear in order.
+            let mut letters = name.chars();
+            typed.chars().all(|c| letters.any(|l| l == c)).then_some(1)
+        };
+        let mut shown: Vec<(i32, usize)> =
+            popup.items.iter().enumerate().filter_map(|(i, item)| Some((rank(item)?, i))).collect();
+        shown.sort();
+        popup.shown = shown.into_iter().map(|(_, i)| i).collect();
+        popup.selected = 0;
+        // Nothing to offer, or the word is already complete.
+        let done = popup.shown.len() == 1 && popup.item(0).text.to_lowercase() == typed;
+        if popup.shown.is_empty() || done {
+            self.popup = None;
+        }
+    }
+
+    fn accept_completion(&mut self) {
+        let Some(popup) = self.popup.take() else { return };
+        let index = popup.shown[popup.selected];
+        let typed = self.typed_word();
+        let document = &mut self.tabs[self.active].document;
+        let (start, after) = popup.replaces[index].unwrap_or((typed.start, 0));
+        let main = Edit { range: start.min(typed.end)..document.floor(typed.end + after), text: popup.items[index].text.clone() };
+        let mut edits: Vec<Edit> = popup.extra[index]
+            .iter()
+            .map(|(after, edit)| {
+                let base = if *after { typed.end } else { 0 };
+                Edit { range: base + edit.range.start..base + edit.range.end, text: edit.text.clone() }
+            })
+            .collect();
+        // Never apply only part of a completion.
+        if edits.iter().any(|edit| edit.range.end > main.range.start && edit.range.start < main.range.end) {
+            self.message = "That completion doesn't make sense here, so it was ignored".into();
+            return;
+        }
+        // Text after the cursor may be replaced too, so say where the cursor belongs.
+        let shift: isize = edits
+            .iter()
+            .filter(|edit| edit.range.end <= main.range.start)
+            .map(|edit| edit.text.len() as isize - edit.range.len() as isize)
+            .sum();
+        let cursor = (main.range.start + main.text.len()).strict_add_signed(shift);
+        edits.push(main);
+        edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
+        if edits.windows(2).all(|pair| pair[0].range.end <= pair[1].range.start) {
+            document.edit(edits);
+            document.set_selections(vec![Selection::cursor(cursor)]);
+            self.tab_mut().reveal = true;
+            self.changed(self.active);
+        }
+    }
+
+    fn next_problem(&mut self) {
+        let document = &mut self.tab_mut().document;
+        let at = document.selections()[0].head;
+        let mut starts: Vec<usize> = document.marks().iter().map(|mark| mark.start).collect();
+        starts.sort();
+        match starts.iter().find(|start| **start > at).or(starts.first()) {
+            Some(start) => document.set_selections(vec![Selection::cursor(*start)]),
+            None => self.message = "No problems found".into(),
+        }
+    }
+
+    /// The problem at the main cursor, for the status bar.
+    pub(crate) fn problem_here(&self) -> Option<&(Severity, String)> {
+        let tab = self.tab();
+        let at = tab.document.selections()[0].head;
+        let here = tab.document.marks().iter().zip(&tab.problems).filter(|(mark, _)| mark.start <= at && at <= mark.end);
+        here.min_by_key(|(_, problem)| problem.0).map(|(_, problem)| problem)
+    }
+
+    // ---- System text input ----
+    // The system sees only the text around the cursor, so this stays fast in huge files.
+
+    fn input_document(&mut self) -> &mut Document {
+        if let (Some(Page::Problems), Some(screen)) = (self.front, &mut self.problems_screen) {
+            return &mut screen.search;
+        }
+        match (self.front, &mut self.shortcuts, &mut self.settings) {
+            (Some(Page::Shortcuts), Some(screen), _) => return &mut screen.search,
+            (Some(Page::Settings), _, Some(screen)) => return &mut screen.address,
+            _ => {}
+        }
+        if let Some(goto) = &mut self.goto {
+            return &mut goto.input;
+        }
+        match (&mut self.rename, self.find.focus) {
+            (Some((name, _)), _) => name,
+            (None, Some(focus)) => &mut self.find.boxes[focus],
+            (None, None) => &mut self.tabs[self.active].document,
+        }
+    }
+
+    fn reading_document(&self) -> &Document {
+        if let (Some(Page::Problems), Some(screen)) = (self.front, &self.problems_screen) {
+            return &screen.search;
+        }
+        match (self.front, &self.shortcuts, &self.settings) {
+            (Some(Page::Shortcuts), Some(screen), _) => return &screen.search,
+            (Some(Page::Settings), _, Some(screen)) => return &screen.address,
+            _ => {}
+        }
+        if let Some(goto) = &self.goto {
+            return &goto.input;
+        }
+        match (&self.rename, self.find.focus) {
+            (Some((name, _)), _) => name,
+            (None, Some(focus)) => &self.find.boxes[focus],
+            (None, None) => &self.tab().document,
+        }
+    }
+
+    fn input_context(&self) -> (usize, String) {
+        let document = self.reading_document();
+        let cursor = document.selections()[0].range();
+        let from = self.marked.as_ref().map_or(cursor.start, |marked| marked.start.min(cursor.start));
+        let line = document.line_of(from);
+        let start = document.floor(document.line_start(line).max(from.saturating_sub(1000)));
+        let line_end = document.line_end(document.line_of(cursor.end));
+        // A huge selection is reported only in part.
+        let end = document.floor(line_end.min(from + 2000)).max(start);
+        (start, document.slice(start..end))
+    }
+
+    fn input_range(&self, range: Option<Range<usize>>) -> Range<usize> {
+        let (base, text) = self.input_context();
+        match range {
+            Some(range) => base + from_utf16(&text, range.start)..base + from_utf16(&text, range.end),
+            None => self.marked.clone().unwrap_or_else(|| self.reading_document().selections()[0].range()),
+        }
+    }
+}
+
+/// Runs a formatter: text in, formatted text out.
+fn pipe(program: &Path, args: &[&str], path: &Path, text: &str) -> Result<String, String> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(program)
+        .args(args)
+        .arg(path)
+        .arg("-")
+        .current_dir(path.parent().unwrap_or(Path::new("/")))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let mut stdin = child.stdin.take().unwrap();
+    // Write while reading, or both sides can end up waiting for each other.
+    let output = std::thread::scope(|scope| {
+        scope.spawn(move || std::io::Write::write_all(&mut stdin, text.as_bytes()));
+        child.wait_with_output()
+    });
+    let output = output.map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        let log = String::from_utf8_lossy(&output.stderr);
+        return Err(log.lines().next().unwrap_or("the formatter failed").to_string());
+    }
+    String::from_utf8(output.stdout).map_err(|error| error.to_string())
+}
+
+/// Replaces only the part that differs, so the cursor and scrolling mostly stay put.
+fn smallest_edit(old: &str, new: &str) -> Option<Edit> {
+    if old == new {
+        return None;
+    }
+    let same = |(a, b): &(char, char)| a == b;
+    let start: usize = old.chars().zip(new.chars()).take_while(same).map(|(c, _)| c.len_utf8()).sum();
+    let end: usize = old[start..].chars().rev().zip(new[start..].chars().rev()).take_while(same).map(|(c, _)| c.len_utf8()).sum();
+    Some(Edit { range: start..old.len() - end, text: new[start..new.len() - end].to_string() })
+}
+
+fn colours(path: Option<&Path>, document: &Document) -> Option<Colours> {
+    let grammar = path.and_then(Grammar::for_path).filter(|_| document.len() <= editor_syntax::MAX_BYTES)?;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    Some(Colours { id: NEXT.fetch_add(1, Ordering::Relaxed), grammar, tree: None, parsing: None, outdated: true })
+}
+
+/// Commands that work in any text, from a whole file to the find box. Returns whether
+/// this was one of them.
+pub(crate) fn edit_text(document: &mut Document, command: Command, page: isize, one_line: bool, cx: &mut App) -> bool {
+    use Command::*;
+    match command {
+            Undo => {
+                document.undo();
+            }
+            Redo => {
+                document.redo();
+            }
+            Copy => cx.write_to_clipboard(ClipboardItem::new_string(document.copy())),
+            Cut => {
+                cx.write_to_clipboard(ClipboardItem::new_string(document.copy()));
+                if document.selections().iter().all(Selection::is_empty) {
+                    let lines = document.selections().iter().map(|s| {
+                        let line = document.line_of(s.head);
+                        let end = if line + 1 < document.line_count() { document.line_start(line + 1) } else { document.len() };
+                        Selection { anchor: document.line_start(line), head: end }
+                    });
+                    document.set_selections(lines.collect());
+                }
+                // With everything already selected, the direction doesn't matter.
+                if document.selections().iter().any(|s| !s.is_empty()) {
+                    document.delete(Motion::Right);
+                }
+            }
+            Paste => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    let text = if one_line { text.lines().next().unwrap_or("").to_string() } else { text };
+                    document.paste(&text);
+                }
+            }
+            DeleteLeft => document.delete(Motion::Left),
+            DeleteRight => document.delete(Motion::Right),
+            DeleteWordLeft => document.delete(Motion::WordLeft),
+            DeleteWordRight => document.delete(Motion::WordRight),
+            DeleteLineStart => document.delete(Motion::LineStart),
+
+            Left => document.move_all(Motion::Left, false),
+            Right => document.move_all(Motion::Right, false),
+            Up => document.move_all(Motion::Up, false),
+            Down => document.move_all(Motion::Down, false),
+            WordLeft => document.move_all(Motion::WordLeft, false),
+            WordRight => document.move_all(Motion::WordRight, false),
+            LineStart => document.move_all(Motion::LineStart, false),
+            LineEnd => document.move_all(Motion::LineEnd, false),
+            DocumentStart => document.move_all(Motion::DocumentStart, false),
+            DocumentEnd => document.move_all(Motion::DocumentEnd, false),
+            PageUp => document.move_all(Motion::Rows(-page), false),
+            PageDown => document.move_all(Motion::Rows(page), false),
+            SelectLeft => document.move_all(Motion::Left, true),
+            SelectRight => document.move_all(Motion::Right, true),
+            SelectUp => document.move_all(Motion::Up, true),
+            SelectDown => document.move_all(Motion::Down, true),
+            SelectWordLeft => document.move_all(Motion::WordLeft, true),
+            SelectWordRight => document.move_all(Motion::WordRight, true),
+            SelectLineStart => document.move_all(Motion::LineStart, true),
+            SelectLineEnd => document.move_all(Motion::LineEnd, true),
+            SelectDocumentStart => document.move_all(Motion::DocumentStart, true),
+            SelectDocumentEnd => document.move_all(Motion::DocumentEnd, true),
+            SelectAll => document.select_all(),
+        _ => return false,
+    }
+    true
+}
+
+/// Where a tab from the last session goes among the others.
+fn place_for(order: usize, others: impl Iterator<Item = Option<usize>>) -> usize {
+    let others: Vec<Option<usize>> = others.collect();
+    let next = others.iter().position(|other| other.is_some_and(|other| other > order));
+    next.or_else(|| Some(others.iter().rposition(Option::is_some)? + 1)).unwrap_or(others.len())
+}
+
+fn to_utf16(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    text[..at].encode_utf16().count()
+}
+
+fn from_utf16(text: &str, target: usize) -> usize {
+    let mut units = 0;
+    for (i, c) in text.char_indices() {
+        if units >= target {
+            return i;
+        }
+        units += c.len_utf16();
+    }
+    text.len()
+}
+
+/// Whether the start of the file indents with tabs.
+fn uses_tabs(document: &Document) -> bool {
+    (0..document.line_count().min(200)).any(|line| {
+        let start = document.line_start(line);
+        start < document.line_end(line) && document.slice(start..document.floor(start + 4).max(start)).starts_with('\t')
+    })
+}
+
+fn selected_lines(document: &Document) -> Vec<usize> {
+    let mut lines: Vec<usize> = document
+        .selections()
+        .iter()
+        .flat_map(|selection| {
+            let range = selection.range();
+            let (first, last) = (document.line_of(range.start), document.line_of(range.end));
+            // A selection that ends at the very start of a line doesn't include that line.
+            let last = if last > first && document.line_start(last) == range.end { last - 1 } else { last };
+            first..=last
+        })
+        .collect();
+    lines.dedup();
+    lines
+}
+
+fn indent(document: &mut Document) {
+    let tabs = uses_tabs(document);
+    let several = document.selections().iter().any(|s| document.line_of(s.range().start) != document.line_of(s.range().end));
+    if several {
+        let text = if tabs { "\t".to_string() } else { " ".repeat(look().tab.len()) };
+        let edits = selected_lines(document)
+            .into_iter()
+            .filter(|line| document.line_start(*line) < document.line_end(*line))
+            .map(|line| Edit { range: document.line_start(line)..document.line_start(line), text: text.clone() });
+        document.edit(edits.collect());
+    } else if tabs {
+        document.insert("\t");
+    } else {
+        let selection = document.selections()[0].range().start;
+        let column = document.slice(document.line_start(document.line_of(selection))..selection).chars().count();
+        document.insert(&" ".repeat(look().tab.len() - column % look().tab.len()));
+    }
+}
+
+fn outdent(document: &mut Document) {
+    let edits = selected_lines(document).into_iter().map(|line| {
+        let (start, end) = (document.line_start(line), document.line_end(line));
+        let head = document.slice(start..document.floor(end.min(start + look().tab.len())).max(start));
+        let remove = if head.starts_with('\t') { 1 } else { head.len() - head.trim_start_matches(' ').len() };
+        Edit { range: start..start + remove, text: String::new() }
+    });
+    document.edit(edits.collect());
+}
+
+impl Focusable for Workspace {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl EntityInputHandler for Workspace {
+    fn text_for_range(&mut self, range: Range<usize>, actual: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
+        let (_, text) = self.input_context();
+        let range = from_utf16(&text, range.start)..from_utf16(&text, range.end);
+        actual.replace(to_utf16(&text, range.start)..to_utf16(&text, range.end));
+        Some(text.get(range)?.to_string())
+    }
+
+    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+        let (base, text) = self.input_context();
+        let selection = self.reading_document().selections()[0];
+        let range = selection.range();
+        Some(UTF16Selection {
+            range: to_utf16(&text, range.start - base)..to_utf16(&text, range.end - base),
+            reversed: selection.head < selection.anchor,
+        })
+    }
+
+    fn set_selected_text_range(&mut self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>) {
+        let range = self.input_range(Some(range));
+        self.input_document().set_selections(vec![Selection { anchor: range.start, head: range.end }]);
+        cx.notify();
+    }
+
+    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        Some(self.input_context().1.encode_utf16().count())
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        let marked = self.marked.clone()?;
+        let (base, text) = self.input_context();
+        Some(to_utf16(&text, marked.start - base)..to_utf16(&text, marked.end - base))
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.marked = None;
+        cx.notify();
+    }
+
+    fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Ordinary typing goes to every cursor. The system names a range only when it's
+        // replacing something, such as the end of a composed character.
+        if range.is_some() || self.marked.is_some() {
+            let range = self.input_range(range);
+            self.input_document().set_selections(vec![Selection { anchor: range.start, head: range.end }]);
+        }
+        self.marked = None;
+        self.typed(text);
+        window.notify_text_input_changed(&self.focus);
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, selected: Option<Range<usize>>, window: &mut Window, cx: &mut Context<Self>) {
+        self.popup = None;
+        let range = self.input_range(range);
+        let start = range.start;
+        let document = self.input_document();
+        document.edit(vec![Edit { range, text: text.to_string() }]);
+        let within = selected.map_or(text.len()..text.len(), |s| from_utf16(text, s.start)..from_utf16(text, s.end));
+        document.set_selections(vec![Selection { anchor: start + within.start, head: start + within.end }]);
+        self.marked = (!text.is_empty()).then_some(start..start + text.len());
+        if self.goto.is_some() {
+            self.update_goto();
+        } else if self.front.is_some() {
+            // The list is filtered as it's drawn.
+        } else if self.rename.is_none() && self.find.focus.is_none() {
+            self.tab_mut().reveal = true;
+            self.changed(self.active);
+        } else {
+            self.query_changed();
+        }
+        window.notify_text_input_changed(&self.focus);
+        cx.notify();
+    }
+
+    fn bounds_for_range(&mut self, _: Range<usize>, _: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+        let in_box = self.front.is_some() || self.goto.is_some() || self.rename.is_some() || self.find.focus.is_some();
+        let caret = if in_box { self.box_caret } else { self.caret };
+        Some(Bounds::new(caret, gpui::size(gpui::px(2.), gpui::px(look().line_height))))
+    }
+
+    fn selection_bounds_for_range(&mut self, range: Range<usize>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> Vec<Bounds<Pixels>> {
+        self.bounds_for_range(range, bounds, window, cx).into_iter().collect()
+    }
+
+    fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext};
+    use serde_json::json;
+
+    fn with<'a>(cx: &'a mut TestAppContext, text: &str) -> (gpui::Entity<Workspace>, &'a mut VisualTestContext) {
+        let (workspace, cx) = cx.add_window_view(Workspace::new);
+        workspace.update(cx, |w, _| w.add_tab(None, Document::new(text), None));
+        (workspace, cx)
+    }
+
+    fn list(range: [usize; 2], text: &str) -> serde_json::Value {
+        json!([{ "label": text, "textEdit": { "newText": text, "range": {
+            "start": { "line": 0, "character": range[0] }, "end": { "line": 0, "character": range[1] } } } }])
+    }
+
+    #[gpui::test]
+    fn settings_open_from_the_keyboard(cx: &mut TestAppContext) {
+        cx.update(|cx| drop(keymap::load(cx)));
+        let (workspace, cx) = with(cx, "");
+        cx.update(|window, cx| window.focus(&workspace.focus_handle(cx), cx));
+        for (keys, page) in [("cmd-,", Some(Page::Settings)), ("escape", None), ("cmd-k cmd-s", Some(Page::Shortcuts)), ("escape", None)] {
+            cx.simulate_keystrokes(keys);
+            workspace.read_with(cx, |w, _| assert_eq!(w.front, page, "{keys}"));
+        }
+    }
+
+    #[gpui::test]
+    fn completion_replaces_the_whole_range(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "foobar;");
+        workspace.update_in(cx, |w, window, cx| {
+            w.tab_mut().document.set_selections(vec![Selection::cursor(2)]);
+            w.answered(Ask::Completion, list([0, 6], "food"), window, cx);
+            w.typed("o"); // The list stays open while you type.
+            w.accept_completion();
+            assert_eq!(w.text(), "food;");
+            assert_eq!(w.cursor().utf16, 4);
+        });
+    }
+
+    #[gpui::test]
+    fn completion_for_an_old_cursor_is_dropped(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "fo fo");
+        workspace.update_in(cx, |w, window, cx| {
+            let key: ServerKey = ("C++", PathBuf::from("/"));
+            w.servers.insert(key.clone(), Server { generation: 9, client: None });
+            let cursor = Position { line: 0, utf16: 2 };
+            w.pending.insert((9, 1), Pending { ask: Ask::Completion, tab: w.tab().id, edits: w.edits, cursor });
+            w.tab_mut().document.set_selections(vec![Selection::cursor(5)]);
+            w.server_event(key, 9, Event::Response { id: 1, result: Ok(list([0, 2], "foo")) }, window, cx);
+            assert!(w.popup.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn completion_applies_its_other_changes_after_more_typing(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "top\nf\nend");
+        workspace.update_in(cx, |w, window, cx| {
+            w.tab_mut().document.set_selections(vec![Selection::cursor(5)]);
+            let at = |line: u32| json!({ "start": { "line": line, "character": 0 }, "end": { "line": line, "character": 0 } });
+            let items = json!([{ "label": "food", "additionalTextEdits": [
+                { "range": at(0), "newText": "import\n" }, { "range": at(2), "newText": "declare\n" }] }]);
+            w.answered(Ask::Completion, items, window, cx);
+            w.typed("o");
+            w.accept_completion();
+            assert_eq!(w.text(), "import\ntop\nfood\ndeclare\nend");
+            assert_eq!(w.cursor(), Position { line: 2, utf16: 4 });
+        });
+    }
+
+    #[gpui::test]
+    fn other_edits_close_the_completion_list(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "x=1;fo");
+        workspace.update_in(cx, |w, window, cx| {
+            w.tab_mut().document.set_selections(vec![Selection::cursor(6)]);
+            w.answered(Ask::Completion, list([4, 6], "food"), window, cx);
+            assert!(w.popup.is_some());
+            let at = Position { line: 0, utf16: 1 };
+            w.apply(w.active, vec![TextEdit { range: at..at, text: " ".into() }]);
+            assert!(w.popup.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn a_rename_is_dropped_if_a_tab_closed_meanwhile(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "int foo;");
+        workspace.update_in(cx, |w, window, cx| {
+            let key: ServerKey = ("C++", PathBuf::from("/"));
+            w.servers.insert(key.clone(), Server { generation: 9, client: None });
+            let pending = Pending { ask: Ask::Rename, tab: w.tab().id, edits: w.edits, cursor: w.cursor() };
+            w.pending.insert((9, 1), pending);
+            w.remove_tab(w.tabs[0].id, cx);
+            w.server_event(key, 9, Event::Response { id: 1, result: Ok(json!({})) }, window, cx);
+            assert!(w.message().starts_with("Cancelled"), "{}", w.message());
+        });
+    }
+
+    #[gpui::test]
+    fn the_end_of_a_very_long_line_can_be_seen(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, &format!("{}\nshort", "word ".repeat(20_000)));
+        for command in [Command::LineEnd, Command::Left, Command::LineStart] {
+            workspace.update_in(cx, |w, window, cx| w.run(&Run(command), window, cx));
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| {
+                let x = w.caret.x - w.bounds.left();
+                assert!(x > gpui::px(0.) && x < w.bounds.size.width, "{command:?} drew the cursor at {x:?}");
+                assert_eq!(w.tab().scroll.0 > 0., command != Command::LineStart);
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn closing_find_cancels_its_jump(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "one two");
+        workspace.update_in(cx, |w, window, cx| {
+            w.run(&Run(Command::Find), window, cx);
+            w.typed("two");
+            w.update_background(cx);
+            w.run(&Run(Command::Cancel), window, cx);
+        });
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| assert_eq!(w.selected(), [""]));
+    }
+
+    #[test]
+    fn smallest_edit_gives_the_new_text() {
+        for (old, new) in [("", "a"), ("a", ""), ("aa", "aaa"), ("aéb", "aèb"), ("x 漢 y", "x  漢 y"), ("ab", "ab")] {
+            let mut text = old.to_string();
+            if let Some(edit) = smallest_edit(old, new) {
+                text.replace_range(edit.range, &edit.text);
+            }
+            assert_eq!(text, new);
+        }
+    }
+}

@@ -1,0 +1,766 @@
+//! Runs the tests in a Python, C or C++ file, in separate processes that can be stopped.
+
+use regex::Regex;
+use serde_json::Value;
+use std::{
+    ffi::{OsStr, OsString},
+    fs,
+    io::{self, Read},
+    os::unix::process::{CommandExt, ExitStatusExt},
+    path::{Path, PathBuf},
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{RecvTimeoutError, sync_channel},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Passed,
+    Failed,
+    Skipped,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TestResult {
+    pub name: String,
+    pub status: Status,
+    pub millis: f64,
+    /// What went wrong, or why it was skipped.
+    pub message: String,
+    /// Both sides of a comparison that failed.
+    pub sides: Option<(String, String)>,
+    pub place: Option<(PathBuf, usize)>,
+    /// What the test printed.
+    pub output: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// Which file's tests are being run.
+    File(PathBuf),
+    /// What's happening now, such as the name of the running test.
+    Progress(String),
+    Result(TestResult),
+    /// The run is over. Holds a note if there's something to explain.
+    Finished(String),
+}
+
+pub struct Tools {
+    pub python: Option<PathBuf>,
+    pub c: Option<PathBuf>,
+    pub cpp: Option<PathBuf>,
+    /// The PATH for everything that's run.
+    pub search_path: OsString,
+    /// How long one test may take.
+    pub limit: Duration,
+}
+
+/// A running test run. Dropping it stops everything it started.
+pub struct Run {
+    stop: Arc<AtomicBool>,
+}
+
+impl Run {
+    /// `on_event` is called from another thread. The last event is always `Finished`.
+    /// Runs the tests that belong to `file`, which may be in another one.
+    pub fn start(
+        file: PathBuf,
+        tools: impl FnOnce(&Path) -> Tools + Send + 'static,
+        on_event: impl Fn(Event) + Send + 'static,
+    ) -> Run {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
+        thread::spawn(move || {
+            // Looking for files can be slow, so that's done here too.
+            let file = test_file(&file);
+            let job = Job { tools: tools(&file), file, stop: stopping, send: Box::new(on_event) };
+            (job.send)(Event::File(job.file.clone()));
+            let note = match job.run() {
+                _ if job.stopped() => "Stopped".to_string(),
+                Ok(note) => note,
+                Err(error) => error.to_string(),
+            };
+            (job.send)(Event::Finished(note));
+        });
+        Run { stop }
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Python,
+    C,
+    Cpp,
+}
+
+fn kind(file: &Path) -> Option<Kind> {
+    match file.extension()?.to_str()?.to_lowercase().as_str() {
+        "py" => Some(Kind::Python),
+        "c" => Some(Kind::C),
+        "cpp" | "cc" | "cxx" => Some(Kind::Cpp),
+        _ => None,
+    }
+}
+
+pub fn can_run(file: &Path) -> bool {
+    kind(file).is_some()
+}
+
+static PYTHON_TESTS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^(async\s+)?def\s+test|^class\s+(Test\w*|\w+\(.*TestCase.*\))").unwrap());
+static C_TESTS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:\[\[\w+\]\]\s*|static\s+|inline\s+)*void\s+(test\w*)\s*\(\s*(?:void\s*)?\)\s*(?:noexcept\s*)?$").unwrap());
+static C_TEST_LIKE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(test_\w+)\s*\([^()]*\)[^()=]*$").unwrap());
+static C_NAMESPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:inline\s+)?namespace\s*([\w:]*)$").unwrap());
+
+#[derive(Debug, Default, PartialEq)]
+struct CTests {
+    /// With their namespaces, such as `math::test_add`.
+    names: Vec<String>,
+    /// Look like tests, but can't be called as one.
+    unusable: Vec<String>,
+}
+
+/// Finds test functions in C or C++ by following its braces.
+fn c_tests(text: &str) -> CTests {
+    let (mut tests, mut head) = (CTests::default(), String::new());
+    // The namespace each open brace adds, or `None` inside anything else.
+    let mut open: Vec<Option<String>> = vec![];
+    let mut chars = text.chars().peekable();
+    let mut line_start = true;
+    while let Some(c) = chars.next() {
+        let first = line_start;
+        line_start = c == '\n' || (line_start && c.is_whitespace());
+        match c {
+            '/' if chars.peek() == Some(&'/') => while chars.next_if(|c| *c != '\n').is_some() {},
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut last = ' ';
+                for c in chars.by_ref() {
+                    if last == '*' && c == '/' {
+                        break;
+                    }
+                    last = c;
+                }
+                head.push(' ');
+            }
+            // Preprocessor lines, including those continued with a backslash.
+            '#' if first => {
+                let mut last = ' ';
+                while let Some(c) = chars.next_if(|c| *c != '\n' || last == '\\') {
+                    last = c;
+                }
+            }
+            '"' if head.ends_with('R') => {
+                let mark: String = std::iter::from_fn(|| chars.next_if(|c| *c != '(')).collect();
+                let (end, mut seen) = (format!("){mark}\""), String::new());
+                for c in chars.by_ref() {
+                    seen.push(c);
+                    if seen.ends_with(&end) {
+                        break;
+                    }
+                }
+            }
+            // An apostrophe can also separate digits: 1'000.
+            '\'' if head.ends_with(|c: char| c.is_ascii_hexdigit()) => {}
+            '"' | '\'' => {
+                while let Some(next) = chars.next() {
+                    match next {
+                        '\\' => drop(chars.next()),
+                        next if next == c => break,
+                        _ => {}
+                    }
+                }
+                head.push('"');
+            }
+            '{' => {
+                let start = head.trim();
+                let reachable = open.iter().all(Option::is_some);
+                let mut inside = None;
+                if let Some(space) = C_NAMESPACE.captures(start) {
+                    inside = Some(space[1].to_string());
+                } else if start.starts_with("extern \"") {
+                    inside = Some(String::new());
+                } else if let Some(test) = C_TESTS.captures(start).filter(|_| reachable) {
+                    let spaces = open.iter().flatten().filter(|space| !space.is_empty());
+                    let name = spaces.map(String::as_str).chain([&test[1]]).collect::<Vec<_>>().join("::");
+                    if !tests.names.contains(&name) {
+                        tests.names.push(name);
+                    }
+                } else if let Some(test) = C_TEST_LIKE.captures(start).filter(|_| reachable) {
+                    tests.unusable.push(test[1].to_string());
+                }
+                open.push(inside);
+                head.clear();
+            }
+            '}' => {
+                open.pop();
+                head.clear();
+            }
+            ';' => head.clear(),
+            c => head.push(c),
+        }
+    }
+    tests
+}
+
+fn has_tests(file: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(file) else { return false };
+    if kind(file) == Some(Kind::Python) { PYTHON_TESTS.is_match(&text) } else { c_tests(&text) != CTests::default() }
+}
+
+/// The file whose tests to run: this one, or if it has none, a test file named after it.
+pub fn test_file(file: &Path) -> PathBuf {
+    let (Some(folder), Some(stem), Some(extension)) = (file.parent(), file.file_stem(), file.extension()) else {
+        return file.to_path_buf();
+    };
+    if has_tests(file) {
+        return file.to_path_buf();
+    }
+    let (stem, extension) = (stem.to_string_lossy(), extension.to_string_lossy());
+    let names = [format!("test_{stem}.{extension}"), format!("{stem}_test.{extension}")];
+    [folder.to_path_buf(), folder.join("tests")]
+        .iter()
+        .flat_map(|folder| names.iter().map(|name| folder.join(name)))
+        .find(|file| has_tests(file))
+        .unwrap_or_else(|| file.to_path_buf())
+}
+
+/// A folder that's deleted when the run ends.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> io::Result<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let name = format!("editor-run-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let folder = std::env::temp_dir().join(name);
+        // Leftovers from a crashed run with the same process number.
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir(&folder)?;
+        Ok(Scratch(folder))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Job {
+    file: PathBuf,
+    tools: Tools,
+    stop: Arc<AtomicBool>,
+    send: Box<dyn Fn(Event) + Send>,
+}
+
+/// Where a line came from.
+#[derive(Clone, Copy, PartialEq)]
+enum Pipe {
+    Output,
+    Errors,
+}
+
+/// How a process ended.
+enum Ended {
+    Exited(ExitStatus),
+    TimedOut,
+    Stopped,
+}
+
+const MAX_OUTPUT: usize = 100_000;
+/// Longer lines are split. Results are always much shorter than this.
+const MAX_LINE: usize = 4 << 20;
+
+impl Job {
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    fn run(&self) -> io::Result<String> {
+        let missing = |what: &str| io::Error::new(io::ErrorKind::NotFound, format!("{what} isn't installed"));
+        let tests = has_tests(&self.file);
+        match kind(&self.file) {
+            None => Err(io::Error::other("Only Python, C and C++ files can be run so far")),
+            Some(Kind::Python) => {
+                let python = self.tools.python.as_ref().ok_or_else(|| missing("Python"))?;
+                if tests { self.python_tests(python) } else { self.program(self.command(python).arg("-u").arg(&self.file)) }
+            }
+            Some(Kind::C) => self.compiled(self.tools.c.as_ref().ok_or_else(|| missing("A C compiler"))?, "c", tests),
+            Some(Kind::Cpp) => self.compiled(self.tools.cpp.as_ref().ok_or_else(|| missing("A C++ compiler"))?, "cpp", tests),
+        }
+    }
+
+    fn command(&self, program: impl AsRef<OsStr>) -> Command {
+        let mut command = Command::new(program);
+        command
+            .current_dir(self.file.parent().unwrap_or(Path::new("/")))
+            .env("PATH", &self.tools.search_path)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .env("PYTHONIOENCODING", "utf-8")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            // Its own group, so stopping it also stops anything it started.
+            .process_group(0);
+        command
+    }
+
+    /// Runs a process, passing on each line. `limit` is the longest it may go without a
+    /// line for which `on_line` returns true.
+    fn watch(&self, command: &mut Command, limit: Option<Duration>, mut on_line: impl FnMut(String, Pipe) -> bool) -> io::Result<Ended> {
+        let mut child = Group(command.spawn()?);
+        // A small queue makes a program that prints endlessly wait, instead of filling memory.
+        let (send, lines) = sync_channel(256);
+        let pipes: [(Box<dyn Read + Send>, Pipe); 2] =
+            [(Box::new(child.0.stdout.take().unwrap()), Pipe::Output), (Box::new(child.0.stderr.take().unwrap()), Pipe::Errors)];
+        for (pipe, kind) in pipes {
+            let send = send.clone();
+            thread::spawn(move || read_lines(pipe, |line| send.send((line, kind)).is_ok()));
+        }
+        drop(send);
+        let mut deadline = limit.map(|limit| Instant::now() + limit);
+        let mut exited: Option<(ExitStatus, Instant)> = None;
+        let mut checked = Instant::now();
+        loop {
+            if self.stopped() {
+                return Ok(Ended::Stopped);
+            }
+            if deadline.is_some_and(|deadline| Instant::now() > deadline) {
+                return Ok(Ended::TimedOut);
+            }
+            match lines.recv_timeout(Duration::from_millis(20)) {
+                Ok((line, kind)) => {
+                    if on_line(line, kind) {
+                        deadline = limit.map(|limit| Instant::now() + limit);
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    if let Some(status) = child.0.try_wait()? {
+                        return Ok(Ended::Exited(status));
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            // Also while lines keep coming, because something it started may never stop printing.
+            if checked.elapsed() < Duration::from_millis(20) {
+                continue;
+            }
+            checked = Instant::now();
+            if exited.is_none() {
+                exited = child.0.try_wait()?.map(|status| (status, Instant::now()));
+            }
+            if let Some((status, at)) = exited
+                && at.elapsed() > Duration::from_millis(300)
+            {
+                return Ok(Ended::Exited(status));
+            }
+        }
+    }
+
+    fn python_tests(&self, python: &Path) -> io::Result<String> {
+        let (scratch, marker) = (Scratch::new()?, marker());
+        let script = scratch.0.join("run_tests.py");
+        fs::write(&script, include_str!("run_tests.py"))?;
+        let (mut running, mut loose, mut count, mut finished) = (None::<String>, String::new(), 0, false);
+        let mut command = self.command(python);
+        command.arg("-u").arg(&script).arg(&self.file).arg(&marker);
+        (self.send)(Event::Progress("Loading".into()));
+        let ended = self.watch(&mut command, Some(self.tools.limit), |line, _| {
+            let Some(event) = event(&line, &marker) else {
+                keep(&mut loose, &line);
+                return false;
+            };
+            let name = event["name"].as_str().unwrap_or("").to_string();
+            match event["event"].as_str() {
+                Some("start") => {
+                    (self.send)(Event::Progress(name.clone()));
+                    running = Some(name);
+                }
+                Some("result") => {
+                    running = None;
+                    count += 1;
+                    let printed = std::mem::take(&mut loose);
+                    (self.send)(Event::Result(self.result(name, &event, printed)));
+                }
+                // Never let a lost result look like success.
+                Some("end") => finished = running.is_none() && event["results"].as_u64() == Some(count),
+                _ => {}
+            }
+            true
+        })?;
+        let name = running.unwrap_or_else(|| "Loading the file".into());
+        match ended {
+            Ended::Stopped => {}
+            Ended::TimedOut => {
+                let message = self.too_slow();
+                (self.send)(Event::Result(failed(name, message, self.tools.limit, loose)));
+                return Ok("Later tests weren't run, because this one didn't finish".into());
+            }
+            Ended::Exited(_) if finished => {}
+            Ended::Exited(status) => {
+                let message = if status.success() { "Its result was lost".into() } else { describe(status) };
+                (self.send)(Event::Result(failed(name, message, Duration::ZERO, loose)));
+                return Ok("Later tests may not have run, because Python stopped early".into());
+            }
+        }
+        Ok(if count == 0 { "No tests were found".into() } else { String::new() })
+    }
+
+    fn too_slow(&self) -> String {
+        format!("Took longer than {} seconds, so it was stopped. Is there an endless loop, or a faster way?", self.tools.limit.as_secs_f32())
+    }
+
+    fn result(&self, name: String, event: &Value, printed: String) -> TestResult {
+        let text = |key: &str| event[key].as_str().map(str::to_string);
+        let mut output = text("output").unwrap_or_default();
+        keep(&mut output, &printed);
+        TestResult {
+            name,
+            status: match event["status"].as_str() {
+                Some("passed") => Status::Passed,
+                Some("skipped") => Status::Skipped,
+                _ => Status::Failed,
+            },
+            millis: event["millis"].as_f64().unwrap_or(0.),
+            message: text("message").unwrap_or_default(),
+            sides: text("left").zip(text("right")),
+            place: event["line"].as_u64().map(|line| {
+                (text("file").map_or_else(|| self.file.clone(), PathBuf::from), line as usize)
+            }),
+            output: output.trim_end().to_string(),
+        }
+    }
+
+    /// Runs a whole file that has no tests, and reports it as if it were one.
+    fn program(&self, command: &mut Command) -> io::Result<String> {
+        self.program_marked(command, &marker())?;
+        Ok("This file has no tests, so it was run as a program".into())
+    }
+
+    fn program_marked(&self, command: &mut Command, marker: &str) -> io::Result<()> {
+        let name = self.file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        // A program may be meant to run for a long time, so only you can stop it.
+        if let Some(result) = self.one(name, command, None, marker)? {
+            (self.send)(Event::Result(result));
+        }
+        Ok(())
+    }
+
+    /// Runs one process as one test. `None` if it was stopped.
+    fn one(&self, name: String, command: &mut Command, limit: Option<Duration>, marker: &str) -> io::Result<Option<TestResult>> {
+        (self.send)(Event::Progress(name.clone()));
+        let (started, mut output, mut problem) = (Instant::now(), String::new(), None);
+        // Also apart, because lines from the two can arrive in any order.
+        let (mut printed, mut errors) = (String::new(), String::new());
+        let ended = self.watch(command.env("EDITOR_TEST_MARKER", marker), limit, |line, kind| {
+            match event(&line, marker) {
+                Some(event) => problem = Some(event),
+                None => {
+                    keep(&mut output, &line);
+                    keep(if kind == Pipe::Output { &mut printed } else { &mut errors }, &line);
+                }
+            }
+            false
+        })?;
+        let status = match ended {
+            Ended::Stopped => return Ok(None),
+            Ended::TimedOut => return Ok(Some(failed(name, self.too_slow(), started.elapsed(), output))),
+            Ended::Exited(status) => status,
+        };
+        let millis = started.elapsed().as_secs_f64() * 1000.;
+        if let Some(problem) = problem {
+            return Ok(Some(TestResult { millis, ..self.result(name, &problem, output) }));
+        }
+        if status.success() {
+            let output = output.trim_end().to_string();
+            return Ok(Some(TestResult { name, status: Status::Passed, millis, message: String::new(), sides: None, place: None, output }));
+        }
+        let (message, line) = self.explain(&errors).or_else(|| self.explain(&output)).unwrap_or_else(|| (describe(status), None));
+        let place = line.map(|line| (self.file.clone(), line));
+        // The memory checker's own report says nothing more that's useful to read. What your
+        // code printed does.
+        if let Some(at) = errors.find("ERROR: AddressSanitizer: ").or_else(|| errors.find("runtime error: ")) {
+            errors.truncate(errors[..at].rfind('\n').map_or(0, |at| at + 1));
+            errors.truncate(errors.trim_end_matches(['=', '\n']).len());
+            output = printed + &errors;
+        }
+        Ok(Some(TestResult { place, ..failed(name, message, started.elapsed(), output) }))
+    }
+
+    /// Finds the reason in what a crashed program printed.
+    fn explain(&self, output: &str) -> Option<(String, Option<usize>)> {
+        // Apple's memory checker garbles anything that isn't plain ASCII, so allow any text there.
+        let name = self.file.file_name()?.to_string_lossy().into_owned();
+        let parts: Vec<String> = name.split(|c: char| !c.is_ascii()).map(regex::escape).collect();
+        let file = parts.join(".*?");
+        let place = Regex::new(&format!(r#"{file}(?::|", line )(\d+)"#)).ok()?;
+        let line_in = |text: &str| place.captures_iter(text).last().and_then(|found| found[1].parse().ok());
+        if let Some(line) = output.lines().find(|line| line.contains("runtime error: ")) {
+            return Some((line.split_once("runtime error: ")?.1.to_string(), line_in(line)));
+        }
+        if let Some((_, error)) = output.split_once("ERROR: AddressSanitizer: ") {
+            let name = error.split_whitespace().next()?;
+            let message = match name {
+                "heap-buffer-overflow" | "stack-buffer-overflow" | "global-buffer-overflow" | "container-overflow" => {
+                    "Read or wrote outside an array or container"
+                }
+                "heap-use-after-free" => "Used memory after it was freed",
+                "stack-use-after-return" | "stack-use-after-scope" => "Used a local variable that no longer exists",
+                "stack-overflow" => "Ran out of stack space. Does a function keep calling itself?",
+                "attempting" => "Freed the same memory twice, or memory that wasn't allocated",
+                "SEGV" => "Used an invalid pointer, such as nullptr",
+                name => name,
+            };
+            // The first mention in the stack is where it happened.
+            let first = error.lines().filter(|line| line.trim_start().starts_with('#')).find_map(line_in);
+            return Some((message.to_string(), first));
+        }
+        // Python: the last line is the error, and the last place in this file is where.
+        if output.contains("Traceback (most recent call last)") || output.contains("SyntaxError") {
+            let last = output.lines().rev().find(|line| !line.trim().is_empty() && !line.starts_with(' '))?;
+            return Some((last.to_string(), line_in(output)));
+        }
+        let assertion = output.lines().rev().find(|line| line.starts_with("Assertion failed: "))?;
+        static LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"line (\d+)\.$").unwrap());
+        let line = LINE.captures(assertion).and_then(|found| found[1].parse().ok());
+        Some((assertion.to_string(), line))
+    }
+
+    fn compiled(&self, compiler: &Path, extension: &str, tests: bool) -> io::Result<String> {
+        let (scratch, marker) = (Scratch::new()?, marker());
+        let (source, program) = (scratch.0.join(format!("run.{extension}")), scratch.0.join("run"));
+        fs::write(scratch.0.join("assert.h"), include_str!("cpp/assert.h"))?;
+        let path = self.file.to_string_lossy();
+        if path.contains(['"', '\n', '\\']) {
+            return Err(io::Error::other("The file's path contains characters that the compiler can't handle"));
+        }
+        let text = fs::read_to_string(&self.file)?;
+        let found = c_tests(&text);
+        fs::write(&source, wrapper(&path, if tests { &found.names } else { &[] }, extension == "cpp"))?;
+
+        (self.send)(Event::Progress("Compiling".into()));
+        let mut command = self.command(compiler);
+        command
+            .arg(if extension == "cpp" { "-std=c++20" } else { "-std=c17" })
+            .args(["-g", "-O1", "-w", "-fno-omit-frame-pointer", "-fno-color-diagnostics"])
+            .args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"])
+            .args(self.project_flags())
+            .arg("-I")
+            .arg(&scratch.0)
+            .arg("-iquote")
+            .arg(self.file.parent().unwrap_or(Path::new("/")))
+            .arg(&source)
+            .arg("-o")
+            .arg(&program);
+        let mut log = String::new();
+        let ended = self.watch(&mut command, None, |line, _| {
+            keep(&mut log, &line);
+            false
+        })?;
+        match ended {
+            Ended::Exited(status) if status.success() => {}
+            Ended::Exited(_) => {
+                self.compile_errors(&log);
+                return Ok("It doesn't compile yet".into());
+            }
+            _ => return Ok(String::new()),
+        }
+        if !tests {
+            self.program_marked(&mut self.command(&program), &marker)?;
+            return Ok("This file has no tests, so it was run as a program".into());
+        }
+        // One process per test, so a crash in one doesn't hide the others.
+        for name in found.names {
+            let result = self.one(name.clone(), self.command(&program).arg(&name), Some(self.tools.limit), &marker)?;
+            let Some(result) = result else { break };
+            (self.send)(Event::Result(result));
+        }
+        for name in found.unusable {
+            let message = format!("Not run, because only tests written as void {name}() can be");
+            (self.send)(Event::Result(TestResult { status: Status::Skipped, ..failed(name, message, Duration::ZERO, String::new()) }));
+        }
+        Ok(String::new())
+    }
+
+    /// Options from the nearest `compile_flags.txt`, which clangd uses too.
+    fn project_flags(&self) -> Vec<String> {
+        let found = self.file.ancestors().skip(1).find_map(|folder| {
+            Some((folder, fs::read_to_string(folder.join("compile_flags.txt")).ok()?))
+        });
+        let Some((folder, flags)) = found else { return vec![] };
+        // Paths in it are relative to where it is.
+        let mut all = vec!["-working-directory".to_string(), folder.to_string_lossy().into_owned()];
+        all.extend(flags.lines().map(str::trim).filter(|flag| !flag.is_empty()).map(str::to_string));
+        all
+    }
+
+    fn compile_errors(&self, log: &str) {
+        static ERROR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?):(\d+):\d+: (?:fatal )?error: (.+)$").unwrap());
+        let mut any = false;
+        for found in log.lines().filter_map(|line| ERROR.captures(line)).take(20) {
+            any = true;
+            let place = (PathBuf::from(&found[1]), found[2].parse().unwrap_or(1));
+            (self.send)(Event::Result(TestResult {
+                place: Some(place),
+                ..failed("Compiler error".into(), found[3].to_string(), Duration::ZERO, String::new())
+            }));
+        }
+        if !any {
+            let message = if log.contains("_main\"") || log.contains("undefined reference to `main'") {
+                "There's nothing to run: add a main function, or a test such as void test_example()"
+            } else {
+                "The compiler reported a problem"
+            };
+            (self.send)(Event::Result(failed("Compiler error".into(), message.into(), Duration::ZERO, log.to_string())));
+        }
+    }
+}
+
+/// The program that's compiled: your file, plus a `main` that runs one test by name.
+fn wrapper(path: &str, tests: &[String], cpp: bool) -> String {
+    // Sends printed text on line by line, or a crash would lose it.
+    let printing = "#include <stdio.h>\n__attribute__((constructor)) static void editor_test_print(void) { setvbuf(stdout, NULL, _IOLBF, 1 << 16); }\n";
+    printing.to_string() + &wrapped(path, tests, cpp)
+}
+
+fn wrapped(path: &str, tests: &[String], cpp: bool) -> String {
+    if tests.is_empty() {
+        return format!("#include \"{path}\"\n");
+    }
+    let calls: String =
+        tests.iter().map(|name| format!("    if (!strcmp(argv[1], \"{name}\")) {{ {name}(); return 0; }}\n")).collect();
+    let main = format!("int main(int argc, char** argv) {{\n    if (argc < 2) return 2;\n{calls}    return 2;\n}}\n");
+    if !cpp {
+        return format!("#define main editor_test_your_main\n#include \"{path}\"\n#undef main\n#include <string.h>\n{main}");
+    }
+    // Uncaught exceptions would otherwise only say "abort".
+    let main = main.replace("int main(", "static int editor_test_run(");
+    format!(
+        "#include <exception>\n#include <cstring>\n#include <assert.h>\n\
+         #define main editor_test_your_main\n#include \"{path}\"\n#undef main\n{main}\
+         int main(int argc, char** argv) {{\n\
+         #if __cplusplus >= 202002L\n    try {{ return editor_test_run(argc, argv); }}\n\
+         \x20   catch (const std::exception& error) {{ editor_test::begin(); editor_test::report(std::string(\"Uncaught exception: \") + error.what(), nullptr, 0); }}\n\
+         \x20   catch (...) {{ editor_test::begin(); editor_test::report(\"Uncaught exception\", nullptr, 0); }}\n    return 1;\n\
+         #else\n    return editor_test_run(argc, argv);\n#endif\n}}\n"
+    )
+}
+
+/// Marks our own lines, so nothing a test prints can be mistaken for one.
+fn marker() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos());
+    format!("@@editor-{:x}-{time:x}-{}@@", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+fn event(line: &str, marker: &str) -> Option<Value> {
+    serde_json::from_str(line.strip_prefix(marker)?).ok()
+}
+
+/// Adds a line of output, up to a limit.
+fn keep(output: &mut String, line: &str) {
+    if output.len() < MAX_OUTPUT && !(line.is_empty() && output.is_empty()) {
+        output.push_str(line);
+        output.push('\n');
+        if output.len() >= MAX_OUTPUT {
+            output.push_str("… (the rest was left out)\n");
+        }
+    }
+}
+
+fn failed(name: String, message: String, time: Duration, output: String) -> TestResult {
+    TestResult {
+        name,
+        status: Status::Failed,
+        millis: time.as_secs_f64() * 1000.,
+        message,
+        sides: None,
+        place: None,
+        output: output.trim_end().to_string(),
+    }
+}
+
+fn describe(status: ExitStatus) -> String {
+    match (status.signal(), status.code()) {
+        (Some(6), _) => "It stopped itself (abort)".into(),
+        (Some(8), _) => "Impossible arithmetic, such as dividing by zero".into(),
+        (Some(10 | 11), _) => "It crashed by using an invalid pointer".into(),
+        (Some(signal), _) => format!("It was stopped by signal {signal}"),
+        (_, Some(code)) => format!("It ended with exit code {code}"),
+        _ => "It failed".into(),
+    }
+}
+
+fn read_lines(mut pipe: impl Read, mut send: impl FnMut(String) -> bool) {
+    let (mut buffer, mut line) = ([0; 8192], Vec::new());
+    while let Ok(count) = pipe.read(&mut buffer) {
+        if count == 0 {
+            break;
+        }
+        for byte in &buffer[..count] {
+            // Split extremely long lines, so they can't use up all memory.
+            if *byte == b'\n' || line.len() > MAX_LINE {
+                if !send(String::from_utf8_lossy(&line).trim_end_matches('\r').to_string()) {
+                    return;
+                }
+                line.clear();
+            }
+            if *byte != b'\n' {
+                line.push(*byte);
+            }
+        }
+    }
+    if !line.is_empty() {
+        send(String::from_utf8_lossy(&line).into_owned());
+    }
+}
+
+/// A process and everything it started. All of it is stopped when this is dropped.
+struct Group(Child);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        unsafe extern "C" {
+            fn kill(pid: i32, signal: i32) -> i32;
+        }
+        // SAFETY: a plain system call. The child hasn't been replaced by another process,
+        // because its group exists until everything in it is gone or this has waited for it.
+        unsafe { kill(-(self.0.id() as i32), 9) };
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_c_tests() {
+        let found = c_tests(
+            "#include <x>\n#define T(x) \\\n  void test_macro() {\nvoid test_declared();\n// void test_comment() {\n/* void test_block() { */\n\
+             void test_a() { if (x) { f(\"}\"); } char c = '}'; int n = 1'000; }\n  static void\ntest_b(void)\n{ auto s = R\"x( } )\" )x\"; }\n\
+             namespace { void test_c() noexcept { } }\nnamespace a::b { namespace c { void test_d() {} } }\nextern \"C\" { void test_e() {} }\n\
+             struct S { void test_method() {} };\nbool test_bool() { return true; }\nvoid test_with(int x) {}\nvoid tested(int x) {}\n\
+             int main() { test_a(); if (test_bool()) { } }\nvoid test_last() {}\n",
+        );
+        assert_eq!(found.names, ["test_a", "test_b", "test_c", "a::b::c::test_d", "test_e", "test_last"]);
+        assert_eq!(found.unusable, ["test_bool", "test_with"]);
+    }
+}

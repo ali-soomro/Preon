@@ -1,0 +1,150 @@
+//! Connects your settings, shortcuts and themes files to the sync engine.
+
+use crate::{files, keymap, look::{self, Layer}, jsonc};
+use editor_sync::{Error, Store, Values};
+use serde_json::Value;
+use std::{io, path::Path};
+
+/// Reads and changes the files in the settings folder. `this-machine.json` is left out.
+pub struct SettingsFolder;
+
+const SETTING: &str = "settings/";
+const KEYS: &str = "keys/";
+const THEME: &str = "themes/";
+
+fn theme_key(name: &str) -> String {
+    format!("{THEME}{}", name.to_ascii_lowercase())
+}
+
+fn read(path: &Path) -> Result<Option<String>, Error> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Error(format!("couldn't read {}: {error}", path.display()))),
+    }
+}
+
+fn mistake(file: &str, problem: String) -> Error {
+    Error(format!("paused until {file} is fixed: {problem}"))
+}
+
+fn write(path: &Path, before: Option<files::Stamp>, text: &str) -> Result<(), Error> {
+    let failed = |error: io::Error| Error(format!("couldn't change {}: {error}", path.display()));
+    std::fs::create_dir_all(path.parent().unwrap()).map_err(failed)?;
+    files::write(path, before, std::iter::once(text)).map_err(failed)?;
+    Ok(())
+}
+
+fn settings(text: &str) -> Result<Values, Error> {
+    let (values, problems) = look::read_layer(text);
+    match problems.into_iter().next() {
+        Some(problem) => Err(mistake("settings.json", problem)),
+        None => Ok(values.into_iter().map(|(name, value)| (format!("{SETTING}{name}"), value)).collect()),
+    }
+}
+
+fn shortcuts(text: &str) -> Result<Values, Error> {
+    keymap::synced_values(text).map_err(|problem| mistake("keybindings.json", problem))
+}
+
+impl Store for SettingsFolder {
+    fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
+        let (mut values, mut missing) = (Values::new(), vec![]);
+        match read(&look::settings_file(Layer::Everywhere))? {
+            Some(text) => values.extend(settings(&text)?),
+            None => missing.push(SETTING.to_string()),
+        }
+        match read(&keymap::user_file())? {
+            Some(text) => values.extend(shortcuts(&text)?),
+            None => missing.push(KEYS.to_string()),
+        }
+        match std::fs::metadata(look::themes_folder()) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => missing.push(THEME.to_string()),
+            Err(error) => return Err(Error(format!("couldn't read the themes folder: {error}"))),
+            Ok(_) => {}
+        }
+        let themes = look::theme_files().map_err(|error| Error(format!("couldn't read the themes folder: {error}")))?;
+        for (name, path) in themes {
+            if std::fs::metadata(&path).is_ok_and(|file| file.len() > look::MAX_THEME) {
+                return Err(mistake(&format!("themes/{name}.json"), "it's too big".into()));
+            }
+            // It can disappear between listing and reading.
+            let Some(text) = read(&path)? else { continue };
+            look::parse_theme(&text).map_err(|problem| mistake(&format!("themes/{name}.json"), problem))?;
+            if values.insert(theme_key(&name), Value::from(text)).is_some() {
+                return Err(mistake(&format!("themes/{name}.json"), "another theme's name differs only in capitals".into()));
+            }
+        }
+        Ok((values, missing))
+    }
+
+    fn apply(&mut self, changes: &Values, before: &Values) -> Result<(), Error> {
+        let unchanged = |now: &Values, name: &String| now.get(name) == before.get(name);
+
+        let path = look::settings_file(Layer::Everywhere);
+        let stamp = files::stamp(&path);
+        let old = read(&path)?.unwrap_or_default();
+        let now = settings(&old)?;
+        let mut text = if old.trim().is_empty() { look::new_settings_file(Layer::Everywhere) } else { old.clone() };
+        let mut changed = false;
+        for (name, value) in changes.range(SETTING.to_string()..).take_while(|(name, _)| name.starts_with(SETTING)) {
+            let short = &name[SETTING.len()..];
+            if unchanged(&now, name) && (value.is_null() || look::check(short, value).is_ok()) {
+                text = jsonc::set(&text, short, Some(value).filter(|value| !value.is_null()));
+                changed = true;
+            }
+        }
+        if changed && text != old {
+            write(&path, stamp, &text)?;
+        }
+
+        let path = keymap::user_file();
+        let stamp = files::stamp(&path);
+        let old = read(&path)?.unwrap_or_default();
+        let now = shortcuts(&old)?;
+        let mut text = old.clone();
+        for (name, value) in changes.range(KEYS.to_string()..).take_while(|(name, _)| name.starts_with(KEYS)) {
+            if unchanged(&now, name)
+                && let Some(new) = keymap::with_synced_value(&text, name, value)
+            {
+                text = new;
+            }
+        }
+        if text != old {
+            write(&path, stamp, &text)?;
+        }
+
+        for (name, value) in changes.range(THEME.to_string()..).take_while(|(name, _)| name.starts_with(THEME)) {
+            let failed = |error: io::Error| Error(format!("couldn't change a theme: {error}"));
+            let path = look::theme_file(&name[THEME.len()..]).map_err(failed)?;
+            let stamp = path.as_ref().and_then(|path| files::stamp(path));
+            let old = match &path {
+                Some(path) => read(path)?,
+                None => None,
+            };
+            // Changed meanwhile, so the next sync looks at it again.
+            if old.as_deref() != before.get(name).and_then(Value::as_str) {
+                continue;
+            }
+            match (value, path, stamp) {
+                (Value::Null, Some(path), Some(stamp)) => files::remove(&path, stamp).map_err(failed)?,
+                (Value::String(text), path, _) => {
+                    let short = &name[THEME.len()..];
+                    let good = look::is_theme_name(short)
+                        && theme_key(short) == *name
+                        && text.len() as u64 <= look::MAX_THEME
+                        && look::parse_theme(text).is_ok();
+                    if good && old.as_ref() != Some(text) {
+                        // Capitals aren't synced, because computers disagree on whether they
+                        // matter. A file that's here already keeps its own.
+                        let title = short[..1].to_uppercase() + &short[1..];
+                        let path = path.unwrap_or_else(|| look::themes_folder().join(format!("{title}.json")));
+                        write(&path, stamp, text)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}

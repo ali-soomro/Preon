@@ -1,0 +1,12 @@
+[package]
+name = "editor-syntax"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+editor-core = { path = "../core" }
+tree-sitter = "=0.27.3"
+tree-sitter-cpp = "=0.23.4"
+tree-sitter-json = "=0.24.8"
+tree-sitter-python = "=0.25.0"

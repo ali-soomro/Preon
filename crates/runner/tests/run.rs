@@ -1,0 +1,324 @@
+use editor_runner::*;
+use std::{fs, path::{Path, PathBuf}, sync::mpsc::channel, time::{Duration, Instant}};
+
+fn write(name: &str, text: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("editor-runner-{}-{}", std::process::id(), name.replace('.', "-")));
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.canonicalize().unwrap().join(name);
+    fs::write(&file, text).unwrap();
+    file
+}
+
+fn tools() -> Tools {
+    let find = |name: &str| std::env::split_paths("/opt/homebrew/bin:/usr/bin").map(|f| f.join(name)).find(|p| p.is_file());
+    Tools { python: find("python3"), c: find("clang"), cpp: find("clang++"), search_path: std::env::var_os("PATH").unwrap(), limit: Duration::from_secs(3) }
+}
+
+fn run(file: &Path) -> (Vec<TestResult>, String) {
+    let (send, events) = channel();
+    let _run = Run::start(file.to_path_buf(), |_| tools(), move |event| { let _ = send.send(event); });
+    let mut results = vec![];
+    loop {
+        match events.recv_timeout(Duration::from_secs(60)).expect("the run never finished") {
+            Event::Result(result) => results.push(result),
+            Event::Finished(note) => return (results, note),
+            Event::Progress(_) | Event::File(_) => {}
+        }
+    }
+}
+
+fn get<'a>(results: &'a [TestResult], name: &str) -> &'a TestResult {
+    results.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("no {name} in {results:#?}"))
+}
+fn line(result: &TestResult) -> usize { result.place.as_ref().unwrap_or_else(|| panic!("no place: {result:?}")).1 }
+
+#[test]
+fn python_tests() {
+    let file = write("solution 漢.py", r#"import unittest
+def add(a, b): return a + b
+def test_good():
+    print("hello 🙂")
+    assert add(1, 2) == 3
+def test_bad():
+    print("before")
+    assert add(1, 2) == [4, "é"], "sums " + "differ"
+def test_false():
+    assert add(0, 0)
+def test_error():
+    return {}["missing"]
+def test_exit():
+    exit()
+async def test_async():
+    assert "a" == "b"
+def test_argument(tmp_path): pass
+class TestThing:
+    def setup_method(self): self.x = 1
+    def test_method(self): assert self.x == 1
+class Case(unittest.TestCase):
+    def setUp(self): self.x = 1
+    def test_equal(self):
+        self.assertEqual(self.x, 2)
+    @unittest.skip("later")
+    def test_skipped(self): pass
+if __name__ == "__main__":
+    raise Exception("must not run")
+"#);
+    let (results, note) = run(&file);
+    assert_eq!(note, "");
+    let status = |name| get(&results, name).status;
+    assert_eq!((status("test_good"), get(&results, "test_good").output.as_str()), (Status::Passed, "hello 🙂"));
+    let bad = get(&results, "test_bad");
+    assert_eq!((bad.status, line(bad), bad.message.as_str(), bad.output.as_str()), (Status::Failed, 8, "sums differ", "before"));
+    assert_eq!(bad.sides, Some(("3".into(), "[4, 'é']".into())));
+    assert_eq!(bad.place.as_ref().unwrap().0, file);
+    assert_eq!(line(get(&results, "test_false")), 10);
+    assert!(get(&results, "test_error").message.contains("KeyError: 'missing'"));
+    assert_eq!(status("test_exit"), Status::Failed);
+    assert_eq!(line(get(&results, "test_async")), 16);
+    assert!(get(&results, "test_argument").message.contains("tmp_path"));
+    assert_eq!(status("TestThing.test_method"), Status::Passed);
+    let case = get(&results, "Case.test_equal");
+    assert_eq!((case.status, line(case)), (Status::Failed, 24));
+    assert!(case.message.contains("1 != 2"));
+    assert_eq!(status("Case.test_skipped"), Status::Skipped);
+    assert_eq!(results.len(), 10);
+}
+
+#[test]
+fn python_problems() {
+    let (results, _) = run(&write("syntax.py", "def test_a():\n    pass\nx = = 1\n"));
+    assert_eq!((line(&results[0]), results[0].status), (3, Status::Failed));
+    let (results, note) = run(&write("slow.py", "def test_a(): pass\ndef test_b():\n    while True: pass\ndef test_c(): pass\n"));
+    assert_eq!(results.len(), 2);
+    assert!(results[1].message.contains("endless loop") && note.contains("weren't run"), "{results:?} {note}");
+    let (results, note) = run(&write("plain.py", "print('hi')\nassert 1 == 2\n"));
+    assert_eq!((results[0].status, line(&results[0])), (Status::Failed, 2));
+    assert!(results[0].output.starts_with("hi\n") && note.contains("no tests"));
+    let (results, _) = run(&write("noisy.py", "def test_a():\n    for i in range(10**6): print('x' * 50)\n"));
+    assert!(results[0].status == Status::Passed && results[0].output.len() < 200_000);
+}
+
+const CPP: &str = r#"#include <cassert>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <iostream>
+#include <vector>
+using namespace std;
+struct Odd { int x; bool operator==(const Odd&) const = default; };
+vector<int> twice(vector<int> v) { for (int& x : v) x *= 2; return v; }
+int main() { return 7; }
+void test_good() {
+    cout << "hello 🙂" << endl;
+    int* p = nullptr;
+    assert(p == NULL); assert(p == nullptr); assert(!p);
+    assert(twice({1, 2}) == vector<int>{2, 4});
+    assert(1 < 2 && string("a") != "b"); assert(true || 1 == 2);
+    assert((map<string, int>{{"a", 1}}.size()) == 1u);
+    assert(1 & 1); assert(1 | 0); assert(1 ^ 2); assert(1 & 2 == 2); assert((1 <=> 2) < 0); assert(1 <=> 1 == 0);
+}
+void test_vector() {
+    assert(twice({1, 2}) == vector<int>{2, 5});
+}
+void test_text() { assert(string("a\"\n") == "b"); }
+void test_message() { assert(false && "never"); }
+void test_odd() { assert(Odd{1} == Odd{2}); }
+void test_map() { assert(map<string, int>{{"a", 1}} == map<string, int>{}); }
+void test_optional() { assert(optional<int>(3) == optional<int>()); }
+void test_throw() { throw runtime_error("oh no"); }
+void test_outside() {
+    vector<int> v(3); puts("mine"); cerr << "also mine" << endl;
+    int i = 3; volatile int x = v.data()[i];
+}
+void test_overflow() {
+    int big = 2147483647; volatile int one = 1;
+    volatile int sum = big + one;
+}
+void test_null() { int* volatile p = nullptr; *p = 1; }
+void test_loop() { volatile unsigned i = 0; while (true) i = i + 1; }
+static void test_last()
+{
+    assert(2 == 2);
+}
+"#;
+
+#[test]
+fn cpp_tests() {
+    let file = write("solution 漢.cpp", CPP);
+    let (results, note) = run(&file);
+    assert_eq!(note, "", "{results:#?}");
+    let good = get(&results, "test_good");
+    assert_eq!((good.status, good.output.as_str()), (Status::Passed, "hello 🙂"), "{good:?}");
+    let vector = get(&results, "test_vector");
+    assert_eq!((line(vector), vector.sides.clone()), (21, Some(("[2, 4]".into(), "[2, 5]".into()))));
+    assert_eq!(vector.place.as_ref().unwrap().0, file);
+    assert_eq!(get(&results, "test_text").sides, Some(("\"a\"\n\"".into(), "\"b\"".into())));
+    assert_eq!(get(&results, "test_message").sides, None);
+    assert_eq!(get(&results, "test_odd").sides.as_ref().unwrap().0, "(can't be shown)");
+    assert_eq!(get(&results, "test_map").sides, Some(("[(\"a\", 1)]".into(), "[]".into())));
+    assert_eq!(get(&results, "test_optional").sides, Some(("3".into(), "nothing".into())));
+    assert!(get(&results, "test_throw").message.contains("oh no"));
+    let outside = get(&results, "test_outside");
+    assert!(outside.message.contains("outside") && line(outside) == 31 && outside.output == "mine\nalso mine", "{outside:?}");
+    let overflow = get(&results, "test_overflow");
+    assert!(overflow.message.contains("overflow") && line(overflow) == 35, "{overflow:?}");
+    assert_eq!(line(get(&results, "test_null")), 37);
+    assert!(get(&results, "test_loop").message.contains("endless loop"));
+    assert_eq!(get(&results, "test_last").status, Status::Passed);
+    assert_eq!(results.len(), 13);
+}
+
+#[test]
+fn cpp_problems_and_c() {
+    let file = write("broken.cpp", "void test_a() {\n    int x = \"text\";\n    missing();\n}\n");
+    let (results, note) = run(&file);
+    assert_eq!((results.len(), line(&results[0]), line(&results[1])), (2, 2, 3), "{results:?}");
+    assert!(note.contains("compile") && results[0].place.as_ref().unwrap().0 == file);
+    let (results, _) = run(&write("empty.cpp", "int x;\n"));
+    assert!(results[0].message.contains("nothing to run"), "{results:?}");
+    let (results, _) = run(&write("program.cpp", "#include <cassert>\n#include <cstdio>\nint main() {\n    puts(\"hi\");\n    int a = 1;\n    assert(a == 2);\n}\n"));
+    assert_eq!((line(&results[0]), results[0].sides.clone()), (6, Some(("1".into(), "2".into()))));
+    let (results, _) = run(&write("plain.c", "#include <assert.h>\nvoid test_a(void) { assert(1); }\nvoid test_b(void) {\n    assert(1 == 2);\n}\nint main(void) { return 0; }\n"));
+    assert_eq!((results[0].status, results[1].status, line(&results[1])), (Status::Passed, Status::Failed, 4), "{results:?}");
+}
+
+#[test]
+fn project_flags_and_test_files() {
+    let file = write("solution.py", "def add(a, b): return a + b\n");
+    let tests = file.with_file_name("test_solution.py");
+    assert_eq!(test_file(&file), file);
+    fs::write(&tests, "from solution import add\ndef test_add(): assert add(1, 1) == 2\n").unwrap();
+    assert_eq!(test_file(&file), tests);
+    assert_eq!(run(&tests).0[0].status, Status::Passed);
+    let file = write("flags.cpp", "#include <cassert>\n#include \"near.h\"\n#include <far.h>\nvoid test_a() { assert(NEAR + FAR + GIVEN == 6); }\n");
+    let folder = file.parent().unwrap();
+    fs::create_dir_all(folder.join("include")).unwrap();
+    fs::write(folder.join("near.h"), "#define NEAR 1\n").unwrap();
+    fs::write(folder.join("include/far.h"), "#define FAR 2\n").unwrap();
+    fs::write(folder.join("compile_flags.txt"), "-Iinclude\n-DGIVEN=3\n").unwrap();
+    let (results, _) = run(&file);
+    assert_eq!(results[0].status, Status::Passed, "{results:?}");
+}
+
+#[test]
+fn stopping_ends_everything_it_started() {
+    let file = write("stop.py", "import subprocess, sys, time\nprint('go', flush=True)\nsubprocess.Popen(['/bin/sleep', '98765'])\ntime.sleep(1000)\n");
+    let (send, events) = channel();
+    let run = Run::start(file, |_| tools(), move |event| { let _ = send.send(event); });
+    let sleeping = || std::process::Command::new("/usr/bin/pgrep").args(["-f", "sleep 98765"]).output().unwrap().status.success();
+    let started = Instant::now();
+    while !sleeping() { assert!(started.elapsed().as_secs() < 20); std::thread::sleep(Duration::from_millis(20)); }
+    run.stop();
+    while !matches!(events.recv_timeout(Duration::from_secs(5)).unwrap(), Event::Finished(note) if note == "Stopped") {}
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!sleeping(), "a process was left running");
+}
+
+#[test]
+fn failures_are_never_lost() {
+    let (results, note) = run(&write("huge.py", r#"
+def test_good(): pass
+def test_printed():
+    print("x" * 3_000_000); print("\0" * 3_000_000)
+    assert False
+def test_message():
+    raise ValueError("漢" * 3_000_000)
+def test_odd_text():
+    assert "\ud800" == "\0" * 3000
+def test_quits():
+    import os; os._exit(0)
+"#));
+    let status: Vec<_> = results.iter().map(|r| (r.name.as_str(), r.status)).collect();
+    assert_eq!(status, [("test_good", Status::Passed), ("test_printed", Status::Failed), ("test_message", Status::Failed),
+        ("test_odd_text", Status::Failed), ("test_quits", Status::Failed)]);
+    assert!(note.contains("stopped early"), "{note}");
+}
+
+#[test]
+fn unittest_setup_runs_once_and_async_tests_finish_first() {
+    let (results, note) = run(&write("fixtures.py", r#"import unittest
+log = []
+def setUpModule(): log.append("module")
+class Case(unittest.TestCase):
+    count = 0
+    @classmethod
+    def setUpClass(cls): cls.count += 1
+    def test_a(self): print("a"); self.assertEqual((self.count, log), (1, ["module"]))
+    def test_b(self): self.assertEqual((self.count, log), (1, ["module"]))
+    def test_parts(self):
+        for i in range(3):
+            with self.subTest(i=i): self.assertLess(i, 2)
+    @unittest.expectedFailure
+    def test_expected(self): self.fail()
+class Broken(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls): raise ValueError("no database")
+    def test_never(self): pass
+class TestAsync:
+    def setup_method(self): self.ready = True
+    def teardown_method(self): self.ready = False
+    async def test_ready(self): assert self.ready
+"#));
+    assert_eq!(note, "");
+    let failed: Vec<_> = results.iter().filter(|r| r.status == Status::Failed).map(|r| r.name.as_str()).collect();
+    assert_eq!(failed.len(), 2, "{results:#?}");
+    assert!(failed.contains(&"Case.test_parts") && failed.iter().any(|name| name.contains("setUpClass")));
+    assert_eq!(get(&results, "Case.test_a").output, "a");
+    assert_eq!(results.len(), 6);
+}
+
+#[test]
+fn a_noisy_leftover_process_doesnt_keep_it_running() {
+    let file = write("leftover.py", "import subprocess\nsubprocess.Popen(['/usr/bin/yes', 'editor-leftover-test'])\n");
+    let started = Instant::now();
+    let (results, _) = run(&file);
+    assert!(results[0].status == Status::Passed && started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+    std::thread::sleep(Duration::from_millis(100));
+    let left = std::process::Command::new("/usr/bin/pgrep").args(["-f", "yes editor-leftover-test"]).output().unwrap();
+    assert!(!left.status.success(), "a process was left running");
+}
+
+#[test]
+fn nothing_is_silently_left_out() {
+    let (results, note) = run(&write("hooks.py", r#"
+log = []
+def setup_module(module): log.append(module.__name__)
+def setup_function(): log.append("f")
+def teardown_function(function): assert function.__name__ != "test_leaks", "leaked"
+def test_hooks(): assert log == ["hooks", "f"]
+def test_leaks(): pass
+def test_generator():
+    yield 1
+class Checks:
+    def test_inherited(self): assert False
+class TestChecks(Checks):
+    @classmethod
+    def setup_class(cls): cls.ready = True
+    @classmethod
+    def teardown_class(cls): raise ValueError("class")
+    def test_own(self): assert self.ready
+"#));
+    assert_eq!(note, "");
+    let failed: Vec<_> = results.iter().filter(|r| r.status == Status::Failed).map(|r| r.name.as_str()).collect();
+    assert_eq!(failed, ["test_leaks", "test_generator", "TestChecks.test_inherited", "TestChecks.teardown_class"], "{results:#?}");
+    assert_eq!(results.len(), 6);
+
+    let (results, _) = run(&write("shapes.cpp", r#"#include <cassert>
+#include <string>
+namespace inner { void test_space() { assert(std::string("a") + "b" == std::string("c") + "d"); } }
+  void test_indented() { assert(0); }
+bool test_bool() { return false; }
+void test_buffers() {
+    const char* a = new char[1]{'x'};
+    const char* b = new char[1]{'x'};
+    assert(a == b || *a == *b);
+    delete[] a; delete[] b;
+}
+void test_null() { int x = 1; int* p = &x; assert(p == NULL); }
+"#));
+    let status: Vec<_> = results.iter().map(|r| (r.name.as_str(), r.status)).collect();
+    assert_eq!(status, [("inner::test_space", Status::Failed), ("test_indented", Status::Failed), ("test_buffers", Status::Passed),
+        ("test_null", Status::Failed), ("test_bool", Status::Skipped)], "{results:#?}");
+    assert_eq!(results[0].sides, Some(("\"ab\"".into(), "\"cd\"".into())), "values must still exist when they're shown");
+    assert_eq!(results[3].sides.as_ref().unwrap().1, "nullptr");
+}

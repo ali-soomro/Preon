@@ -1,0 +1,57 @@
+# Valid Parentheses
+#
+# The text contains only the brackets ( ) [ ] { }. Return True if every bracket is
+# closed by the same kind, in the right order. It must be quick for long texts too.
+#
+# "([])" -> True, but "([)]" -> False
+#
+# https://leetcode.com/problems/valid-parentheses
+# Press Cmd+B to run the tests.
+
+
+def is_valid(text):
+    pair = {")": "(", "]": "[", "}": "{"}
+    stack = []
+    for c in text:
+        if c not in pair: stack.append(c)
+        elif stack and stack.pop() != pair[c]: return False
+    return not stack
+
+
+# ---- Tests ----
+
+
+def test_example():
+    assert is_valid("()[]{}") == True
+
+
+def test_nested():
+    assert is_valid("([{}])") == True
+
+
+def test_crossed():
+    assert is_valid("([)]") == False
+
+
+def test_wrong_kind():
+    assert is_valid("(]") == False
+
+
+def test_never_closed():
+    assert is_valid("(((") == False
+
+
+def test_closed_too_early():
+    assert is_valid(")(") == False
+
+
+def test_long_text():
+    assert is_valid("(" * 4_000 + ")" * 4_000) == True
+
+
+def test_only_a_closing_one():
+    assert is_valid(")") == False
+
+
+def test_crossed_further_apart():
+    assert is_valid("([())]") == False

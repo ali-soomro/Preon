@@ -1,0 +1,393 @@
+//! Goto Anything: part of a file's name, `:42` for a line, `@name` for a function, or
+//! `>name` for a command. The same box also lists recent folders.
+
+use crate::{keymap::{self, Command, Run}, look::look, paint::*, workspace::*};
+use editor_core::{Document, Position, Selection};
+use gpui::{Context, MouseButton, Window, div, prelude::*, px, rgb};
+use std::path::{Path, PathBuf};
+
+pub(crate) struct Goto {
+    pub(crate) input: Document,
+    root: Option<PathBuf>,
+    /// Set if it's for choosing a folder.
+    folders: Option<Vec<PathBuf>>,
+    /// Every command with its title and keys.
+    commands: Vec<(Command, String, String)>,
+    /// Recently used ones first.
+    files: Vec<PathBuf>,
+    rows: Vec<Row>,
+    selected: usize,
+    /// Where you were, to go back to if you change your mind.
+    before: (u64, Vec<Selection>, (f64, f64)),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Row {
+    title: String,
+    detail: String,
+    target: Target,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Target {
+    File(PathBuf, Option<usize>),
+    Offset(usize),
+    Folder(PathBuf),
+    Command(Command),
+}
+
+const MAX_FILES: usize = 20_000;
+const MAX_ROWS: usize = 12;
+/// Folders full of files that nobody opens by hand.
+const SKIP: &[&str] = &["node_modules", "target", "build", "dist", "venv", "__pycache__"];
+
+/// The top of the Git repository a file is in, or else the file's own folder.
+fn project(file: &Path) -> Option<PathBuf> {
+    let folder = file.parent()?;
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let top = folder.ancestors().take_while(|folder| home.as_deref() != Some(folder)).find(|folder| folder.join(".git").exists());
+    Some(top.unwrap_or(folder).to_path_buf())
+}
+
+/// The files in a folder and the folders in it.
+fn list(root: &Path) -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    // Everything you own would take very long, and isn't a folder of code.
+    let deep = root.parent().is_some() && home.as_deref() != Some(root);
+    let (mut files, mut waiting) = (vec![], vec![(root.to_path_buf(), 0)]);
+    while let Some((folder, depth)) = waiting.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(kind) = entry.file_type() else { continue };
+            if name.starts_with('.') {
+                continue;
+            }
+            // Links to folders aren't followed, because they can go round in circles.
+            if kind.is_dir() {
+                if deep && depth < 8 && !SKIP.contains(&name.as_str()) {
+                    waiting.push((entry.path(), depth + 1));
+                }
+            } else if files.len() < MAX_FILES {
+                files.push(entry.path());
+            } else {
+                return files;
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// How well `query` fits, or `None` if its letters aren't all there in order. Higher is better.
+fn score(query: &str, text: &str) -> Option<i32> {
+    let text: Vec<char> = text.chars().collect();
+    let name = text.iter().rposition(|c| *c == '/').map_or(0, |at| at + 1);
+    let query: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect();
+    let same = |a: char, b: char| a.to_lowercase().eq([b]);
+    // Trying each place for the first letter finds "two sum" in "two_sum" and not spread out.
+    let from = |start: usize| {
+        let (mut total, mut last, mut at) = (0, None, start);
+        for wanted in &query {
+            while !same(*text.get(at)?, *wanted) {
+                at += 1;
+            }
+            let begins = at == 0 || !text[at - 1].is_alphanumeric() || (text[at].is_uppercase() && text[at - 1].is_lowercase());
+            total += 1 + if last.is_some_and(|last| last + 1 == at) { 6 } else { 0 } + if begins { 5 } else { 0 } + if at >= name { 3 } else { 0 };
+            last = Some(at);
+            at += 1;
+        }
+        Some(total)
+    };
+    let best = if query.is_empty() { Some(0) } else {
+        (0..text.len()).filter(|start| same(text[*start], query[0])).filter_map(from).max()
+    };
+    // Of equally good ones, the shorter is closer to what was typed.
+    best.map(|best| best * 100 - text.len() as i32)
+}
+
+/// Splits `name:42` into the name and the line.
+fn split_line(query: &str) -> (&str, Option<usize>) {
+    match query.rsplit_once(':') {
+        Some((name, "")) => (name, None),
+        Some((name, line)) if line.bytes().all(|c| c.is_ascii_digit()) => (name, line.parse().ok()),
+        _ => (query, None),
+    }
+}
+
+impl Workspace {
+    pub(crate) fn open_goto(&mut self, start: &str, cx: &mut Context<Self>) {
+        self.front = None;
+        self.close_popups();
+        let tab = self.tab();
+        let before = (tab.id, tab.document.selections().to_vec(), tab.scroll);
+        let near = || self.tab().path.as_ref().or(self.recent.first()).and_then(|path| project(path));
+        let root = self.folder.clone().or_else(near);
+        let mut input = Document::new(start);
+        input.set_selections(vec![Selection::cursor(input.len())]);
+        let shortcuts = keymap::shortcuts();
+        let keys = |command: Command| {
+            let found = shortcuts.iter().find(|shortcut| shortcut.command == command);
+            found.map_or(String::new(), |shortcut| keymap::pretty(&shortcut.keys))
+        };
+        let commands = Command::ALL.iter().map(|(command, _)| (*command, command.title(), keys(*command))).collect();
+        self.goto = Some(Goto { input, folders: None, commands, root: root.clone(), files: self.recent.clone(), rows: vec![], selected: 0, before });
+        self.update_goto();
+        let Some(root) = root else { return };
+        let listing = cx.background_spawn(async move { (list(&root), root) });
+        cx.spawn(async move |this, cx| {
+            let (files, root) = listing.await;
+            this.update(cx, |this, cx| {
+                let recent = this.recent.clone();
+                let Some(goto) = this.goto.as_mut().filter(|goto| goto.root.as_ref() == Some(&root)) else { return };
+                let others = files.into_iter().filter(|file| !recent.contains(file));
+                goto.files = recent.iter().cloned().chain(others).collect();
+                this.update_goto();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn update_goto(&mut self) {
+        let Some(goto) = &self.goto else { return };
+        let query = goto.input.slice(0..goto.input.len());
+        let tab = self.tab();
+        let document = &tab.document;
+        let mut rows: Vec<(i32, Row)> = vec![];
+        if let Some(folders) = &goto.folders {
+            let home = std::env::var("HOME").unwrap_or_default();
+            for (i, folder) in folders.iter().enumerate() {
+                let shown = folder.to_string_lossy().replacen(&home, "~", 1);
+                let Some(score) = score(&query, &shown) else { continue };
+                let title = folder.file_name().map_or(shown.clone(), |name| name.to_string_lossy().into_owned());
+                let score = if query.trim().is_empty() { -(i as i32) } else { score };
+                rows.push((score, Row { title, detail: shown, target: Target::Folder(folder.clone()) }));
+            }
+            rows.push((i32::MIN, Row { title: "Open another folder…".into(), detail: String::new(), target: Target::Command(Command::OpenFolder) }));
+        } else if let Some(name) = query.strip_prefix('>') {
+            for (i, (command, title, keys)) in goto.commands.iter().enumerate() {
+                let Some(score) = score(name, title) else { continue };
+                let score = if name.trim().is_empty() { -(i as i32) } else { score };
+                rows.push((score, Row { title: title.clone(), detail: keys.clone(), target: Target::Command(*command) }));
+            }
+        } else if let Some(name) = query.strip_prefix('@') {
+            let tree = tab.colours.as_ref().and_then(|colours| Some((colours.grammar, colours.tree.as_ref()?)));
+            let symbols = tree.map_or(vec![], |(grammar, tree)| grammar.symbols(tree, &document.snapshot()));
+            rows.extend(symbols.into_iter().filter_map(|(title, at)| {
+                let detail = format!("line {}", document.line_of(at.min(document.len())) + 1);
+                // All of them, in the order of the file, until something is typed.
+                let score = if name.trim().is_empty() { 0 } else { score(name, &title)? };
+                Some((score, Row { title, detail, target: Target::Offset(at) }))
+            }));
+        } else if let ("", Some(line)) = split_line(&query) {
+            let line = line.clamp(1, document.line_count());
+            let target = Target::Offset(document.line_start(line - 1));
+            rows.push((0, Row { title: format!("Line {line}"), detail: format!("of {}", document.line_count()), target }));
+        } else if !query.starts_with(':') {
+            let (name, line) = split_line(&query);
+            let root = goto.root.as_deref();
+            for (i, file) in goto.files.iter().enumerate() {
+                // The file you're in comes last when you haven't typed anything.
+                let here = tab.path.as_ref() == Some(file);
+                let inside = root.and_then(|root| file.strip_prefix(root).ok());
+                let shown = inside.unwrap_or(file).to_string_lossy().into_owned();
+                // The long path of a recent file from elsewhere would match almost anything.
+                let searched = if inside.is_some() { shown.clone() } else { file.file_name().unwrap_or_default().to_string_lossy().into_owned() };
+                let Some(score) = score(name, &searched) else { continue };
+                let recent = self.recent.len().saturating_sub(i).min(20) as i32 * 10;
+                let score = if name.trim().is_empty() { -(i as i32) - if here { 1 << 20 } else { 0 } } else { score + recent };
+                let title = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let folder = shown.strip_suffix(&title).unwrap_or("").trim_end_matches('/').to_string();
+                rows.push((score, Row { title, detail: folder, target: Target::File(file.clone(), line) }));
+            }
+        }
+        rows.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        rows.truncate(MAX_ROWS);
+        let rows: Vec<Row> = rows.into_iter().map(|(_, row)| row).collect();
+        let goto = self.goto.as_mut().unwrap();
+        if goto.rows != rows {
+            goto.rows = rows;
+            goto.selected = 0;
+        }
+        self.preview_goto();
+    }
+
+    /// Shows the selected line or function while you're still choosing.
+    fn preview_goto(&mut self) {
+        let Some(goto) = &self.goto else { return };
+        let (id, selections, scroll) = goto.before.clone();
+        if self.tab().id != id {
+            return;
+        }
+        let target = match goto.rows.get(goto.selected) {
+            Some(Row { target: Target::Offset(at), .. }) => Some(*at),
+            _ => None,
+        };
+        let tab = self.tab_mut();
+        match target {
+            Some(at) => {
+                tab.document.set_selections(vec![Selection::cursor(at.min(tab.document.len()))]);
+                tab.reveal = true;
+            }
+            None if tab.document.selections() != selections => {
+                tab.document.set_selections(selections);
+                tab.scroll = scroll;
+                tab.reveal = false;
+            }
+            None => {}
+        }
+    }
+
+    /// Keys while the box is open. Returns whether the key was used.
+    pub(crate) fn run_in_goto(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(goto) = &mut self.goto else { return false };
+        let count = goto.rows.len();
+        match command {
+            Command::Up | Command::Down if count > 0 => {
+                goto.selected = (goto.selected + if command == Command::Up { count - 1 } else { 1 }) % count;
+                self.preview_goto();
+            }
+            Command::Newline => {
+                let selected = goto.selected;
+                self.accept_goto(selected, window, cx);
+            }
+            Command::Cancel | Command::Goto | Command::GotoFolder | Command::GotoCommand => {
+                // Nothing selected means going back.
+                goto.rows.clear();
+                self.preview_goto();
+                self.goto = None;
+            }
+            command => {
+                if !edit_text(&mut goto.input, command, 1, true, cx) {
+                    self.goto = None;
+                    return false;
+                }
+                self.update_goto();
+            }
+        }
+        self.marked = None;
+        true
+    }
+
+    fn accept_goto(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(goto) = &mut self.goto else { return };
+        goto.selected = index;
+        let Some(row) = goto.rows.get(index).cloned() else { return };
+        self.preview_goto();
+        self.goto = None;
+        match row.target {
+            Target::File(path, line) => {
+                let then = line.map_or(Then::Show, |line| Then::GoTo(Position { line: line.saturating_sub(1), utf16: 0 }, None));
+                self.open_then(path, then, window, cx);
+            }
+            Target::Folder(folder) => self.work_in(folder, cx),
+            Target::Command(command) => self.run(&Run(command), window, cx),
+            Target::Offset(_) => {}
+        }
+    }
+
+    /// The names in the list, for tests.
+    pub fn goto_rows(&self) -> Vec<String> {
+        self.goto.iter().flat_map(|goto| goto.rows.iter().map(|row| row.title.clone())).collect()
+    }
+
+    pub(crate) fn used(&mut self, path: PathBuf) {
+        self.recent.retain(|other| *other != path);
+        self.recent.insert(0, path);
+        self.recent.truncate(50);
+    }
+
+    /// Makes this the folder that's searched, and shows what's in it.
+    fn work_in(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        self.folders.retain(|other| *other != folder);
+        self.folders.insert(0, folder.clone());
+        self.folders.truncate(20);
+        self.folder = Some(folder);
+        self.open_goto("", cx);
+    }
+
+    pub(crate) fn open_recent_folders(&mut self, cx: &mut Context<Self>) {
+        let mut folders = self.folders.clone();
+        // Folders of recent files count too, so there's something here from the start.
+        for folder in self.recent.iter().filter_map(|path| project(path)) {
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+        folders.retain(|folder| folder.is_dir());
+        self.open_goto("", cx);
+        if let Some(goto) = &mut self.goto {
+            goto.folders = Some(folders);
+        }
+        self.update_goto();
+    }
+
+    pub(crate) fn choose_folder(&mut self, cx: &mut Context<Self>) {
+        let options = gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: None };
+        let choice = cx.prompt_for_paths(options);
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = choice.await {
+                this.update(cx, |this, cx| {
+                    if let Some(path) = paths.into_iter().next() {
+                        this.work_in(std::fs::canonicalize(&path).unwrap_or(path), cx);
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn render_goto(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let goto = self.goto.as_ref()?;
+        let theme = &look().theme;
+        let rows = goto.rows.iter().enumerate().map(|(index, row)| {
+            div()
+                .flex()
+                .gap_4()
+                .px_2()
+                .py(px(3.))
+                .when(index == goto.selected, |it| it.bg(rgb(theme.selected)))
+                .child(div().text_color(rgb(theme.text)).child(row.title.clone()))
+                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(row.detail.clone()))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.accept_goto(index, window, cx);
+                    cx.notify();
+                }))
+        });
+        let place = goto.root.as_ref().map_or("Open a file or folder first".into(), |root| root.display().to_string());
+        let hint = if goto.folders.is_some() { "Recent folders".into() } else { format!(":line   @function   >command   in {place}") };
+        let list = div()
+            .w(px(560.))
+            .p_2()
+            .bg(rgb(theme.panel))
+            .border_1()
+            .border_color(rgb(theme.selected))
+            .child(render_box(&goto.input, true, &cx.entity()).overflow_hidden())
+            .children(rows)
+            .children(goto.rows.is_empty().then(|| div().px_2().py_1().child("Nothing matches")))
+            .child(div().px_2().pt_2().overflow_hidden().whitespace_nowrap().child(hint));
+        Some(div().absolute().top_0().left_0().right_0().flex().justify_center().child(list))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_best_match_comes_first() {
+        let best = |query: &str, files: &[&'static str]| *files.iter().max_by_key(|file| score(query, file)).unwrap();
+        assert_eq!(best("two sum", &["trees/two_way_summary.py", "arrays/two_sum.py", "two/a/sum/other.py"]), "arrays/two_sum.py");
+        assert_eq!(best("tree", &["trees/invert.py", "misc/tree.py"]), "misc/tree.py");
+        assert_eq!(best("ts", &["tests.py", "two_sum.py"]), "two_sum.py");
+        assert_eq!(best("é漢", &["e.py", "É漢.py"]), "É漢.py");
+        assert!(score("xyz", "two_sum.py").is_none() && score("", "a").is_some());
+        assert_eq!(split_line("a.py:12"), ("a.py", Some(12)));
+        assert_eq!(split_line("a.py:"), ("a.py", None));
+        assert_eq!(split_line("a:b"), ("a:b", None));
+    }
+}

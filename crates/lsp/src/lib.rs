@@ -1,0 +1,497 @@
+//! Talks to language servers. Each runs as its own process, so a crash or a hang there
+//! can't take the editor down. Nothing here blocks the caller.
+
+use editor_core::{Change, Position, Rope};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    ffi::OsStr,
+    io::{self, BufRead, BufReader, Write},
+    ops::Range,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc::{Sender, channel},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use url::Url;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Severity {
+    Error,
+    Warning,
+    Info,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Diagnostic {
+    pub range: Range<Position>,
+    pub severity: Severity,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextEdit {
+    pub range: Range<Position>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Completion {
+    pub label: String,
+    pub detail: String,
+    pub filter: String,
+    sort: String,
+    /// What to insert. Without a range, it replaces the word before the cursor.
+    pub text: String,
+    pub range: Option<Range<Position>>,
+    /// Changes elsewhere in the file, such as a new `#include`.
+    pub extra: Vec<TextEdit>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Location {
+    pub path: PathBuf,
+    pub range: Range<Position>,
+}
+
+#[derive(Debug)]
+pub enum Event {
+    /// The server finished starting.
+    Ready,
+    Diagnostics { path: PathBuf, version: Option<u64>, items: Vec<Diagnostic> },
+    /// The answer to the request with this id.
+    Response { id: u64, result: Result<Value, String> },
+    /// The server stopped. Includes the last lines it logged.
+    Exited(String),
+}
+
+enum Outgoing {
+    Message(Value),
+    /// Built on the writing thread, because it holds a whole file.
+    Large(Box<dyn FnOnce() -> Value + Send>),
+    /// The server answered `initialize`, so everything held back can go out.
+    Initialized,
+    Quit,
+}
+
+pub struct Client {
+    outgoing: Sender<Outgoing>,
+    next_id: AtomicU64,
+    child: Arc<Mutex<Child>>,
+}
+
+const INITIALIZE: u64 = 0;
+
+impl Client {
+    /// Starts a server for the project at `root`. `on_event` is called from another thread.
+    pub fn start(
+        program: impl AsRef<OsStr>,
+        args: &[String],
+        search_path: &OsStr,
+        root: &Path,
+        settings: Value,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> io::Result<Client> {
+        let mut child = Command::new(program)
+            .args(args)
+            .env("PATH", search_path)
+            .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let child = Arc::new(Mutex::new(child));
+        let (outgoing, messages) = channel();
+
+        // Keeping the log drained matters: a server blocks once its log pipe fills up.
+        let log = Arc::new(Mutex::new(Vec::<String>::new()));
+        let logger = thread::spawn({
+            let log = log.clone();
+            move || {
+                let mut stderr = BufReader::new(stderr);
+                let mut line = Vec::new();
+                while stderr.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+                    let mut log = log.lock().unwrap();
+                    if log.len() == 20 {
+                        log.remove(0);
+                    }
+                    log.push(String::from_utf8_lossy(&line).trim_end().to_string());
+                    line.clear();
+                }
+            }
+        });
+
+        let root_uri = uri(root);
+        let initialize = json!({
+            "jsonrpc": "2.0", "id": INITIALIZE, "method": "initialize",
+            "params": {
+                "processId": std::process::id(),
+                "rootUri": root_uri,
+                "workspaceFolders": [{ "uri": root_uri, "name": "project" }],
+                "initializationOptions": {},
+                "capabilities": {
+                    "general": { "positionEncodings": ["utf-16"] },
+                    "workspace": { "configuration": true, "workspaceFolders": true },
+                    "textDocument": {
+                        "synchronization": { "didSave": true },
+                        "publishDiagnostics": { "versionSupport": true },
+                        "completion": { "completionItem": { "snippetSupport": false } },
+                        "hover": { "contentFormat": ["plaintext", "markdown"] },
+                        "definition": { "linkSupport": true },
+                        "rename": {}, "formatting": {}
+                    }
+                }
+            }
+        });
+
+        // Writing happens on its own thread, so a stuck server can't block typing.
+        thread::spawn(move || {
+            let mut held = Some(Vec::new());
+            if write_message(&mut stdin, &initialize).is_err() {
+                return;
+            }
+            for message in messages {
+                let message = match message {
+                    Outgoing::Large(build) => Outgoing::Message(build()),
+                    message => message,
+                };
+                let sent = match message {
+                    Outgoing::Large(_) => unreachable!("built above"),
+                    // Answers to the server may go out early. The rest must wait.
+                    Outgoing::Message(value) if value.get("method").is_some() && held.is_some() => {
+                        held.as_mut().unwrap().push(value);
+                        Ok(())
+                    }
+                    Outgoing::Message(value) => write_message(&mut stdin, &value),
+                    Outgoing::Initialized => {
+                        let hello = json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} });
+                        std::iter::once(hello)
+                            .chain(held.take().into_iter().flatten())
+                            .try_for_each(|value| write_message(&mut stdin, &value))
+                    }
+                    Outgoing::Quit => {
+                        let _ = write_message(&mut stdin, &json!({ "jsonrpc": "2.0", "id": u32::MAX, "method": "shutdown" }));
+                        let _ = write_message(&mut stdin, &json!({ "jsonrpc": "2.0", "method": "exit" }));
+                        return;
+                    }
+                };
+                if sent.is_err() {
+                    return;
+                }
+            }
+        });
+
+        thread::spawn({
+            let (outgoing, child) = (outgoing.clone(), child.clone());
+            move || {
+                let mut stdout = BufReader::new(stdout);
+                let mut problem = String::new();
+                loop {
+                    match read_message(&mut stdout) {
+                        Ok(Some(message)) => receive(message, &settings, &outgoing, &on_event),
+                        Ok(None) => break,
+                        Err(error) => {
+                            problem = format!("{error}\n");
+                            break;
+                        }
+                    }
+                }
+                let _ = child.lock().unwrap().kill();
+                let _ = child.lock().unwrap().wait();
+                let _ = logger.join();
+                on_event(Event::Exited(problem + &log.lock().unwrap().join("\n")));
+            }
+        });
+
+        Ok(Client { outgoing, next_id: AtomicU64::new(INITIALIZE + 1), child })
+    }
+
+    fn notify(&self, method: &str, params: Value) {
+        // Fails only if the server is gone, which `Event::Exited` reports.
+        let _ = self.outgoing.send(Outgoing::Message(json!({ "jsonrpc": "2.0", "method": method, "params": params })));
+    }
+
+    fn request(&self, method: &str, params: Value) -> u64 {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let _ = self.outgoing.send(Outgoing::Message(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })));
+        id
+    }
+
+    pub fn did_open(&self, path: &Path, language: &'static str, version: u64, text: Rope) {
+        let uri = uri(path);
+        let _ = self.outgoing.send(Outgoing::Large(Box::new(move || {
+            json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": {
+                "uri": uri, "languageId": language, "version": version, "text": text.to_string() } } })
+        })));
+    }
+    pub fn did_change(&self, path: &Path, version: u64, changes: &[Change]) {
+        let changes: Vec<Value> = changes
+            .iter()
+            .map(|change| json!({ "range": range_json(&(change.start..change.end)), "text": change.text }))
+            .collect();
+        self.notify("textDocument/didChange", json!({
+            "textDocument": { "uri": uri(path), "version": version }, "contentChanges": changes }));
+    }
+    pub fn did_save(&self, path: &Path) {
+        self.notify("textDocument/didSave", json!({ "textDocument": { "uri": uri(path) } }));
+    }
+    pub fn did_close(&self, path: &Path) {
+        self.notify("textDocument/didClose", json!({ "textDocument": { "uri": uri(path) } }));
+    }
+
+    // Each request returns an id. The answer arrives later as `Event::Response`.
+
+    pub fn completion(&self, path: &Path, at: Position) -> u64 {
+        self.request("textDocument/completion", at_json(path, at))
+    }
+    pub fn hover(&self, path: &Path, at: Position) -> u64 {
+        self.request("textDocument/hover", at_json(path, at))
+    }
+    pub fn definition(&self, path: &Path, at: Position) -> u64 {
+        self.request("textDocument/definition", at_json(path, at))
+    }
+    pub fn rename(&self, path: &Path, at: Position, name: &str) -> u64 {
+        let mut params = at_json(path, at);
+        params["newName"] = json!(name);
+        self.request("textDocument/rename", params)
+    }
+    pub fn formatting(&self, path: &Path, tab_size: usize, spaces: bool) -> u64 {
+        self.request("textDocument/formatting", json!({
+            "textDocument": { "uri": uri(path) },
+            "options": { "tabSize": tab_size, "insertSpaces": spaces } }))
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.outgoing.send(Outgoing::Quit);
+        let child = self.child.clone();
+        // Give it a moment to leave politely, without holding up the editor.
+        thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline {
+                if !matches!(child.lock().unwrap().try_wait(), Ok(None)) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            let _ = child.lock().unwrap().kill();
+        });
+    }
+}
+
+fn receive(message: Value, settings: &Value, outgoing: &Sender<Outgoing>, on_event: &impl Fn(Event)) {
+    let method = message["method"].as_str();
+    match (method, message.get("id")) {
+        // The server asks us something. It must always get an answer.
+        (Some(method), Some(id)) => {
+            let result = match method {
+                "workspace/configuration" => {
+                    let items = message["params"]["items"].as_array().cloned().unwrap_or_default();
+                    items
+                        .iter()
+                        .map(|item| {
+                            let section = item["section"].as_str().unwrap_or("");
+                            section.split('.').filter(|part| !part.is_empty()).fold(settings, |value, part| &value[part]).clone()
+                        })
+                        .collect()
+                }
+                "workspace/applyEdit" => json!({ "applied": false }),
+                _ => Value::Null,
+            };
+            let _ = outgoing.send(Outgoing::Message(json!({ "jsonrpc": "2.0", "id": id, "result": result })));
+        }
+        (Some("textDocument/publishDiagnostics"), None) => {
+            let params = &message["params"];
+            let Some(path) = params["uri"].as_str().and_then(path) else { return };
+            let items = params["diagnostics"].as_array().into_iter().flatten().filter_map(diagnostic).collect();
+            on_event(Event::Diagnostics { path, version: params["version"].as_u64(), items });
+        }
+        (Some(_), None) => {}
+        (None, _) => {
+            let result = match message.get("error") {
+                Some(error) => Err(error["message"].as_str().unwrap_or("unknown error").to_string()),
+                None => Ok(message["result"].clone()),
+            };
+            match message["id"].as_u64() {
+                Some(INITIALIZE) if result.is_ok() => {
+                    let _ = outgoing.send(Outgoing::Initialized);
+                    on_event(Event::Ready);
+                }
+                Some(id) => on_event(Event::Response { id, result }),
+                None => {}
+            }
+        }
+    }
+}
+
+fn write_message(out: &mut impl Write, message: &Value) -> io::Result<()> {
+    let body = message.to_string();
+    write!(out, "Content-Length: {}\r\n\r\n{body}", body.len())?;
+    out.flush()
+}
+
+/// `None` once the server closes its output.
+fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
+    let invalid = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_string());
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        if input.read_line(&mut line)? == 0 {
+            return Ok(None);
+        }
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse::<usize>().ok();
+        }
+    }
+    let length = length.ok_or_else(|| invalid("the server sent a message without a length"))?;
+    if length > 256 << 20 {
+        return Err(invalid("the server sent an unreasonably large message"));
+    }
+    let mut body = vec![0; length];
+    input.read_exact(&mut body)?;
+    serde_json::from_slice(&body).map(Some).map_err(|error| invalid(&error.to_string()))
+}
+
+// ---- Turning JSON into our types. Anything malformed is skipped, never a crash. ----
+
+fn uri(path: &Path) -> String {
+    Url::from_file_path(path).map(String::from).unwrap_or_default()
+}
+fn path(uri: &str) -> Option<PathBuf> {
+    Url::parse(uri).ok()?.to_file_path().ok()
+}
+fn at_json(path: &Path, at: Position) -> Value {
+    json!({ "textDocument": { "uri": uri(path) }, "position": { "line": at.line, "character": at.utf16 } })
+}
+fn range_json(range: &Range<Position>) -> Value {
+    json!({ "start": { "line": range.start.line, "character": range.start.utf16 },
+            "end": { "line": range.end.line, "character": range.end.utf16 } })
+}
+fn position(value: &Value) -> Option<Position> {
+    Some(Position { line: value["line"].as_u64()? as usize, utf16: value["character"].as_u64()? as usize })
+}
+fn range(value: &Value) -> Option<Range<Position>> {
+    Some(position(&value["start"])?..position(&value["end"])?)
+}
+fn diagnostic(value: &Value) -> Option<Diagnostic> {
+    Some(Diagnostic {
+        range: range(&value["range"])?,
+        severity: match value["severity"].as_u64() {
+            Some(1) | None => Severity::Error,
+            Some(2) => Severity::Warning,
+            _ => Severity::Info,
+        },
+        message: value["message"].as_str()?.to_string(),
+    })
+}
+
+pub fn text_edits(value: &Value) -> Vec<TextEdit> {
+    let edit = |value: &Value| Some(TextEdit { range: range(&value["range"])?, text: value["newText"].as_str()?.to_string() });
+    value.as_array().into_iter().flatten().filter_map(edit).collect()
+}
+
+pub fn completions(value: &Value) -> Vec<Completion> {
+    let items = value.as_array().or_else(|| value["items"].as_array());
+    let mut completions: Vec<Completion> = items
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let label = item["label"].as_str()?.trim().to_string();
+            let edit = &item["textEdit"];
+            let text = edit["newText"].as_str().or(item["insertText"].as_str()).unwrap_or(&label).to_string();
+            Some(Completion {
+                detail: item["detail"].as_str().unwrap_or("").to_string(),
+                filter: item["filterText"].as_str().unwrap_or(&label).to_string(),
+                sort: item["sortText"].as_str().unwrap_or(&label).to_string(),
+                range: range(&edit["range"]).or_else(|| range(&edit["insert"])),
+                extra: text_edits(&item["additionalTextEdits"]),
+                text,
+                label,
+            })
+        })
+        .collect();
+    completions.sort_by(|a, b| a.sort.cmp(&b.sort));
+    completions
+}
+
+pub fn hover_text(value: &Value) -> String {
+    fn text(value: &Value) -> String {
+        match value {
+            Value::String(text) => text.clone(),
+            Value::Array(parts) => parts.iter().map(text).collect::<Vec<_>>().join("\n\n"),
+            other => other["value"].as_str().unwrap_or("").to_string(),
+        }
+    }
+    text(&value["contents"]).trim().to_string()
+}
+
+pub fn locations(value: &Value) -> Vec<Location> {
+    let one = |value: &Value| {
+        let uri = value["uri"].as_str().or(value["targetUri"].as_str())?;
+        let range = range(&value["range"]).or_else(|| range(&value["targetSelectionRange"]))?;
+        Some(Location { path: path(uri)?, range })
+    };
+    match value {
+        Value::Array(values) => values.iter().filter_map(one).collect(),
+        value => one(value).into_iter().collect(),
+    }
+}
+
+/// Edits by file, for a rename. `None` if it also wants to create, move or delete files.
+pub fn workspace_edit(value: &Value) -> Option<HashMap<PathBuf, Vec<TextEdit>>> {
+    let mut files: HashMap<PathBuf, Vec<TextEdit>> = HashMap::new();
+    for (uri, edits) in value["changes"].as_object().into_iter().flatten() {
+        files.entry(path(uri)?).or_default().extend(text_edits(edits));
+    }
+    for change in value["documentChanges"].as_array().into_iter().flatten() {
+        let uri = change["textDocument"]["uri"].as_str()?;
+        files.entry(path(uri)?).or_default().extend(text_edits(&change["edits"]));
+    }
+    Some(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn framing_survives_unicode_and_bad_input() {
+        let mut bytes = Vec::new();
+        let message = json!({ "text": "漢字🙂\r\n" });
+        write_message(&mut bytes, &message).unwrap();
+        write_message(&mut bytes, &json!(1)).unwrap();
+        let mut input = &bytes[..];
+        assert_eq!(read_message(&mut input).unwrap(), Some(message));
+        assert_eq!(read_message(&mut input).unwrap(), Some(json!(1)));
+        assert_eq!(read_message(&mut input).unwrap(), None);
+        for bad in ["nonsense\r\n\r\n", "Content-Length: 5\r\n\r\n{", "Content-Length: 99999999999999\r\n\r\n"] {
+            assert!(read_message(&mut bad.as_bytes()).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn malformed_answers_are_skipped() {
+        for value in [json!(null), json!(3), json!([{}, 1, null]), json!({ "items": [{ "label": 4 }] })] {
+            assert!(completions(&value).is_empty());
+            assert!(locations(&value).is_empty());
+            assert!(text_edits(&value).is_empty());
+            hover_text(&value);
+        }
+        assert!(workspace_edit(&json!({ "documentChanges": [{ "kind": "delete", "uri": "file:///x" }] })).is_none());
+    }
+}

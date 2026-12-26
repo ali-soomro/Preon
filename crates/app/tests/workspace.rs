@@ -1,0 +1,922 @@
+//! Drives the whole window with key presses, using real files and the real clangd.
+
+use editor::{keymap::{self, Command, Run}, workspace::Workspace};
+use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
+use std::{fs, path::{Path, PathBuf}, sync::OnceLock, time::{Duration, Instant}};
+
+/// Tests that change the keybindings file take turns.
+static KEYBINDINGS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn config() -> &'static Path {
+    static CONFIG: OnceLock<PathBuf> = OnceLock::new();
+    CONFIG.get_or_init(|| {
+        let folder = folder("config");
+        // SAFETY: set once, before any test reads it.
+        unsafe {
+            std::env::set_var("EDITOR_CONFIG_DIR", &folder);
+            std::env::set_var("EDITOR_DATA_DIR", self::folder("data"));
+            std::env::set_var("EDITOR_PRACTICE_DIR", self::folder("practice").join("new"));
+        }
+        folder
+    })
+}
+
+fn folder(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("editor-app-{}-{name}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    folder.canonicalize().unwrap()
+}
+
+fn start<'a>(cx: &'a mut TestAppContext, files: &[&Path]) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    config();
+    cx.executor().allow_parking();
+    cx.update(|cx| { keymap::load(cx); });
+    let (workspace, cx) = cx.add_window_view(Workspace::new);
+    cx.update(|window, cx| window.focus(&workspace.focus_handle(cx), cx));
+    for file in files {
+        workspace.update_in(cx, |w, window, cx| w.open(file.to_path_buf(), window, cx));
+        cx.run_until_parked();
+    }
+    (workspace, cx)
+}
+
+/// Waits for something that depends on the language server.
+fn wait(what: &str, workspace: &Entity<Workspace>, cx: &mut VisualTestContext, done: impl Fn(&Workspace) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        cx.run_until_parked();
+        if workspace.read_with(cx, |w, _| done(w)) { return; }
+        if Instant::now() > deadline {
+            workspace.read_with(cx, |w, _| panic!("timed out: {what}\nmessage {:?}\nproblems {:?}\n{}", w.message(), w.problems(), w.text()));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn text(w: &Entity<Workspace>, cx: &mut VisualTestContext) -> String { w.read_with(cx, |w, _| w.text()) }
+
+#[gpui::test]
+fn typing_saving_and_undo(cx: &mut TestAppContext) {
+    let path = folder("typing").join("a.txt");
+    fs::write(&path, "one\ntwo\n").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    assert_eq!(w.read_with(cx, |w, _| w.tab_names()), ["a.txt"]);
+    cx.simulate_input("héllo 🙂");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(text(&w, cx), "héllo 🙂\none\ntwo\n");
+    assert!(w.read_with(cx, |w, _| w.is_modified()));
+    cx.simulate_keystrokes("cmd-s");
+    cx.run_until_parked();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "héllo 🙂\none\ntwo\n");
+    assert!(!w.read_with(cx, |w, _| w.is_modified()));
+    cx.simulate_keystrokes("cmd-z cmd-z");
+    assert_eq!(text(&w, cx), "one\ntwo\n");
+    assert!(w.read_with(cx, |w, _| w.is_modified()));
+}
+
+#[gpui::test]
+fn several_cursors_clipboard_and_indent(cx: &mut TestAppContext) {
+    let (w, cx) = start(cx, &[]);
+    cx.simulate_input("foo foo foo");
+    cx.simulate_keystrokes("cmd-left cmd-d cmd-d cmd-d");
+    cx.simulate_input("x");
+    assert_eq!(text(&w, cx), "x x x");
+    cx.simulate_keystrokes("escape cmd-a cmd-c cmd-right enter cmd-v");
+    assert_eq!(text(&w, cx), "x x x\nx x x");
+    cx.simulate_keystrokes("cmd-a tab");
+    assert_eq!(text(&w, cx), "    x x x\n    x x x");
+    cx.simulate_keystrokes("shift-tab cmd-up cmd-x");
+    assert_eq!(text(&w, cx), "x x x");
+}
+
+#[gpui::test]
+fn unsaved_work_is_protected(cx: &mut TestAppContext) {
+    let path = folder("protect").join("a.txt");
+    fs::write(&path, "mine").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("cmd-w");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(text(&w, cx), "xmine");
+    // Another program changes the file. Saving must ask first.
+    fs::write(&path, "theirs, longer").unwrap();
+    cx.simulate_keystrokes("cmd-s");
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "theirs, longer");
+    cx.simulate_keystrokes("cmd-s");
+    cx.simulate_prompt_answer("Replace");
+    cx.run_until_parked();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "xmine");
+    cx.simulate_input("y");
+    cx.simulate_keystrokes("cmd-q");
+    assert!(cx.has_pending_prompt(), "quitting must ask about unsaved changes");
+    cx.simulate_prompt_answer("Go Back");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-w");
+    cx.simulate_prompt_answer("Don't Save");
+    cx.run_until_parked();
+    assert_eq!(w.read_with(cx, |w, _| w.tab_names()), ["untitled"]);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "xmine");
+}
+
+#[gpui::test]
+fn keybindings_reload_when_the_file_changes(cx: &mut TestAppContext) {
+    let _turn = KEYBINDINGS.lock().unwrap();
+    let (w, cx) = start(cx, &[]);
+    cx.simulate_input("abc");
+    fs::write(config().join("keybindings.json"), r#"[
+        { "keys": "ctrl+super+u", "command": "edit.undo" }, // Sublime style
+        { "keys": "cmd-k cmd-9", "command": "select.all" },
+        { "keys": "cmd-9", "command": "nope" },
+        { "keys": "cmd-k cmd-9", "command": null, "when": "find" },
+    ]"#).unwrap();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(w.read_with(cx, |w, _| w.message().contains("nope")), "mistakes must be reported");
+    cx.simulate_keystrokes("cmd-k cmd-9");
+    cx.simulate_input("z");
+    assert_eq!(text(&w, cx), "z");
+    cx.simulate_keystrokes("ctrl-cmd-u ctrl-cmd-u");
+    assert_eq!(text(&w, cx), "");
+    // Off in the find box, but still on in the editor.
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("cmd-f cmd-k cmd-9 escape");
+    assert_eq!(w.read_with(cx, |w, _| w.selected()), [""]);
+    cx.simulate_keystrokes("cmd-k cmd-9");
+    assert_eq!(w.read_with(cx, |w, _| w.selected()), ["abc"]);
+}
+
+const CODE: &str = "struct Point { int width; int height; };\nint area(Point p) { return p.width * p.height; }\nint main() {\n    Point q;\n    \n    return area(q);\n}\n";
+
+#[gpui::test]
+fn cpp_errors_completion_and_rename(cx: &mut TestAppContext) {
+    let path = folder("cpp").join("main.cpp");
+    fs::write(&path, CODE).unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    cx.simulate_keystrokes("down down down down cmd-right");
+    cx.simulate_input("q.wi");
+    wait("completions", &w, cx, |w| w.completions().iter().any(|c| c.contains("width")));
+    cx.simulate_keystrokes("enter");
+    assert!(text(&w, cx).contains("    q.width\n"), "{}", text(&w, cx));
+    wait("the missing semicolon", &w, cx, |w| w.problems().iter().any(|p| p.contains("';'")));
+    cx.simulate_input(";");
+    wait("the error to clear", &w, cx, |w| !w.problems().iter().any(|p| p.contains("';'")));
+
+    cx.simulate_keystrokes("down cmd-right left left left left f12");
+    wait("the definition", &w, cx, |w| w.cursor().line == 1);
+    cx.simulate_keystrokes("cmd-k cmd-i");
+    wait("hover", &w, cx, |w| w.hover_text().is_some_and(|t| t.contains("area")));
+    cx.simulate_keystrokes("escape f2 cmd-backspace");
+    cx.simulate_input("size");
+    cx.simulate_keystrokes("enter");
+    wait("the rename", &w, cx, |w| w.text().contains("int size(Point p)") && w.text().contains("return size(q)"));
+    cx.simulate_keystrokes("cmd-z");
+    assert!(text(&w, cx).contains("int area(Point p)") && text(&w, cx).contains("return area(q)"));
+    cx.simulate_keystrokes("alt-shift-f");
+    wait("formatting", &w, cx, |w| w.text().contains("struct Point {\n"));
+}
+
+#[gpui::test]
+fn definitions_and_renames_reach_other_files(cx: &mut TestAppContext) {
+    let folder = folder("files");
+    fs::write(folder.join("shape.h"), "#pragma once\nint area(int w, int h);\n").unwrap();
+    fs::write(folder.join("main.cpp"), "#include \"shape.h\"\nint x = area(1, 2);\n").unwrap();
+    let (w, cx) = start(cx, &[&folder.join("main.cpp")]);
+    cx.simulate_keystrokes("down cmd-right left left left left left left left left f12");
+    wait("the header", &w, cx, |w| w.tab_names() == ["main.cpp", "shape.h"] && w.cursor().line == 1);
+    // clangd only renames across files it has finished indexing, and doesn't say when that is.
+    std::thread::sleep(Duration::from_secs(1));
+    cx.simulate_keystrokes("ctrl-tab f2 cmd-backspace");
+    cx.simulate_input("size");
+    cx.simulate_keystrokes("enter");
+    wait("the rename here", &w, cx, |w| w.text().contains("size(1, 2)"));
+    cx.simulate_keystrokes("ctrl-tab");
+    assert!(text(&w, cx).contains("int size(int w"), "{}", text(&w, cx));
+}
+
+#[gpui::test]
+fn editing_during_a_save_loses_nothing(cx: &mut TestAppContext) {
+    let path = folder("during").join("a.txt");
+    fs::write(&path, "A").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    cx.simulate_input("B");
+    // Undo before the save has had a chance to finish.
+    w.update_in(cx, |w, window, cx| {
+        w.run(&Run(Command::Save), window, cx);
+        w.run(&Run(Command::Undo), window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "BA");
+    assert_eq!(text(&w, cx), "A");
+    assert!(w.read_with(cx, |w, _| w.is_modified()), "closing now would silently lose this text");
+    // Saving again while a save runs must end with the newest text on disk.
+    w.update_in(cx, |w, window, cx| {
+        w.run(&Run(Command::Save), window, cx);
+        w.run(&Run(Command::Redo), window, cx);
+        w.run(&Run(Command::Save), window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "BA");
+    assert!(!w.read_with(cx, |w, _| w.is_modified()));
+}
+
+const PYTHON: &str = "class Point:\n    def __init__(self):\n        self.width = 1\n\n\ndef area(p: Point) -> int:\n    return p.width\n\n\nq = Point()\n\nx  =  area( q )\n";
+
+#[gpui::test]
+fn python_errors_completion_rename_and_format(cx: &mut TestAppContext) {
+    let path = folder("python").join("main.py");
+    fs::write(&path, PYTHON).unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    cx.simulate_keystrokes("cmd-down up up");
+    cx.simulate_input("q.wi");
+    wait("completions", &w, cx, |w| w.completions().iter().any(|c| c == "width"));
+    cx.simulate_keystrokes("enter");
+    assert!(text(&w, cx).contains("\nq.width\n"), "{}", text(&w, cx));
+    cx.simulate_input("x");
+    wait("an error", &w, cx, |w| w.problems().iter().any(|p| p.contains("widthx")));
+    cx.simulate_keystrokes("backspace escape");
+    wait("the error to clear", &w, cx, |w| !w.problems().iter().any(|p| p.contains("widthx")));
+    cx.simulate_keystrokes("down cmd-right left left left left left left f12");
+    wait("the definition", &w, cx, |w| w.cursor().line == 5);
+    cx.simulate_keystrokes("f2 cmd-backspace");
+    cx.simulate_input("size");
+    cx.simulate_keystrokes("enter");
+    wait("the rename", &w, cx, |w| w.text().contains("def size(p") && w.text().contains("size( q )"));
+    cx.simulate_keystrokes("alt-shift-f");
+    wait("formatting", &w, cx, |w| w.text().ends_with("x = size(q)\n"));
+}
+
+#[gpui::test]
+fn closing_during_a_save_waits_and_asks(cx: &mut TestAppContext) {
+    let path = folder("closing").join("a.txt");
+    fs::write(&path, "A").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    cx.simulate_input("B");
+    w.update_in(cx, |w, window, cx| {
+        for command in [Command::Save, Command::Undo, Command::CloseTab] { w.run(&Run(command), window, cx); }
+    });
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt(), "the screen shows A but the file has BA");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(text(&w, cx), "A");
+    // With nothing left unsaved, it closes by itself.
+    w.update_in(cx, |w, window, cx| {
+        for command in [Command::Save, Command::CloseTab] { w.run(&Run(command), window, cx); }
+    });
+    cx.run_until_parked();
+    assert_eq!(w.read_with(cx, |w, _| w.tab_names()), ["untitled"]);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "A");
+}
+
+#[gpui::test]
+fn save_as_never_makes_two_tabs_for_one_file(cx: &mut TestAppContext) {
+    let folder = folder("save-as");
+    let (a, b) = (folder.join("a.txt"), folder.join("b.txt"));
+    fs::write(&a, "A").unwrap();
+    fs::write(&b, "B").unwrap();
+    std::os::unix::fs::symlink(&b, folder.join("link.txt")).unwrap();
+    let (w, cx) = start(cx, &[&a, &b]);
+    cx.simulate_keystrokes("ctrl-tab cmd-shift-s");
+    let link = folder.join("link.txt");
+    cx.simulate_new_path_selection(|_| Some(link));
+    cx.run_until_parked();
+    assert!(w.read_with(cx, |w, _| w.message().contains("open in another tab")));
+    assert_eq!(fs::read_to_string(&b).unwrap(), "B");
+    cx.simulate_keystrokes("cmd-shift-s");
+    let new = folder.join("c.txt");
+    cx.simulate_new_path_selection(|_| Some(new.clone()));
+    cx.run_until_parked();
+    assert_eq!(fs::read_to_string(folder.join("c.txt")).unwrap(), "A");
+    assert_eq!(w.read_with(cx, |w, _| w.tab_names()), ["c.txt", "b.txt"]);
+}
+
+#[gpui::test]
+fn a_warning_stays_while_unsaved_text_cant_be_kept(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let store = folder("full").join("store");
+    let (w, cx) = start(cx, &[]);
+    w.update_in(cx, |w, window, cx| w.restore(&store, vec![], window, cx));
+    cx.run_until_parked();
+    let mut tick = |cx: &mut VisualTestContext, writable: bool| {
+        fs::set_permissions(&store, fs::Permissions::from_mode(if writable { 0o700 } else { 0o500 })).unwrap();
+        cx.simulate_input("x");
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.simulate_input("y");
+        w.read_with(cx, |w, _| w.is_unprotected())
+    };
+    assert!(!tick(cx, true));
+    assert!(tick(cx, false), "and typing doesn't make it go away");
+    cx.simulate_keystrokes("cmd-q");
+    assert!(cx.has_pending_prompt(), "quitting asks again if text can't be kept");
+    cx.simulate_prompt_answer("Go Back");
+    cx.run_until_parked();
+    assert!(!tick(cx, true), "it's safe again");
+}
+
+#[gpui::test]
+fn quitting_from_the_dock_keeps_unsaved_text(cx: &mut TestAppContext) {
+    let folder = folder("dock");
+    let store = folder.join("store");
+    // Another editor is running already.
+    let other = editor::session::Store::open(&store).unwrap();
+    {
+        let (w, cx) = start(cx, &[]);
+        w.update_in(cx, |w, window, cx| w.restore(&store, vec![], window, cx));
+        cx.run_until_parked();
+        cx.simulate_input("typed in the second editor");
+        // No time for the regular saving, and nothing asks before it ends.
+    }
+    cx.quit();
+    drop(other);
+    let (session, problem) = editor::session::Store::open(&store).unwrap().read();
+    let text: Vec<String> = session.tabs.iter().filter_map(|tab| Some(tab.unsaved.as_ref()?.to_string())).collect();
+    assert_eq!((text, problem), (vec!["typed in the second editor".into()], None));
+}
+
+/// Lets background searches and parsing finish.
+fn settle(w: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    wait("background work", w, cx, |w| w.is_settled());
+}
+
+#[gpui::test]
+fn finding_and_stepping_through_matches(cx: &mut TestAppContext) {
+    let path = folder("find").join("a.txt");
+    fs::write(&path, "one two\nTwo one\ntwo\n").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    cx.simulate_keystrokes("cmd-f");
+    cx.simulate_input("two");
+    settle(&w, cx);
+    let at = |w: &Entity<Workspace>, cx: &mut VisualTestContext| w.read_with(cx, |w, _| (w.match_count(), w.cursor().line, w.selected()));
+    assert_eq!(at(&w, cx), (3, 0, vec!["two".into()]));
+    assert_eq!(text(&w, cx), "one two\nTwo one\ntwo\n", "typing must go to the find box");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(at(&w, cx).1, 1);
+    cx.simulate_keystrokes("enter enter");
+    assert_eq!(at(&w, cx).1, 0, "wraps around");
+    cx.simulate_keystrokes("shift-enter");
+    assert_eq!(at(&w, cx).1, 2, "and backwards");
+    cx.simulate_keystrokes("cmd-alt-c");
+    settle(&w, cx);
+    assert_eq!(at(&w, cx).0, 2);
+    // Find next still works after closing, in the edited text.
+    cx.simulate_keystrokes("escape cmd-up");
+    cx.simulate_input("two ");
+    cx.simulate_keystrokes("f3");
+    settle(&w, cx);
+    assert_eq!(at(&w, cx), (3, 0, vec!["two".into()]));
+    assert_eq!(w.read_with(cx, |w, _| w.cursor().utf16), 11);
+    cx.simulate_keystrokes("cmd-f alt-enter");
+    cx.simulate_input("2");
+    assert_eq!(text(&w, cx), "2 one 2\nTwo one\n2\n");
+}
+
+#[gpui::test]
+fn replacing_one_and_all(cx: &mut TestAppContext) {
+    let (w, cx) = start(cx, &[]);
+    cx.simulate_input("a1 b2 c3 d4");
+    cx.simulate_keystrokes("cmd-up cmd-alt-f cmd-alt-r");
+    cx.simulate_input("(\\w)(\\d)");
+    settle(&w, cx);
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("$2$1");
+    cx.simulate_keystrokes("enter");
+    settle(&w, cx);
+    assert_eq!(text(&w, cx), "1a b2 c3 d4");
+    assert_eq!(w.read_with(cx, |w, _| w.selected()), ["b2"], "moves on to the next match");
+    cx.simulate_keystrokes("cmd-alt-enter");
+    settle(&w, cx);
+    assert_eq!(text(&w, cx), "1a 2b 3c 4d");
+    cx.simulate_keystrokes("escape cmd-z");
+    assert_eq!(text(&w, cx), "1a b2 c3 d4", "replacing all is one undo step");
+    // A mistake in a pattern is explained, and never changes anything.
+    cx.simulate_keystrokes("cmd-right cmd-alt-f");
+    cx.simulate_input("(");
+    settle(&w, cx);
+    cx.simulate_keystrokes("cmd-alt-enter");
+    settle(&w, cx);
+    assert_eq!(text(&w, cx), "1a b2 c3 d4");
+    assert!(w.read_with(cx, |w, _| w.message().contains("unclosed")), "{:?}", w.read_with(cx, |w, _| w.message().to_string()));
+}
+
+#[gpui::test]
+fn colours_follow_edits(cx: &mut TestAppContext) {
+    use editor_syntax::Style;
+    let path = folder("colours").join("a.py");
+    fs::write(&path, "def area():\n    return 1\n").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    wait("colours", &w, cx, |w| w.style_at(0) == Some(Style::Keyword) && w.style_at(4) == Some(Style::Function));
+    cx.simulate_input("# ");
+    wait("a comment", &w, cx, |w| w.style_at(0) == Some(Style::Comment) && w.style_at(8) == Some(Style::Comment));
+    cx.simulate_keystrokes("cmd-z");
+    wait("code again", &w, cx, |w| w.style_at(0) == Some(Style::Keyword));
+}
+
+#[gpui::test]
+fn running_tests_with_one_key(cx: &mut TestAppContext) {
+    let folder = folder("run");
+    let path = folder.join("solution.py");
+    fs::write(&path, "def add(a, b):\n    return a - b\n\ndef test_zero():\n    assert add(0, 0) == 0\n\ndef test_add():\n    assert add(1, 2) == 3\n").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    cx.simulate_keystrokes("cmd-b");
+    wait("the first run", &w, cx, |w| !w.tests_running());
+    assert_eq!(w.read_with(cx, |w, _| w.test_summary()), "1 failed, 1 passed");
+    let sides = w.read_with(cx, |w, _| w.test_results()[0].sides.clone());
+    assert_eq!(sides, Some(("-1".into(), "3".into())));
+    cx.simulate_keystrokes("f4");
+    assert_eq!(w.read_with(cx, |w, _| (w.cursor().line, w.cursor().utf16)), (7, 4));
+    // Unsaved changes are saved and used.
+    cx.simulate_keystrokes("cmd-up down cmd-right left left backspace");
+    cx.simulate_input("+");
+    assert!(text(&w, cx).contains("a +"), "{}", text(&w, cx));
+    cx.simulate_keystrokes("cmd-b");
+    wait("the second run", &w, cx, |w| !w.tests_running());
+    assert_eq!(w.read_with(cx, |w, _| w.test_summary()), "2 passed");
+    assert!(fs::read_to_string(&path).unwrap().contains("a +"));
+
+    let path = folder.join("solution.cpp");
+    fs::write(&path, "#include <cassert>\nvoid test_a() { assert(1 + 1 == 3); }\nvoid test_b() { while (true) {} }\n").unwrap();
+    w.update_in(cx, |w, window, cx| w.open(path, window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-b");
+    wait("the first C++ result", &w, cx, |w| w.test_results().len() == 1);
+    cx.simulate_keystrokes("cmd-.");
+    wait("stopping", &w, cx, |w| !w.tests_running());
+    assert_eq!(w.read_with(cx, |w, _| w.test_summary()), "1 failed");
+}
+
+#[gpui::test]
+fn changing_shortcuts_on_the_screen(cx: &mut TestAppContext) {
+    let _turn = KEYBINDINGS.lock().unwrap();
+    let _ = fs::remove_file(config().join("keybindings.json"));
+    let (w, cx) = start(cx, &[]);
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("cmd-k cmd-s");
+    cx.simulate_input("move page");
+    let lines = |w: &Entity<Workspace>, cx: &mut VisualTestContext| w.read_with(cx, |w, _| w.shortcut_lines());
+    assert_eq!(lines(&w, cx), [("Move: Page up".into(), "Page Up".into()), ("Move: Page down".into(), "Page Down".into())]);
+    assert_eq!(text(&w, cx), "abc", "typing must go to the search box");
+    // Keys being recorded must not do anything: cmd-z would undo and "q" would be typed.
+    cx.simulate_keystrokes("down enter");
+    assert!(w.read_with(cx, |w, _| w.is_recording_shortcut()));
+    cx.simulate_keystrokes("q cmd-z backspace cmd-shift-9 enter");
+    assert_eq!(text(&w, cx), "abc");
+    assert_eq!(lines(&w, cx)[1].1, "⌘(");
+    let file = fs::read_to_string(config().join("keybindings.json")).unwrap();
+    assert!(file.contains("\"cmd-(\", \"command\": \"move.page_down\"") && file.contains("// Your keybindings"), "{file}");
+    // Escape cancels recording, then clears the search, then closes the screen.
+    cx.simulate_keystrokes("enter cmd-1 escape escape");
+    assert!(lines(&w, cx).len() > 60);
+    cx.simulate_keystrokes("escape");
+    assert!(lines(&w, cx).is_empty());
+    cx.simulate_input("d");
+    assert_eq!(text(&w, cx), "abcd");
+}
+
+/// Changes files that all tests share, so it does everything in turn, in one test.
+#[gpui::test]
+fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
+    use editor::{look::{self, Layer, look}, synced::SettingsFolder};
+    use editor_sync::{Remote, Store, Sync, Values};
+    use serde_json::json;
+    let _turn = KEYBINDINGS.lock().unwrap();
+    let (w, cx) = start(cx, &[]);
+    for name in ["keybindings.json", "settings.json", "this-machine.json"] { let _ = fs::remove_file(config().join(name)); }
+    let tick = |cx: &mut VisualTestContext| { cx.executor().advance_clock(Duration::from_secs(1)); cx.run_until_parked(); };
+
+    // Settings apply as soon as the file is saved, and this machine's own ones win.
+    fs::write(config().join("settings.json"), "{\n  \"font_size\": 20, // big\n  \"theme\": \"Paper\"\n}\n").unwrap();
+    fs::write(config().join("this-machine.json"), "{ \"tab_size\": 2, \"theme\": \"Midnight\" }").unwrap();
+    tick(cx);
+    assert_eq!((look().font_size, look().tab.len(), look().theme.background), (20., 2, 0));
+    fs::write(config().join("settings.json"), "{ \"font_size\": 900 }").unwrap();
+    tick(cx);
+    assert!(w.read_with(cx, |w, _| w.message().contains("font_size can't be 900")));
+    assert_eq!(look().font_size, 14.);
+    fs::write(config().join("settings.json"), "{\n  \"font_size\": 20 // big\n}\n").unwrap();
+
+    // Another machine has settings of its own.
+    let folder = folder("two-machines");
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(&folder).args(args).status().unwrap().success());
+    git(&["init", "--quiet", "--bare", "server"]);
+    let remote = Remote::new(folder.join("server").to_str().unwrap(), None, std::env::var_os("PATH").unwrap()).unwrap();
+    struct Other(Values);
+    impl Store for Other {
+        fn read(&mut self) -> Result<(Values, Vec<String>), editor_sync::Error> { Ok((self.0.clone(), vec![])) }
+        fn apply(&mut self, changes: &Values, _: &Values) -> Result<(), editor_sync::Error> {
+            for (name, value) in changes { if value.is_null() { self.0.remove(name); } else { self.0.insert(name.clone(), value.clone()); } }
+            Ok(())
+        }
+    }
+    let other = Sync::new(folder.join("other"), "other");
+    let mut values = Other([
+        ("settings/line_height", json!(2)), ("settings/unknown", json!(1)), ("keys/mac//cmd-u", json!("edit.undo")),
+        ("keys/mac//cmd-d", json!(false)), ("keys/mac//cmd-7", json!("no.such")), ("themes/../../evil", json!("{}")),
+        ("themes/Evil", json!("{}")), ("themes/odd", json!({ "text": 1 })),
+        ("themes/sea", json!("{ \"colors\": { \"background\": \"#001122\" } }")),
+    ].into_iter().map(|(name, value)| (name.to_string(), value)).collect());
+    other.run(&remote, &mut values, &|| true).unwrap();
+
+    w.update(cx, |w, cx| w.sync_with(remote.address().to_string(), cx));
+    wait("the first sync", &w, cx, |w| !w.is_syncing());
+    assert_eq!(w.read_with(cx, |w, _| w.sync_summary()), "Synced just now");
+    let settings = fs::read_to_string(config().join("settings.json")).unwrap();
+    assert!(settings.contains("\"font_size\": 20") && settings.contains("// big") && settings.contains("\"line_height\": 2"), "{settings}");
+    assert!(!settings.contains("unknown"));
+    assert!(config().join("themes/Sea.json").is_file() && !config().join("evil.json").exists() && !config().join("../evil.json").exists());
+    // The new shortcut works at once.
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("cmd-u");
+    assert_eq!(text(&w, cx), "");
+
+    // A change here reaches the other machine, but not this machine's own settings.
+    look::change("theme", Some(&json!("Sea")), Layer::Everywhere).unwrap();
+    look::change("theme", None, Layer::ThisMachine).unwrap();
+    tick(cx);
+    assert_eq!(look().theme.background, 0x001122);
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the second sync", &w, cx, |w| !w.is_syncing());
+    other.run(&remote, &mut values, &|| true).unwrap();
+    assert_eq!((&values.0["settings/theme"], &values.0["settings/font_size"], &values.0["settings/unknown"]), (&json!("Sea"), &json!(20), &json!(1)));
+    assert!(!values.0.contains_key("settings/tab_size"));
+
+    // A mistake in a file pauses sync, and removes nothing anywhere.
+    fs::write(config().join("settings.json"), "{ \"font_size\": 20, oops").unwrap();
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the paused sync", &w, cx, |w| !w.is_syncing());
+    assert!(w.read_with(cx, |w, _| w.sync_summary().contains("paused until settings.json is fixed")));
+    // The whole folder disappearing brings everything back.
+    for name in ["keybindings.json", "settings.json", "themes/Sea.json"] { fs::remove_file(config().join(name)).unwrap(); }
+    fs::remove_dir(config().join("themes")).unwrap();
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the restoring sync", &w, cx, |w| !w.is_syncing());
+    let (values, _) = SettingsFolder.read().unwrap();
+    assert_eq!((&values["settings/font_size"], &values["settings/theme"], &values["keys/mac//cmd-d"]), (&json!(20), &json!("Sea"), &json!(false)));
+    assert!(values["themes/sea"].as_str().unwrap().contains("#001122"));
+    assert!(!config().join("themes/Evil.json").exists() && !config().join("themes/Odd.json").exists());
+    // Not being able to look in the folder must not look like having no themes.
+    use std::os::unix::fs::PermissionsExt;
+    let themes = config().join("themes");
+    fs::set_permissions(&themes, fs::Permissions::from_mode(0o111)).unwrap();
+    let unreadable = SettingsFolder.read().is_err();
+    fs::set_permissions(&themes, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(unreadable);
+
+    w.update(cx, |w, _| w.stop_sync());
+    assert_eq!(w.read_with(cx, |w, _| w.sync_summary()), "Sync is off");
+    for name in ["keybindings.json", "settings.json", "this-machine.json"] { let _ = fs::remove_file(config().join(name)); }
+}
+
+#[gpui::test]
+fn sessions_come_back_after_quitting_or_crashing(cx: &mut TestAppContext) {
+    let folder = folder("session");
+    let (file, gone, store) = (folder.join("a.py"), folder.join("gone.txt"), folder.join("store"));
+    fs::write(&file, "one\ntwo\n").unwrap();
+    fs::write(&gone, "x").unwrap();
+    let restore = |w: &Entity<Workspace>, cx: &mut VisualTestContext, paths: Vec<PathBuf>| {
+        w.update_in(cx, |w, window, cx| w.restore(&store, paths, window, cx));
+        cx.run_until_parked();
+    };
+    let close = |w: Entity<Workspace>, cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.remove_window());
+        drop(w);
+        cx.run_until_parked();
+    };
+    {
+        let (w, cx) = start(cx, &[]);
+        restore(&w, cx, vec![file.clone(), gone.clone()]);
+        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_input("never saved 漢");
+        cx.simulate_keystrokes("ctrl-shift-tab ctrl-shift-tab down");
+        cx.simulate_input("X");
+        // A crash: nothing gets to run except what was already written.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        close(w, cx);
+    }
+    fs::remove_file(&gone).unwrap();
+    {
+        let (w, cx) = start(cx, &[]);
+        restore(&w, cx, vec![]);
+        assert_eq!(w.read_with(cx, |w, _| w.tab_names()), ["a.py", "untitled"]);
+        assert_eq!(text(&w, cx), "one\nXtwo\n");
+        assert_eq!(w.read_with(cx, |w, _| (w.is_modified(), w.cursor().line, w.cursor().utf16)), (true, 1, 1));
+        assert!(w.read_with(cx, |w, _| w.message().contains("gone.txt")));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one\ntwo\n");
+        // Quitting doesn't ask, because this comes back too.
+        cx.simulate_input("Y");
+        cx.simulate_keystrokes("cmd-q");
+        assert!(!cx.has_pending_prompt());
+        cx.run_until_parked();
+    }
+    // Opening the same file by hand while the session is still loading.
+    {
+        let (w, cx) = start(cx, &[&file]);
+        restore(&w, cx, vec![]);
+        assert_eq!(w.read_with(cx, |w, _| w.tab_names()), ["a.py", "untitled", "untitled"]);
+        assert_eq!(text(&w, cx), "one\nXYtwo\n", "the unsaved text must not disappear");
+        cx.simulate_keystrokes("cmd-w");
+        cx.simulate_prompt_answer("Don't Save");
+        cx.run_until_parked();
+        // Put it back as it was, for the next part.
+        while w.read_with(cx, |w, _| w.tab_names()[0] != "a.py" || w.text() != "one\ntwo\n") { cx.simulate_keystrokes("ctrl-tab"); }
+        cx.simulate_keystrokes("cmd-up down right");
+        cx.simulate_keystrokes("left");
+        cx.simulate_input("XY");
+        cx.simulate_keystrokes("cmd-q");
+        cx.run_until_parked();
+    }
+    // Another program changes the file while the editor is closed.
+    fs::write(&file, "theirs, and longer\n").unwrap();
+    {
+        let (w, cx) = start(cx, &[]);
+        restore(&w, cx, vec![]);
+        assert_eq!(text(&w, cx), "one\nXYtwo\n");
+        cx.simulate_keystrokes("cmd-s");
+        cx.run_until_parked();
+        assert!(cx.has_pending_prompt(), "saving must not silently replace their changes");
+        cx.simulate_prompt_answer("Replace");
+        cx.run_until_parked();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one\nXYtwo\n");
+        assert!(!w.read_with(cx, |w, _| w.is_modified()));
+        cx.simulate_keystrokes("ctrl-tab");
+        assert_eq!(text(&w, cx), "never saved 漢");
+        close(w, cx);
+    }
+}
+
+#[gpui::test]
+fn goto_anything_finds_files_lines_and_functions(cx: &mut TestAppContext) {
+    let folder = folder("goto");
+    for (name, text) in [("arrays/two_sum.py", "def two_sum(a):\n    pass\n\ndef test_a():\n    pass\n"), ("trees/invert.py", "1\n2\n3\n"), ("node_modules/two_sum.py", ""), (".hidden/two_sum.py", "")] {
+        fs::create_dir_all(folder.join(name).parent().unwrap()).unwrap();
+        fs::write(folder.join(name), text).unwrap();
+    }
+    fs::write(folder.join("start.txt"), "x\n").unwrap();
+    let (w, cx) = start(cx, &[&folder.join("start.txt")]);
+    let rows = |w: &Entity<Workspace>, cx: &mut VisualTestContext| w.read_with(cx, |w, _| w.goto_rows());
+    cx.simulate_keystrokes("cmd-p");
+    cx.run_until_parked();
+    assert_eq!(rows(&w, cx), ["two_sum.py", "invert.py", "start.txt"], "the current file comes last");
+    cx.simulate_input("inv:3");
+    assert_eq!(rows(&w, cx), ["invert.py"]);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(w.read_with(cx, |w, _| (w.tab_names(), w.cursor().line)), (vec!["start.txt".into(), "invert.py".into()], 2));
+    // Goes back if you change your mind.
+    cx.simulate_keystrokes("cmd-g");
+    cx.simulate_input("1");
+    assert_eq!(w.read_with(cx, |w, _| w.cursor().line), 0);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(w.read_with(cx, |w, _| w.cursor().line), 2);
+    w.update_in(cx, |w, window, cx| w.open(folder.join("arrays/two_sum.py"), window, cx));
+    cx.run_until_parked();
+    wait("the functions", &w, cx, |w| w.style_at(0).is_some());
+    cx.simulate_keystrokes("cmd-t");
+    assert_eq!(rows(&w, cx), ["two_sum", "test_a"]);
+    cx.simulate_input("ta");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(w.read_with(cx, |w, _| (w.cursor().line, w.cursor().utf16)), (3, 4));
+    assert!(text(&w, cx).starts_with("def two_sum"), "typing must go to the box");
+    assert!(rows(&w, cx).is_empty());
+    // From a file in one topic's folder, the whole repository is searched.
+    fs::create_dir(folder.join(".git")).unwrap();
+    cx.simulate_keystrokes("cmd-p");
+    cx.simulate_input("trees");
+    cx.run_until_parked();
+    assert_eq!(rows(&w, cx), ["invert.py"]);
+}
+
+#[gpui::test]
+fn the_shortcuts_you_expect(cx: &mut TestAppContext) {
+    use editor::look::look;
+    let _turn = KEYBINDINGS.lock().unwrap();
+    for name in ["keybindings.json", "settings.json", "this-machine.json"] { let _ = fs::remove_file(config().join(name)); }
+    let folder = folder("expected");
+    let (one, two) = (folder.join("one/a.txt"), folder.join("two/b.txt"));
+    for file in [&one, &two] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "first\nsecond\n").unwrap();
+    }
+    let (w, cx) = start(cx, &[&one, &two]);
+    cx.simulate_keystrokes("cmd-= cmd-+ cmd-=");
+    assert_eq!(look().font_size, 17.);
+    cx.simulate_keystrokes("cmd--");
+    assert_eq!(look().font_size, 16.);
+    assert!(!config().join("settings.json").exists(), "zooming must not change your other computers");
+    cx.simulate_keystrokes("cmd-0");
+    assert_eq!(look().font_size, 14.);
+    for keys in ["ctrl-`", "cmd-j"] {
+        cx.simulate_keystrokes(keys);
+        assert!(w.read_with(cx, |w, _| w.is_panel_open()), "{keys}");
+        cx.simulate_keystrokes(keys);
+        assert!(!w.read_with(cx, |w, _| w.is_panel_open()), "{keys}");
+    }
+    cx.simulate_keystrokes("alt-down");
+    assert_eq!(text(&w, cx), "second\nfirst\n");
+    cx.simulate_keystrokes("alt-up cmd-right alt-backspace cmd-z");
+    assert_eq!(text(&w, cx), "first\nsecond\n");
+    cx.simulate_keystrokes("cmd-g");
+    cx.simulate_input("2");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(w.read_with(cx, |w, _| w.cursor().line), 1);
+    // Recent folders, the latest first, and then the files in the one you choose.
+    let rows = |w: &Entity<Workspace>, cx: &mut VisualTestContext| w.read_with(cx, |w, _| w.goto_rows());
+    cx.simulate_keystrokes("cmd-r");
+    assert_eq!(rows(&w, cx), ["two", "one", "Open another folder…"]);
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    cx.simulate_input("a.t");
+    assert_eq!(rows(&w, cx), ["a.txt"]);
+    cx.simulate_keystrokes("escape cmd-r escape cmd-shift-p");
+    cx.simulate_input("select all");
+    assert_eq!(rows(&w, cx)[0], "Select: All");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(w.read_with(cx, |w, _| w.selected()), ["first\nsecond\n"]);
+    let _ = fs::remove_file(config().join("this-machine.json"));
+}
+
+#[gpui::test]
+fn solving_a_problem_ticks_it_off(cx: &mut TestAppContext) {
+    let (w, cx) = start(cx, &[]);
+    let _ = fs::remove_file(config().join("progress.json"));
+    let _ = fs::remove_file(editor::settings_screen::data_folder().join("problem-list.json"));
+    let rows = |w: &Entity<Workspace>, cx: &mut VisualTestContext| w.read_with(cx, |w, _| w.problem_rows());
+    cx.simulate_keystrokes("cmd-l");
+    assert_eq!((rows(&w, cx).len(), rows(&w, cx)[0].clone()), (75, ("Two Sum".into(), "new")));
+    cx.simulate_input("easy anagram");
+    assert_eq!(rows(&w, cx), [("Valid Anagram".into(), "new")]);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(w.read_with(cx, |w, _| w.tab_names()), ["valid_anagram.py"]);
+    let line = w.read_with(cx, |w, _| w.cursor().line);
+    assert_eq!(text(&w, cx).lines().nth(line), Some("    pass"), "ready to start writing");
+    let run = |w: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("cmd-b");
+        wait("the tests", w, cx, |w| !w.tests_running());
+    };
+    run(&w, cx);
+    assert_eq!(w.read_with(cx, |w, _| w.test_summary()), "8 failed");
+    // Not solved by an answer that only gets some of it right.
+    let edit = |answer: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("cmd-f");
+        cx.simulate_input("    pass");
+        settle(&w, cx);
+        cx.simulate_keystrokes("escape");
+        cx.simulate_input(answer);
+    };
+    edit("    return True", cx);
+    run(&w, cx);
+    cx.simulate_keystrokes("cmd-l");
+    assert_eq!(rows(&w, cx)[0], ("Valid Anagram".into(), "started"));
+    cx.simulate_keystrokes("ctrl-tab cmd-z");
+    edit("    return sorted(first) == sorted(second)", cx);
+    run(&w, cx);
+    assert_eq!(w.read_with(cx, |w, _| w.message().to_string()), "Valid Anagram solved! That's 1 of 75 in Grind 75.");
+    cx.simulate_keystrokes("cmd-l");
+    assert_eq!(rows(&w, cx)[0].1, "solved");
+    // It's in the other list too, which is remembered when you come back.
+    cx.simulate_keystrokes("tab");
+    assert_eq!(rows(&w, cx), [("Valid Anagram".into(), "solved")]);
+    cx.simulate_keystrokes("escape");
+    assert_eq!((rows(&w, cx).len(), rows(&w, cx)[0].clone()), (150, ("Merge Sorted Array".into(), "new")));
+    cx.simulate_keystrokes("escape cmd-l");
+    assert_eq!(rows(&w, cx).len(), 150);
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(rows(&w, cx).len(), 75);
+    cx.simulate_input("easy anagram");
+    // Opening it again keeps the answer.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(text(&w, cx).contains("return sorted(first)"));
+
+    // Starting over keeps the answer in a file of its own, with what wasn't saved yet.
+    let practice = editor::problems::practice_folder();
+    let (file, kept) = (practice.join("valid_anagram.py"), |i| practice.join(format!("old answers/valid_anagram_{i}.py")));
+    cx.simulate_keystrokes("cmd-up");
+    cx.simulate_input("# mine\n");
+    let answer = text(&w, cx);
+    let start_over = |w: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        w.update_in(cx, |w, window, cx| w.start_over("Valid Anagram", window, cx));
+        cx.run_until_parked();
+    };
+    start_over(&w, cx);
+    assert!(w.read_with(cx, |w, _| w.message().contains("old answers")), "{}", w.read_with(cx, |w, _| w.message().to_string()));
+    let fresh = text(&w, cx);
+    let line = w.read_with(cx, |w, _| w.cursor().line);
+    assert_eq!(fresh.lines().nth(line), Some("    pass"));
+    assert!(!w.read_with(cx, |w, _| w.is_modified()));
+    assert_eq!((fs::read_to_string(&file).unwrap(), fs::read_to_string(kept(1)).unwrap()), (fresh.clone(), answer.clone()));
+    cx.simulate_keystrokes("cmd-l");
+    assert_eq!(rows(&w, cx)[0], ("Valid Anagram".into(), "solved"), "it stays ticked off");
+    // Undo brings it back, and it works without a tab as well.
+    cx.simulate_keystrokes("ctrl-tab cmd-z cmd-s");
+    cx.run_until_parked();
+    assert_eq!(fs::read_to_string(&file).unwrap(), answer);
+    cx.simulate_keystrokes("cmd-w");
+    cx.run_until_parked();
+    start_over(&w, cx);
+    assert_eq!((text(&w, cx), fs::read_to_string(&file).unwrap(), fs::read_to_string(kept(2)).unwrap()), (fresh.clone(), fresh.clone(), answer));
+    // A version that another program saved is never replaced.
+    fs::write(&file, "theirs").unwrap();
+    start_over(&w, cx);
+    assert_eq!((fs::read_to_string(&file).unwrap(), kept(3).exists()), ("theirs".into(), false));
+}
+
+/// A file from an earlier version gets the latest tests, and keeps the answer.
+#[gpui::test]
+fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
+    let (w, cx) = start(cx, &[]);
+    let practice = editor::problems::practice_folder();
+    fs::create_dir_all(&practice).unwrap();
+    let file = practice.join("invert_binary_tree.py");
+    let old = include_str!("invert_binary_tree_1.py");
+    let answer = "    if root:\n        root.left, root.right = invert(root.right), invert(root.left)\n    return root";
+    let mine = old.replacen("    pass", answer, 1) + "\n\ndef test_mine():\n    assert invert(None) is None\n";
+    fs::write(&file, &mine).unwrap();
+    // While it's open, it's updated when the tests run.
+    w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
+    cx.run_until_parked();
+    assert_eq!(text(&w, cx), mine);
+    cx.simulate_keystrokes("cmd-b");
+    wait("the tests", &w, cx, |w| !w.tests_running());
+    let now = fs::read_to_string(&file).unwrap();
+    assert!(now.contains(answer) && now.contains("def test_empty_or_not") && now.ends_with("def test_mine():\n    assert invert(None) is None\n"), "{now}");
+    assert_eq!(now.matches("def test_example").count(), 1);
+    assert!(w.read_with(cx, |w, _| w.message().contains("solved")), "{}", w.read_with(cx, |w, _| w.message().to_string()));
+    cx.simulate_keystrokes("cmd-w");
+    cx.run_until_parked();
+    // While it's closed, when it's opened from the list.
+    fs::write(&file, &mine).unwrap();
+    cx.simulate_keystrokes("cmd-l");
+    cx.simulate_input("invert");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!((text(&w, cx), fs::read_to_string(&file).unwrap()), (now.clone(), now));
+    let _ = fs::remove_file(config().join("progress.json"));
+}
+
+#[gpui::test]
+fn python_and_cpp_indent_themselves(cx: &mut TestAppContext) {
+    let folder = folder("auto-indent");
+    let (py, cpp) = (folder.join("a.py"), folder.join("a.cpp"));
+    fs::write(&py, "").unwrap();
+    fs::write(&cpp, "").unwrap();
+    let (w, cx) = start(cx, &[&py]);
+    let typed = |lines: &[&str], cx: &mut VisualTestContext| for line in lines {
+        cx.simulate_input(line);
+        cx.simulate_keystrokes("escape enter");
+    };
+    typed(&["for x in y:", "if x:", "continue", "else:", "break"], cx);
+    cx.simulate_keystrokes("backspace");
+    cx.simulate_input("z");
+    assert_eq!(text(&w, cx), "for x in y:\n    if x:\n        continue\n    else:\n        break\nz");
+    w.update_in(cx, |w, window, cx| w.open(cpp, window, cx));
+    cx.run_until_parked();
+    typed(&["int f() {", "return 1;"], cx);
+    cx.simulate_input("}");
+    assert_eq!(text(&w, cx), "int f() {\n    return 1;\n}");
+}
+
+#[gpui::test]
+fn backtick_shows_and_hides_the_panel(cx: &mut TestAppContext) {
+    let folder = folder("backtick");
+    let (code, notes) = (folder.join("a.py"), folder.join("notes.txt"));
+    fs::write(&code, "x = \"ab\"\n# note\n").unwrap();
+    fs::write(&notes, "").unwrap();
+    let (w, cx) = start(cx, &[&code]);
+    wait("colours", &w, cx, |w| w.style_at(0).is_some() || w.style_at(4).is_some());
+    let open = |w: &Entity<Workspace>, cx: &mut VisualTestContext| w.read_with(cx, |w, _| w.is_panel_open());
+    cx.simulate_input("`");
+    assert!(open(&w, cx));
+    // Also right after a string, and on an empty line.
+    cx.simulate_keystrokes("cmd-right");
+    cx.simulate_input("`");
+    assert!(!open(&w, cx));
+    cx.simulate_keystrokes("cmd-down");
+    cx.simulate_input("`");
+    assert!(open(&w, cx));
+    assert_eq!(text(&w, cx), "x = \"ab\"\n# note\n", "nothing was typed");
+    // Inside a string and at the end of a comment, it's an ordinary character.
+    cx.simulate_keystrokes("cmd-up cmd-right left left");
+    cx.simulate_input("`");
+    wait("the string", &w, cx, |w| w.text().contains("a`b"));
+    cx.simulate_keystrokes("down cmd-right");
+    cx.simulate_input("`");
+    assert!(text(&w, cx).contains("# note`"), "{}", text(&w, cx));
+    // In the find box and in other files too.
+    cx.simulate_keystrokes("cmd-f");
+    cx.simulate_input("`");
+    settle(&w, cx);
+    assert_eq!(w.read_with(cx, |w, _| w.match_count()), 2);
+    cx.simulate_keystrokes("escape");
+    w.update_in(cx, |w, window, cx| w.open(notes, window, cx));
+    cx.run_until_parked();
+    cx.simulate_input("`");
+    assert_eq!(text(&w, cx), "`");
+}

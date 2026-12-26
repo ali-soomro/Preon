@@ -1,0 +1,753 @@
+//! The editing core: text, cursors and undo.
+//!
+//! Every change to the text goes through [`Document::edit`]. Offsets are UTF-8 bytes.
+
+mod indent;
+
+pub use indent::Indent;
+pub use ropey::Rope;
+use std::ops::Range;
+use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
+
+/// A cursor, or a selection from `anchor` to `head`. The cursor is drawn at `head`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Selection {
+    pub anchor: usize,
+    pub head: usize,
+}
+
+impl Selection {
+    pub fn cursor(at: usize) -> Self {
+        Selection { anchor: at, head: at }
+    }
+    pub fn range(&self) -> Range<usize> {
+        self.anchor.min(self.head)..self.anchor.max(self.head)
+    }
+    pub fn is_empty(&self) -> bool {
+        self.anchor == self.head
+    }
+}
+
+/// Replace `range` with `text`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edit {
+    pub range: Range<usize>,
+    pub text: String,
+}
+
+/// A position as language servers count it: UTF-16 units within a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Position {
+    pub line: usize,
+    pub utf16: usize,
+}
+
+/// One change, to be sent to a language server. Apply them in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub start: Position,
+    pub end: Position,
+    pub text: String,
+    /// The same change in bytes, for the syntax tree.
+    pub bytes: ByteChange,
+}
+
+/// Offsets, and (line, byte column) points, of a change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ByteChange {
+    pub start: usize,
+    pub old_end: usize,
+    pub new_end: usize,
+    pub start_point: (usize, usize),
+    pub old_end_point: (usize, usize),
+    pub new_end_point: (usize, usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Motion {
+    Left,
+    Right,
+    Up,
+    Down,
+    WordLeft,
+    WordRight,
+    LineStart,
+    LineEnd,
+    DocumentStart,
+    DocumentEnd,
+    Rows(isize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Typing,
+    Deleting,
+    Other,
+}
+
+struct Step {
+    /// In coordinates of the text after the step.
+    undo: Vec<Edit>,
+    before: Vec<Selection>,
+    kind: Kind,
+}
+
+/// Steps that are undone together.
+struct Group {
+    steps: Vec<Step>,
+    /// The state that undoing (or redoing) this group leads to.
+    leads_to: u64,
+}
+
+pub struct Document {
+    text: Rope,
+    /// Sorted and never overlapping. There is always at least one.
+    selections: Vec<Selection>,
+    /// The column that up and down try to keep, in graphemes, for each selection.
+    goals: Vec<Option<usize>>,
+    version: u64,
+    undo: Vec<Group>,
+    redo: Vec<Group>,
+    /// Whether the next edit may join the current undo group.
+    group_open: bool,
+    /// Identifies the current text. Undo returns to earlier states; every edit makes a new one.
+    state: u64,
+    newest_state: u64,
+    /// The state that's on disk.
+    saved: u64,
+    changes: Vec<Change>,
+    /// Ranges that move with the text, such as underlined errors.
+    marks: Vec<Range<usize>>,
+}
+
+impl Document {
+    pub fn new(text: &str) -> Self {
+        Document {
+            text: Rope::from_str(text),
+            selections: vec![Selection::cursor(0)],
+            goals: vec![None],
+            version: 0,
+            undo: vec![],
+            redo: vec![],
+            group_open: false,
+            state: 0,
+            newest_state: 0,
+            saved: 0,
+            changes: vec![],
+            marks: vec![],
+        }
+    }
+
+    pub fn marks(&self) -> &[Range<usize>] {
+        &self.marks
+    }
+    pub fn set_marks(&mut self, marks: Vec<Range<usize>>) {
+        self.marks = marks;
+    }
+
+    /// Text from an earlier run that isn't in any file yet.
+    pub fn unsaved(text: Rope) -> Self {
+        // No edit or undo can ever lead to this state.
+        Document { text, saved: u64::MAX, ..Document::new("") }
+    }
+
+    // ---- Reading ----
+
+    /// A cheap copy, safe to hand to background work.
+    pub fn snapshot(&self) -> Rope {
+        self.text.clone()
+    }
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+    pub fn len(&self) -> usize {
+        self.text.len_bytes()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn line_count(&self) -> usize {
+        self.text.len_lines()
+    }
+    pub fn line_of(&self, at: usize) -> usize {
+        self.text.byte_to_line(at)
+    }
+    pub fn line_start(&self, line: usize) -> usize {
+        self.text.line_to_byte(line)
+    }
+    /// End of the line, before its line ending.
+    pub fn line_end(&self, line: usize) -> usize {
+        if line + 1 >= self.line_count() {
+            return self.len();
+        }
+        let end = self.line_start(line + 1) - 1;
+        if end > self.line_start(line) && self.text.byte(end - 1) == b'\r' { end - 1 } else { end }
+    }
+    pub fn slice(&self, range: Range<usize>) -> String {
+        self.text.byte_slice(range).to_string()
+    }
+    /// The nearest character boundary at or before `at`.
+    pub fn floor(&self, at: usize) -> usize {
+        self.text.char_to_byte(self.text.byte_to_char(at.min(self.len())))
+    }
+    pub fn selections(&self) -> &[Selection] {
+        &self.selections
+    }
+    pub fn is_modified(&self) -> bool {
+        self.state != self.saved
+    }
+
+    /// Call when taking the snapshot to save, then pass the result to [`Self::mark_saved`]
+    /// once it's written. The text may change in between.
+    pub fn begin_save(&mut self) -> u64 {
+        self.group_open = false;
+        self.state
+    }
+
+    /// Records that the text from that `begin_save` is what's on disk.
+    pub fn mark_saved(&mut self, state: u64) {
+        self.saved = state;
+    }
+
+    /// Changes since this was last called, for the language server.
+    pub fn take_changes(&mut self) -> Vec<Change> {
+        std::mem::take(&mut self.changes)
+    }
+
+    pub fn position(&self, at: usize) -> Position {
+        let line = self.line_of(at);
+        let units = |byte| self.text.char_to_utf16_cu(self.text.byte_to_char(byte));
+        Position { line, utf16: units(at) - units(self.line_start(line)) }
+    }
+
+    /// Positions past the end of a line or of the text are moved back to it.
+    pub fn offset(&self, position: Position) -> usize {
+        if position.line >= self.line_count() {
+            return self.len();
+        }
+        let start = self.text.char_to_utf16_cu(self.text.line_to_char(position.line));
+        let unit = start.saturating_add(position.utf16).min(self.text.len_utf16_cu());
+        self.text.char_to_byte(self.text.utf16_cu_to_char(unit)).min(self.line_end(position.line))
+    }
+
+    // ---- Changing text ----
+
+    /// The only way text changes. Edits use coordinates of the current text and must not
+    /// overlap. Selections move with the text around them.
+    pub fn edit(&mut self, edits: Vec<Edit>) {
+        self.edit_as(edits, Kind::Other);
+    }
+
+    fn edit_as(&mut self, mut edits: Vec<Edit>, kind: Kind) {
+        edits.retain(|edit| !(edit.range.is_empty() && edit.text.is_empty()));
+        if edits.is_empty() {
+            return;
+        }
+        edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
+        assert!(edits.windows(2).all(|w| w[0].range.end <= w[1].range.start), "edits overlap");
+
+        let before = self.selections.clone();
+        let undo = self.apply(&edits);
+        let step = Step { undo, before, kind };
+        let joins = self.group_open
+            && kind != Kind::Other
+            && self.undo.last().and_then(|group| group.steps.last()).is_some_and(|last| last.kind == kind);
+        if joins {
+            self.undo.last_mut().unwrap().steps.push(step);
+        } else {
+            self.undo.push(Group { steps: vec![step], leads_to: self.state });
+        }
+        self.newest_state += 1;
+        self.state = self.newest_state;
+        self.redo.clear();
+        self.group_open = kind != Kind::Other;
+        self.goals = vec![None; self.selections.len()];
+    }
+
+    /// Applies sorted edits and returns the edits that reverse them.
+    fn apply(&mut self, edits: &[Edit]) -> Vec<Edit> {
+        let mut undo = Vec::with_capacity(edits.len());
+        let mut shift = 0isize;
+        for edit in edits {
+            let start = edit.range.start.strict_add_signed(shift);
+            undo.push(Edit {
+                range: start..start + edit.text.len(),
+                text: self.slice_at(edit.range.clone(), shift),
+            });
+            shift += edit.text.len() as isize - edit.range.len() as isize;
+            // Later edits haven't been applied yet, so apply this one now, already shifted.
+            let end = start + edit.range.len();
+            let new_end = start + edit.text.len();
+            let mut change = Change {
+                start: self.position(start),
+                end: self.position(end),
+                text: edit.text.clone(),
+                bytes: ByteChange {
+                    start,
+                    old_end: end,
+                    new_end,
+                    start_point: self.point(start),
+                    old_end_point: self.point(end),
+                    new_end_point: (0, 0),
+                },
+            };
+            let (from, to) = (self.text.byte_to_char(start), self.text.byte_to_char(end));
+            self.text.remove(from..to);
+            self.text.insert(from, &edit.text);
+            change.bytes.new_end_point = self.point(new_end);
+            self.changes.push(change);
+        }
+        // How far the edits before each one move the text.
+        let mut total = 0isize;
+        let shifts: Vec<isize> = edits
+            .iter()
+            .map(|edit| {
+                let before = total;
+                total += edit.text.len() as isize - edit.range.len() as isize;
+                before
+            })
+            .collect();
+        for selection in &mut self.selections {
+            selection.anchor = moved(selection.anchor, edits, &shifts);
+            selection.head = moved(selection.head, edits, &shifts);
+        }
+        for mark in &mut self.marks {
+            *mark = moved(mark.start, edits, &shifts)..moved(mark.end, edits, &shifts);
+        }
+        self.normalize();
+        self.version += 1;
+        undo
+    }
+
+    fn point(&self, at: usize) -> (usize, usize) {
+        let line = self.line_of(at);
+        (line, at - self.line_start(line))
+    }
+
+    fn slice_at(&self, range: Range<usize>, shift: isize) -> String {
+        self.slice(range.start.strict_add_signed(shift)..range.end.strict_add_signed(shift))
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(group) = self.undo.pop() else { return false };
+        let reversed = self.reverse(group);
+        self.redo.push(reversed);
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(group) = self.redo.pop() else { return false };
+        let reversed = self.reverse(group);
+        self.undo.push(reversed);
+        true
+    }
+
+    fn reverse(&mut self, group: Group) -> Group {
+        let mut reversed = Vec::with_capacity(group.steps.len());
+        for step in group.steps.into_iter().rev() {
+            let before = self.selections.clone();
+            let undo = self.apply(&step.undo);
+            self.selections = step.before;
+            self.normalize();
+            reversed.push(Step { undo, before, kind: step.kind });
+        }
+        self.group_open = false;
+        self.goals = vec![None; self.selections.len()];
+        Group { steps: reversed, leads_to: std::mem::replace(&mut self.state, group.leads_to) }
+    }
+
+    /// Replaces every selection with `text`, as typing does.
+    pub fn insert(&mut self, text: &str) {
+        let kind = if text.contains('\n') || text.chars().nth(1).is_some() { Kind::Other } else { Kind::Typing };
+        self.insert_each(|_, _| text.to_string(), kind);
+    }
+
+    /// Pastes. If there is one line per cursor, each cursor gets its own line.
+    pub fn paste(&mut self, text: &str) {
+        let lines: Vec<&str> = text.lines().collect();
+        if self.selections.len() > 1 && lines.len() == self.selections.len() {
+            self.insert_each(|_, i| lines[i].to_string(), Kind::Other);
+        } else {
+            self.insert_each(|_, _| text.to_string(), Kind::Other);
+        }
+    }
+
+    /// Starts a new line with the current line's indentation.
+    pub fn newline(&mut self) {
+        self.newline_as(Indent::Keep, "");
+    }
+
+    /// How this line ends, or the one before if it's the last.
+    fn line_ending(&self, line: usize) -> &'static str {
+        let next = if line + 1 < self.line_count() { self.line_start(line + 1) } else { self.line_start(line) };
+        if next >= 2 && self.text.byte(next - 2) == b'\r' { "\r\n" } else { "\n" }
+    }
+
+    fn insert_each(&mut self, text: impl Fn(&Self, usize) -> String, kind: Kind) {
+        let edits: Vec<Edit> = (0..self.selections.len())
+            .map(|i| Edit { range: self.selections[i].range(), text: text(self, i) })
+            .collect();
+        // Each cursor ends up after its own inserted text.
+        let mut shift = 0isize;
+        let after: Vec<Selection> = edits
+            .iter()
+            .map(|edit| {
+                let at = edit.range.start.strict_add_signed(shift) + edit.text.len();
+                shift += edit.text.len() as isize - edit.range.len() as isize;
+                Selection::cursor(at)
+            })
+            .collect();
+        self.edit_as(edits, kind);
+        self.selections = after;
+        self.normalize();
+    }
+
+    /// Deletes selections, or from each cursor to where `motion` leads.
+    pub fn delete(&mut self, motion: Motion) {
+        let mut ranges: Vec<Range<usize>> = self
+            .selections
+            .iter()
+            .map(|selection| {
+                if !selection.is_empty() {
+                    return selection.range();
+                }
+                let to = self.destination(selection.head, motion, &mut None);
+                selection.head.min(to)..selection.head.max(to)
+            })
+            .collect();
+        // Word deletions from nearby cursors can overlap.
+        ranges.sort_by_key(|range| range.start);
+        let mut merged: Vec<Range<usize>> = vec![];
+        for range in ranges {
+            match merged.last_mut() {
+                Some(last) if range.start < last.end => last.end = last.end.max(range.end),
+                _ => merged.push(range),
+            }
+        }
+        let edits = merged.into_iter().map(|range| Edit { range, text: String::new() }).collect();
+        self.edit_as(edits, Kind::Deleting);
+    }
+
+    /// Swaps the lines with cursors or selections with the line above or below them.
+    pub fn move_lines(&mut self, down: bool) {
+        let mut blocks: Vec<(usize, usize)> = vec![];
+        for selection in &self.selections {
+            let range = selection.range();
+            let (first, mut last) = (self.line_of(range.start), self.line_of(range.end));
+            // A selection that ends at the very start of a line doesn't include that line.
+            if last > first && self.line_start(last) == range.end {
+                last -= 1;
+            }
+            match blocks.last_mut() {
+                Some(block) if first <= block.1 + 1 => block.1 = block.1.max(last),
+                _ => blocks.push((first, last)),
+            }
+        }
+        let stuck = if down { blocks[blocks.len() - 1].1 + 1 >= self.line_count() } else { blocks[0].0 == 0 };
+        if stuck {
+            return;
+        }
+        let mut moved = self.selections.clone();
+        let mut edits = vec![];
+        for (first, last) in blocks {
+            let (top, bottom) = if down { (first, last + 1) } else { (first - 1, last) };
+            // The two parts trade places around the line ending between them.
+            let middle = if down { last } else { top };
+            let (start, end) = (self.line_start(top), self.line_end(bottom));
+            let (split, next) = (self.line_end(middle), self.line_start(middle + 1));
+            let (upper, between, lower) = (self.slice(start..split), self.slice(split..next), self.slice(next..end));
+            // The block moves by the length of the line it passes, and one line ending.
+            let step = if down { (lower.len() + between.len()) as isize } else { -((upper.len() + between.len()) as isize) };
+            let (from, to) = (self.line_start(first), self.line_end(last));
+            for (new, old) in moved.iter_mut().zip(&self.selections) {
+                if (from..=to).contains(&old.range().start) {
+                    // The end can be at the start of the next line, which doesn't move along.
+                    let shift = |at: usize| at.min(to).strict_add_signed(step);
+                    *new = Selection { anchor: shift(old.anchor), head: shift(old.head) };
+                }
+            }
+            edits.push(Edit { range: start..end, text: lower + &between + &upper });
+        }
+        self.edit(edits);
+        self.set_selections(moved);
+    }
+
+    // ---- Selections ----
+
+    pub fn set_selections(&mut self, selections: Vec<Selection>) {
+        assert!(!selections.is_empty());
+        self.selections = selections
+            .into_iter()
+            .map(|s| Selection { anchor: self.floor(s.anchor), head: self.floor(s.head) })
+            .collect();
+        self.goals = vec![None; self.selections.len()];
+        self.normalize();
+        self.group_open = false;
+    }
+
+    pub fn move_all(&mut self, motion: Motion, extend: bool) {
+        self.group_open = false;
+        let mut goals = self.goals.clone();
+        goals.resize(self.selections.len(), None);
+        let moved: Vec<Selection> = self
+            .selections
+            .iter()
+            .zip(&mut goals)
+            .map(|(selection, goal)| {
+                // Left and right first collapse a selection to that side.
+                let head = match motion {
+                    Motion::Left if !extend && !selection.is_empty() => selection.range().start,
+                    Motion::Right if !extend && !selection.is_empty() => selection.range().end,
+                    _ => self.destination(selection.head, motion, goal),
+                };
+                if !matches!(motion, Motion::Up | Motion::Down | Motion::Rows(_)) {
+                    *goal = None;
+                }
+                Selection { anchor: if extend { selection.anchor } else { head }, head }
+            })
+            .collect();
+        self.selections = moved;
+        self.goals = goals;
+        self.normalize();
+    }
+
+    fn destination(&self, at: usize, motion: Motion, goal: &mut Option<usize>) -> usize {
+        let line = self.line_of(at);
+        match motion {
+            Motion::Left => self.previous_grapheme(at),
+            Motion::Right => self.next_grapheme(at),
+            Motion::Up => self.vertical(at, -1, goal),
+            Motion::Down => self.vertical(at, 1, goal),
+            Motion::Rows(rows) => self.vertical(at, rows, goal),
+            Motion::WordLeft => self.word_left(at),
+            Motion::WordRight => self.word_right(at),
+            Motion::LineStart => {
+                // First to the indentation, then to the very start.
+                let start = self.line_start(line);
+                let text = self.slice(start..self.line_end(line));
+                let indent = start + text.len() - text.trim_start_matches([' ', '\t']).len();
+                if at == indent { start } else { indent }
+            }
+            Motion::LineEnd => self.line_end(line),
+            Motion::DocumentStart => 0,
+            Motion::DocumentEnd => self.len(),
+        }
+    }
+
+    fn vertical(&self, at: usize, rows: isize, goal: &mut Option<usize>) -> usize {
+        let line = self.line_of(at);
+        let column = *goal.get_or_insert_with(|| {
+            let (mut i, mut column) = (self.line_start(line), 0);
+            while i < at {
+                i = self.next_grapheme(i);
+                column += 1;
+            }
+            column
+        });
+        let target = line.saturating_add_signed(rows).min(self.line_count() - 1);
+        if target == line {
+            return if rows < 0 { 0 } else { self.len() };
+        }
+        let (mut i, end) = (self.line_start(target), self.line_end(target));
+        for _ in 0..column {
+            if i >= end {
+                break;
+            }
+            i = self.next_grapheme(i);
+        }
+        i.min(end)
+    }
+
+    fn next_grapheme(&self, at: usize) -> usize {
+        self.grapheme(at, true)
+    }
+    fn previous_grapheme(&self, at: usize) -> usize {
+        self.grapheme(at, false)
+    }
+
+    /// Steps over one visible character, such as "é" or a flag, however many code points it has.
+    fn grapheme(&self, at: usize, forward: bool) -> usize {
+        let mut cursor = GraphemeCursor::new(at, self.len(), true);
+        let (mut chunk, mut start, ..) = self.text.chunk_at_byte(at);
+        // Backwards from the start of a chunk, look at the one before.
+        if !forward && at == start && at > 0 {
+            (chunk, start, ..) = self.text.chunk_at_byte(at - 1);
+        }
+        loop {
+            let result = if forward {
+                cursor.next_boundary(chunk, start)
+            } else {
+                cursor.prev_boundary(chunk, start)
+            };
+            match result {
+                Ok(Some(boundary)) => return boundary,
+                Ok(None) => return if forward { self.len() } else { 0 },
+                Err(GraphemeIncomplete::NextChunk) => {
+                    (chunk, start, ..) = self.text.chunk_at_byte(start + chunk.len());
+                }
+                Err(GraphemeIncomplete::PrevChunk) => {
+                    (chunk, start, ..) = self.text.chunk_at_byte(start - 1);
+                }
+                Err(GraphemeIncomplete::PreContext(end)) => {
+                    let (context, context_start, ..) = self.text.chunk_at_byte(end - 1);
+                    cursor.provide_context(&context[..end - context_start], context_start);
+                }
+                Err(GraphemeIncomplete::InvalidOffset) => unreachable!("cursor left its chunk"),
+            }
+        }
+    }
+
+    fn class(c: char) -> u8 {
+        if c.is_whitespace() {
+            0
+        } else if c.is_alphanumeric() || c == '_' {
+            1
+        } else {
+            2
+        }
+    }
+
+    fn word_right(&self, at: usize) -> usize {
+        let mut index = self.text.byte_to_char(at);
+        let mut chars = self.text.chars_at(index).peekable();
+        while chars.next_if(|c| c.is_whitespace()).is_some() {
+            index += 1;
+        }
+        if let Some(class) = chars.peek().map(|c| Self::class(*c)) {
+            while chars.next_if(|c| Self::class(*c) == class).is_some() {
+                index += 1;
+            }
+        }
+        self.text.char_to_byte(index)
+    }
+
+    fn word_left(&self, at: usize) -> usize {
+        let mut index = self.text.byte_to_char(at);
+        let mut chars = self.text.chars_at(index).reversed().peekable();
+        while chars.next_if(|c| c.is_whitespace()).is_some() {
+            index -= 1;
+        }
+        if let Some(class) = chars.peek().map(|c| Self::class(*c)) {
+            while chars.next_if(|c| Self::class(*c) == class).is_some() {
+                index -= 1;
+            }
+        }
+        self.text.char_to_byte(index)
+    }
+
+    /// The word touching `at`, or an empty range.
+    pub fn word_at(&self, at: usize) -> Range<usize> {
+        let index = self.text.byte_to_char(at);
+        let word = |c: &char| Self::class(*c) == 1;
+        let after = self.text.chars_at(index).take_while(word).count();
+        let before = self.text.chars_at(index).reversed().take_while(word).count();
+        self.text.char_to_byte(index - before)..self.text.char_to_byte(index + after)
+    }
+
+    pub fn select_all(&mut self) {
+        self.set_selections(vec![Selection { anchor: 0, head: self.len() }]);
+    }
+
+    pub fn single_cursor(&mut self) {
+        let first = self.selections[0];
+        let keep = if self.selections.len() > 1 { first } else { Selection::cursor(first.head) };
+        self.set_selections(vec![keep]);
+    }
+
+    /// Adds a cursor on the line above the first one, or below the last one.
+    pub fn add_cursor(&mut self, down: bool) {
+        let from = if down { self.selections[self.selections.len() - 1] } else { self.selections[0] };
+        let line = self.line_of(from.head);
+        if (down && line + 1 >= self.line_count()) || (!down && line == 0) {
+            return;
+        }
+        let at = self.vertical(from.head, if down { 1 } else { -1 }, &mut None);
+        let mut selections = self.selections.clone();
+        selections.push(Selection::cursor(at));
+        self.set_selections(selections);
+    }
+
+    /// Sublime's ⌘D: select the word, then add its next occurrence each time.
+    pub fn select_next(&mut self) {
+        if self.selections.iter().any(Selection::is_empty) {
+            let words = self.selections.iter().map(|selection| {
+                if !selection.is_empty() {
+                    return *selection;
+                }
+                let word = self.word_at(selection.head);
+                Selection { anchor: word.start, head: word.end }
+            });
+            self.set_selections(words.collect());
+            return;
+        }
+        let last = self.selections[self.selections.len() - 1].range();
+        let needle = self.slice(last.clone());
+        // Search a copy: simple, and only runs when the key is pressed.
+        let text = self.text.to_string();
+        let taken = |start: usize| self.selections.iter().any(|s| s.range().start == start);
+        let after = text[last.end..].match_indices(&needle).map(|(i, _)| i + last.end);
+        let wrapped = text[..last.start].match_indices(&needle).map(|(i, _)| i);
+        let found = after.chain(wrapped).find(|start| !taken(*start));
+        if let Some(start) = found {
+            let mut selections = self.selections.clone();
+            selections.push(Selection { anchor: start, head: start + needle.len() });
+            self.set_selections(selections);
+        }
+    }
+
+    /// Text to copy: each selection, or the whole line for a bare cursor.
+    pub fn copy(&self) -> String {
+        if self.selections.iter().all(Selection::is_empty) {
+            let mut lines: Vec<usize> = self.selections.iter().map(|s| self.line_of(s.head)).collect();
+            lines.dedup();
+            return lines
+                .into_iter()
+                .map(|line| self.slice(self.line_start(line)..self.line_end(line)) + "\n")
+                .collect();
+        }
+        let parts: Vec<String> =
+            self.selections.iter().filter(|s| !s.is_empty()).map(|s| self.slice(s.range())).collect();
+        parts.join("\n")
+    }
+
+    /// Sorts selections and merges any that overlap or coincide.
+    fn normalize(&mut self) {
+        let mut goals = std::mem::take(&mut self.goals);
+        goals.resize(self.selections.len(), None);
+        let mut all: Vec<_> = std::mem::take(&mut self.selections).into_iter().zip(goals).collect();
+        all.sort_by_key(|(selection, _)| (selection.range().start, selection.range().end));
+        for (next, goal) in all {
+            if let Some(last) = self.selections.last_mut() {
+                let (a, b) = (last.range(), next.range());
+                let touching = b.start < a.end || (b.start == a.end && (a.is_empty() || b.is_empty()));
+                if touching {
+                    let (start, end) = (a.start, a.end.max(b.end));
+                    let reversed = if a.is_empty() { next.head < next.anchor } else { last.head < last.anchor };
+                    *last = if reversed {
+                        Selection { anchor: end, head: start }
+                    } else {
+                        Selection { anchor: start, head: end }
+                    };
+                    continue;
+                }
+            }
+            self.selections.push(next);
+            self.goals.push(goal);
+        }
+    }
+}
+
+/// Where an offset ends up after sorted edits. Text inserted exactly at it goes before it.
+fn moved(at: usize, edits: &[Edit], shifts: &[isize]) -> usize {
+    let before = edits.partition_point(|edit| edit.range.start <= at);
+    let Some(last) = before.checked_sub(1) else { return at };
+    let (edit, shift) = (&edits[last], shifts[last]);
+    if edit.range.end > at {
+        // It was inside replaced text.
+        return edit.range.start.strict_add_signed(shift) + edit.text.len();
+    }
+    at.strict_add_signed(shift + edit.text.len() as isize - edit.range.len() as isize)
+}
+
+#[cfg(test)]
+mod tests;

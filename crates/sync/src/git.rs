@@ -1,0 +1,381 @@
+//! The little bit of Git that's needed. It never checks files out: it only reads and writes
+//! Git's own storage, so nothing in the repository can end up somewhere it shouldn't.
+
+use crate::{Error, error};
+use serde_json::{Value, json};
+use std::{
+    ffi::OsString,
+    io::{Read, Write},
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
+    thread,
+    time::{Duration, Instant},
+};
+
+const BRANCH: &str = "refs/heads/main";
+/// Marks a repository as ours, so that sync can't write into one of your projects.
+const MARKER: &str = "editor-sync.json";
+const FOLDER: &str = "machines/";
+pub(crate) const MAX_FILE: usize = 5_000_000;
+const TIMEOUT: Duration = Duration::from_secs(45);
+
+#[derive(Clone, Debug)]
+pub struct Remote {
+    address: String,
+    /// The `gh` tool, which signs in to GitHub for us.
+    pub(crate) gh: Option<PathBuf>,
+    pub(crate) search_path: OsString,
+}
+
+impl Remote {
+    /// Any Git address that you can already push to.
+    pub fn new(address: &str, gh: Option<PathBuf>, search_path: OsString) -> Result<Self, Error> {
+        let address = address.trim();
+        let web = address.starts_with("https://");
+        let ssh = address.starts_with("ssh://") || address.split_once(':').is_some_and(|(host, path)| {
+            host.contains('@') && !host.starts_with('-') && !host.contains('/') && !path.is_empty() && !path.starts_with(':')
+        });
+        if !(web || ssh || address.starts_with('/')) || address.contains(char::is_whitespace) && !address.starts_with('/') {
+            return error("that isn't the address of a Git repository. It should look like https://github.com/you/settings.git");
+        }
+        // It would be saved in plain text, and shown on screen.
+        let sign_in = address.split_once("://").and_then(|(_, rest)| rest.split('/').next()?.rsplit_once('@')).map(|(user, _)| user);
+        if sign_in.is_some_and(|user| web || user.contains(':') || user.contains("%3")) {
+            return error("leave your name and password out of the address. Git will use the sign-in you already have");
+        }
+        Ok(Remote { address: address.to_string(), gh, search_path })
+    }
+
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
+    /// `owner/name`, if this address really leads to GitHub. Your Git and SSH settings can
+    /// give GitHub other names, so they're asked what the address means.
+    pub(crate) fn on_github(&self) -> Result<Option<String>, Error> {
+        if self.address.starts_with('/') {
+            return Ok(None);
+        }
+        let ask = |program: &str, args: &[&str]| {
+            let mut command = Command::new(program);
+            command.args(args).env("PATH", &self.search_path).env("LC_ALL", "C").current_dir("/");
+            for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("GIT_")) {
+                command.env_remove(name);
+            }
+            tool(command)
+        };
+        let unsure = "couldn't find out where that address leads, so nothing was sent";
+        // Git can be told to send to a different place than it reads from.
+        if let Ok(rules) = ask("git", &["config", "--get-regexp", r"^url\..*\.pushinsteadof$"])?
+            && rules.lines().filter_map(|rule| rule.split_once(' ')).any(|(_, start)| self.address.starts_with(start))
+        {
+            return error("your Git settings send that address somewhere else when pushing (pushInsteadOf). Use the address it leads to");
+        }
+        let Ok(address) = ask("git", &["ls-remote", "--get-url", "--", &self.address])? else { return error(unsure) };
+        let Some((host, path, ssh)) = parts(&address) else { return Ok(None) };
+        let host = if ssh {
+            let Ok(settings) = ask("ssh", &["-G", "--", &host])? else { return error(unsure) };
+            let Some(real) = settings.lines().find_map(|line| line.strip_prefix("hostname ")) else { return error(unsure) };
+            real.to_ascii_lowercase()
+        } else {
+            host
+        };
+        Ok((host == "github.com" || host.ends_with(".github.com")).then_some(path))
+    }
+}
+
+/// The host, the path without `.git`, and whether SSH is used.
+fn parts(address: &str) -> Option<(String, String, bool)> {
+    let (host, path, ssh) = match address.split_once("://") {
+        Some((scheme, rest)) => rest.split_once('/').map(|(host, path)| (host, path, scheme.contains("ssh")))?,
+        None if address.starts_with('/') => return None,
+        None => address.split_once(':').map(|(host, path)| (host, path, true))?,
+    };
+    let host = host.rsplit('@').next()?.split(':').next()?.trim_end_matches('.').to_ascii_lowercase();
+    let path = path.trim_matches('/');
+    Some((host, path.strip_suffix(".git").unwrap_or(path).to_string(), ssh))
+}
+
+pub(crate) struct Repository<'a> {
+    folder: PathBuf,
+    remote: &'a Remote,
+    allowed: &'a dyn Fn() -> bool,
+}
+
+/// The state of the remote repository that a change is based on.
+pub(crate) struct Base {
+    commit: Option<String>,
+    /// The contents of each machine's file.
+    pub(crate) files: Vec<(String, String)>,
+}
+
+impl Base {
+    /// Whether it has been set up for syncing.
+    pub(crate) fn is_ready(&self) -> bool {
+        self.commit.is_some()
+    }
+}
+
+struct Output {
+    ok: bool,
+    out: Vec<u8>,
+    log: String,
+}
+
+impl<'a> Repository<'a> {
+    pub(crate) fn open(folder: &Path, remote: &'a Remote, allowed: &'a dyn Fn() -> bool) -> Result<Self, Error> {
+        let repository = Repository { folder: folder.to_path_buf(), remote, allowed };
+        if !folder.join("HEAD").is_file() {
+            std::fs::create_dir_all(folder).map_err(|problem| Error(format!("couldn't create the sync folder: {problem}")))?;
+            repository.must(&["init", "--quiet", "--bare", "."], None)?;
+        }
+        Ok(repository)
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new("git");
+        // Settings meant for your own work, such as hooks and signing, don't belong here.
+        for setting in ["core.hooksPath=/dev/null", "commit.gpgSign=false", "gc.auto=200", "maintenance.auto=false", "protocol.ext.allow=never"] {
+            command.args(["-c", setting]);
+        }
+        if let Some(gh) = &self.remote.gh {
+            // Only for GitHub, and only for these commands.
+            let quoted = gh.to_string_lossy().replace('\'', r"'\''");
+            command.args(["-c", "credential.https://github.com.helper="]);
+            command.arg("-c").arg(format!("credential.https://github.com.helper=!'{quoted}' auth git-credential"));
+        }
+        for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("GIT_")) {
+            command.env_remove(name);
+        }
+        command
+            .args(args)
+            .current_dir(&self.folder)
+            .env("GIT_DIR", &self.folder)
+            .env("PATH", &self.remote.search_path)
+            // Never wait for a question that nobody can see.
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_ASKPASS", "/usr/bin/false")
+            .env("SSH_ASKPASS", "/usr/bin/false")
+            .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=15")
+            .env("LC_ALL", "C")
+            .env("GIT_AUTHOR_NAME", "Editor sync")
+            .env("GIT_AUTHOR_EMAIL", "editor-sync@localhost")
+            .env("GIT_COMMITTER_NAME", "Editor sync")
+            .env("GIT_COMMITTER_EMAIL", "editor-sync@localhost");
+        command
+    }
+
+    fn git(&self, args: &[&str], input: Option<&str>) -> Result<Output, Error> {
+        run(self.command(args), input, self.allowed)
+    }
+
+    /// Runs a command that can only fail if something is wrong.
+    fn must(&self, args: &[&str], input: Option<&str>) -> Result<String, Error> {
+        let output = self.git(args, input)?;
+        if !output.ok {
+            return error(explain(&output.log));
+        }
+        String::from_utf8(output.out).map_err(|_| Error("a synced file is damaged".into()))
+    }
+
+    pub(crate) fn fetch(&self) -> Result<Base, Error> {
+        let address = self.remote.address();
+        let found = self.must(&["ls-remote", "--", address], None)?;
+        let branches: Vec<&str> = found.lines().filter_map(|line| line.split_once('\t')).map(|(_, name)| name).filter(|name| name.starts_with("refs/heads/")).collect();
+        if branches.is_empty() {
+            return Ok(Base { commit: None, files: vec![] });
+        }
+        let not_ours = "that repository already has other things in it. Use an empty one, so nothing gets mixed up";
+        if !branches.contains(&BRANCH) {
+            return error(not_ours);
+        }
+        self.must(&["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--", address, &format!("+{BRANCH}:refs/remote")], None)?;
+        let commit = self.must(&["rev-parse", "--verify", "refs/remote^{commit}"], None)?.trim().to_string();
+        let tree = self.must(&["ls-tree", "-r", "-z", "-l", &commit], None)?;
+        let (mut files, mut ours) = (vec![], false);
+        for entry in tree.split('\0').filter(|entry| !entry.is_empty()) {
+            let Some((about, path)) = entry.split_once('\t') else { continue };
+            let about: Vec<&str> = about.split_whitespace().collect();
+            let [mode, "blob", hash, size] = about[..] else { continue };
+            if mode != "100644" {
+                continue;
+            }
+            ours |= path == MARKER;
+            let machine = path.strip_prefix(FOLDER).and_then(|name| name.strip_suffix(".json"));
+            if let Some(machine) = machine.filter(|name| is_machine(name)) {
+                if size.parse::<usize>().unwrap_or(usize::MAX) > MAX_FILE {
+                    return error("a synced file is far too big");
+                }
+                files.push((machine.to_string(), self.must(&["cat-file", "blob", hash], None)?));
+            }
+        }
+        if ours { Ok(Base { commit: Some(commit), files }) } else { error(not_ours) }
+    }
+
+    /// Adds a commit with this machine's file. `false` if another machine pushed since `base`.
+    pub(crate) fn push(&self, base: &Base, machine: &str, text: &str, message: &str) -> Result<bool, Error> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let index = self.folder.join(format!("index-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let result = self.push_with(&index, base, machine, text, message);
+        let _ = std::fs::remove_file(&index);
+        result
+    }
+
+    fn push_with(&self, index: &Path, base: &Base, machine: &str, text: &str, message: &str) -> Result<bool, Error> {
+        let staged = |args: &[&str]| -> Result<String, Error> {
+            let mut command = self.command(args);
+            command.env("GIT_INDEX_FILE", index);
+            let output = run(command, None, self.allowed)?;
+            if output.ok { Ok(String::from_utf8_lossy(&output.out).trim().to_string()) } else { error(explain(&output.log)) }
+        };
+        let store = |text: &str| Ok::<_, Error>(self.must(&["hash-object", "-w", "--stdin"], Some(text))?.trim().to_string());
+        let mut files = vec![(format!("{FOLDER}{machine}.json"), store(text)?)];
+        match &base.commit {
+            Some(commit) => drop(staged(&["read-tree", commit])?),
+            None => {
+                let marker: Value = json!({ "about": "Settings synced by the editor. Each file in machines/ belongs to one computer." });
+                files.push((MARKER.into(), store(&format!("{marker:#}\n"))?));
+            }
+        }
+        for (path, hash) in files {
+            staged(&["update-index", "--add", "--cacheinfo", &format!("100644,{hash},{path}")])?;
+        }
+        let tree = staged(&["write-tree"])?;
+        let mut commit = vec!["commit-tree", &tree, "-m", message];
+        if let Some(parent) = &base.commit {
+            commit.extend(["-p", parent]);
+        }
+        let commit = self.must(&commit, None)?.trim().to_string();
+        // Only succeeds if the branch is still exactly where it was, or still doesn't exist.
+        let lease = format!("--force-with-lease={BRANCH}:{}", base.commit.as_deref().unwrap_or(""));
+        let output = self.git(&["push", "--quiet", "--porcelain", &lease, "--", self.remote.address(), &format!("{commit}:{BRANCH}")], None)?;
+        if output.ok {
+            return Ok(true);
+        }
+        let log = format!("{}\n{}", String::from_utf8_lossy(&output.out), output.log);
+        let lost_race = ["stale info", "[rejected]", "fetch first", "non-fast-forward", "cannot lock ref", "reference already exists", "failed to update ref"];
+        if lost_race.iter().any(|sign| log.contains(sign)) { Ok(false) } else { error(explain(&log)) }
+    }
+}
+
+fn is_machine(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 64 && name.bytes().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// Runs a command, but never for longer than `TIMEOUT`.
+/// It's stopped if `allowed` returns false.
+fn run(mut command: Command, input: Option<&str>, allowed: &dyn Fn() -> bool) -> Result<Output, Error> {
+    let mut child = command
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(|problem| match problem.kind() {
+            std::io::ErrorKind::NotFound => Error("Git isn't installed".into()),
+            _ => Error(format!("couldn't run Git: {problem}")),
+        })?;
+    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+        let text = text.to_string();
+        thread::spawn(move || stdin.write_all(text.as_bytes()));
+    }
+    let read = |mut pipe: Box<dyn Read + Send>| {
+        thread::spawn(move || {
+            let mut bytes = vec![];
+            let _ = pipe.read_to_end(&mut bytes);
+            bytes
+        })
+    };
+    let (out, log) = (read(Box::new(child.stdout.take().unwrap())), read(Box::new(child.stderr.take().unwrap())));
+    let (started, mut checked, mut stopped) = (Instant::now(), Instant::now(), false);
+    let status = loop {
+        if checked.elapsed() > Duration::from_millis(200) {
+            checked = Instant::now();
+            stopped = !allowed();
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < TIMEOUT && !stopped => thread::sleep(Duration::from_millis(5)),
+            _ => {
+                unsafe extern "C" {
+                    fn kill(pid: i32, signal: i32) -> i32;
+                }
+                // SAFETY: a plain system call, for a process that hasn't been waited for yet.
+                unsafe { kill(-(child.id() as i32), 9) };
+                let _ = child.wait();
+                return error(if stopped { crate::TURNED_OFF } else { "it took too long. Check your internet connection" });
+            }
+        }
+    };
+    let log = String::from_utf8_lossy(&log.join().unwrap_or_default()).into_owned();
+    Ok(Output { ok: status.success(), out: out.join().unwrap_or_default(), log })
+}
+
+/// Runs a tool such as `gh`. The error is what it said.
+pub(crate) fn tool(command: Command) -> Result<Result<String, String>, Error> {
+    let output = run(command, None, &|| true)?;
+    Ok(if output.ok { Ok(String::from_utf8_lossy(&output.out).trim().to_string()) } else { Err(output.log) })
+}
+
+fn explain(log: &str) -> String {
+    let has = |signs: &[&str]| signs.iter().any(|sign| log.contains(sign));
+    if has(&["Could not resolve host", "Couldn't connect", "Failed to connect", "Network is unreachable", "Operation timed out", "Connection refused", "Connection timed out"]) {
+        return "there's no connection to the server".into();
+    }
+    if has(&["Authentication failed", "could not read Username", "Permission denied (publickey", "terminal prompts disabled", "Invalid username or"]) {
+        return "you aren't signed in, or this account can't use that repository".into();
+    }
+    if has(&["Host key verification failed"]) {
+        return "this computer hasn't connected to that server before. Connect once with ssh in a terminal, then try again".into();
+    }
+    if has(&["Repository not found", "does not appear to be a git repository", "not found", "does not exist"]) {
+        return "that repository doesn't exist, or you can't see it".into();
+    }
+    if has(&["Write access to repository not granted", "protected branch", "[remote rejected]", "403"]) {
+        return "you can read that repository, but not change it".into();
+    }
+    let line = log.lines().find(|line| line.starts_with("fatal: ") || line.starts_with("error: ")).or(log.lines().next()).unwrap_or("");
+    format!("Git reported a problem: {}", line.trim_start_matches("fatal: ").trim_start_matches("error: "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses() {
+        let new = |address| Remote::new(address, None, "".into());
+        for good in ["https://github.com/you/settings.git", "git@github.com:you/settings.git", "ssh://git@host/x", "/tmp/my repo"] {
+            assert!(new(good).is_ok(), "{good}");
+        }
+        for bad in ["", "--upload-pack=x", "ext::sh -c x", "http://x/y", "-oProxyCommand=x@y:z", "https://me:secret@host/x", "ssh://me:secret@host/x", "ssh://me%3Asecret@host/x", "https://token@host/x", "https://a b", "file.git"] {
+            assert!(new(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn github_is_recognised_by_any_name() {
+        use std::os::unix::fs::PermissionsExt;
+        // Stand-ins that know one SSH nickname and one Git rewrite.
+        let folder = std::env::temp_dir().join(format!("editor-names-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let script = |name: &str, text: &str| {
+            std::fs::write(folder.join(name), format!("#!/bin/sh\n{text}\n")).unwrap();
+            std::fs::set_permissions(folder.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        script("ssh", "case \"$3\" in personal) echo 'hostname github.com' ;; broken) exit 1 ;; *) echo \"hostname $3\" ;; esac");
+        script("git", "case \"$1 $4\" in config*) echo 'url.x.pushinsteadof https://moved.example/' ;; *' https://short.example/'*) echo git@personal:a/b.git ;; *) echo \"$4\" ;; esac");
+        let path: OsString = format!("{}:/usr/bin:/bin", folder.display()).into();
+        let on_github = |address: &str| Remote::new(address, None, path.clone()).unwrap().on_github();
+        for address in ["https://github.com/a/b.git", "https://GitHub.com/a/b/", "https://www.github.com/a/b", "git@github.com:a/b.git",
+            "ssh://git@ssh.github.com:443/a/b.git", "git@personal:a/b.git", "https://short.example/x"] {
+            assert_eq!(on_github(address).unwrap().as_deref(), Some("a/b"), "{address}");
+        }
+        for address in ["https://notgithub.com/a/b", "/tmp/github.com/a/b", "git@example.com:github.com/a"] {
+            assert_eq!(on_github(address).unwrap(), None, "{address}");
+        }
+        assert!(on_github("git@broken:a/b").is_err() && on_github("https://moved.example/a/b").is_err());
+    }
+}
