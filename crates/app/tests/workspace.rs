@@ -646,12 +646,21 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     values.0.remove("keys/mac//f9");
     other.run(&remote, &mut values, &|| true).unwrap();
     let good = fs::read_to_string(config().join("settings.json")).unwrap();
+    // A mistake in another file, or in another entry of the same one.
     fs::write(config().join("settings.json"), "{ oops").unwrap();
+    let keys = config().join("keybindings.json");
+    let mistake = "{ \"keys\": \"f8\", \"command\": \"no.such\" },";
+    fs::write(&keys, fs::read_to_string(&keys).unwrap().replacen("[\n", &format!("[\n{mistake}\n"), 1)).unwrap();
+    assert!(fs::read_to_string(&keys).unwrap().contains(mistake));
     std::thread::sleep(Duration::from_millis(20));
     let mine = keymap::shortcuts().into_iter().find(|shortcut| shortcut.keys == "f9").unwrap();
     set(&w, cx, keymap::Change::Remove(mine));
     set(&w, cx, keymap::Change::Set { command: save, old: None, keys: "f9".into() });
     fs::write(config().join("settings.json"), good).unwrap();
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the paused sync of a shortcut", &w, cx, |w| !w.is_syncing());
+    assert!(w.read_with(cx, |w, _| w.sync_summary().contains("paused until keybindings.json is fixed")));
+    fs::write(&keys, fs::read_to_string(&keys).unwrap().replace(mistake, "")).unwrap();
     w.update(cx, |w, cx| w.sync_now(cx));
     wait("the sync of a shortcut that's back", &w, cx, |w| !w.is_syncing());
     other.run(&remote, &mut values, &|| true).unwrap();

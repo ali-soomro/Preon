@@ -51,11 +51,14 @@ fn write(path: &Path, before: Option<files::Stamp>, text: &str) -> Result<(), Er
 }
 
 fn settings(text: &str) -> Result<Values, Error> {
+    let (values, problems) = good_settings(text);
+    problems.into_iter().next().map_or(Ok(values), |problem| Err(mistake("settings.json", problem)))
+}
+
+/// The settings without mistakes, and what's wrong with the others.
+fn good_settings(text: &str) -> (Values, Vec<String>) {
     let (values, problems) = look::read_layer(text);
-    match problems.into_iter().next() {
-        Some(problem) => Err(mistake("settings.json", problem)),
-        None => Ok(values.into_iter().map(|(name, value)| (setting_key(&name), value)).collect()),
-    }
+    (values.into_iter().map(|(name, value)| (setting_key(&name), value)).collect(), problems)
 }
 
 fn shortcuts(text: &str) -> Result<Values, Error> {
@@ -96,23 +99,26 @@ impl SharedFiles {
 }
 
 impl Shared {
-    /// The settings in a text, by their names for syncing, if there are no mistakes in it.
-    fn values(&self, text: &str) -> Option<Values> {
+    /// The settings in a text, by their names for syncing, and what's wrong with others in it.
+    fn values(&self, text: &str) -> (Values, Vec<String>) {
         match self {
-            Shared::Settings => settings(text).ok(),
-            Shared::Shortcuts => shortcuts(text).ok(),
-            Shared::Theme(name) => {
-                look::parse_theme(text).ok()?;
-                Some([(theme_key(name), Value::from(text))].into())
-            }
+            Shared::Settings => good_settings(text),
+            Shared::Shortcuts => keymap::good_values(text),
+            Shared::Theme(name) => match look::parse_theme(text) {
+                Ok(_) => ([(theme_key(name), Value::from(text))].into(), vec![]),
+                Err(problem) => (Values::new(), vec![problem]),
+            },
         }
     }
 
     /// What a save changes: each setting, and its value then. The other files don't matter for
-    /// this, so it also works while one of them has a mistake.
+    /// this, nor do mistakes that were there already, so it also works while syncing is paused.
     pub fn changes(&self, before: &str, after: &str) -> Vec<(String, Value)> {
-        // With a mistake in either, there's no telling. The next look at everything will.
-        let Some((before, now)) = self.values(before).zip(self.values(after)) else { return vec![] };
+        let ((before, problems), (now, still)) = (self.values(before), self.values(after));
+        // With a new mistake, or one less, there's no telling. The next look at everything will.
+        if problems != still {
+            return vec![];
+        }
         let names: BTreeSet<&String> = before.keys().chain(now.keys()).collect();
         let changed = names.into_iter().filter(|name| before.get(*name) != now.get(*name));
         changed.map(|name| (name.clone(), now.get(name).cloned().unwrap_or_default())).collect()

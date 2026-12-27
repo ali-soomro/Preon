@@ -118,17 +118,21 @@ const KEYBOARD: &str = "keys/pc/";
 
 /// Your changes to the shortcuts, each under its own name for syncing.
 pub fn synced_values(text: &str) -> Result<BTreeMap<String, Value>, String> {
+    let (values, problems) = good_values(text);
+    problems.into_iter().next().map_or(Ok(values), Err)
+}
+
+/// The same for the entries without mistakes, and what's wrong with the others.
+pub fn good_values(text: &str) -> (BTreeMap<String, Value>, Vec<String>) {
     let (bindings, problems) = parse_user(text);
-    if let Some(problem) = problems.into_iter().next() {
-        return Err(problem);
-    }
-    Ok(bindings
+    let values = bindings
         .into_iter()
         .map(|binding| {
             let name = format!("{KEYBOARD}{}/{}", binding.when.unwrap_or_default(), binding.keys);
             (name, binding.command.map_or(Value::Bool(false), |command| command.name().into()))
         })
-        .collect())
+        .collect();
+    (values, problems)
 }
 
 /// Puts a synced value into the file. `None` if this version doesn't understand it.
