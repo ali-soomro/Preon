@@ -114,7 +114,7 @@ impl Grammar {
                     continue;
                 }
                 "function_definition" | "class_definition" => (vec![part("name")], false),
-                "lambda" | "attribute" | "subscript" | "list_comprehension" | "set_comprehension" | "dictionary_comprehension" | "generator_expression" => continue,
+                "lambda" | "attribute" | "subscript" => continue,
                 "assignment" | "augmented_assignment" | "for_statement" => (vec![part("left")], true),
                 "named_expression" => (vec![part("name")], true),
                 "aliased_import" => (vec![part("alias")], false),
@@ -125,8 +125,18 @@ impl Grammar {
                     waiting.extend(node.children(&mut cursor).filter(|part| part.kind() == "wildcard_import").map(|part| (part, true)));
                     continue;
                 }
-                // `import a.b` only names `a`.
-                "dotted_name" => (vec![node.child(0).map(|node| node.id())], false),
+                // `import a.b` only names `a`. Elsewhere it's something that has a name already.
+                "dotted_name" if named => (vec![node.child(0).map(|node| node.id())], false),
+                "dotted_name" => continue,
+                // After `case`, a name by itself is a new one, but `a.b` and the `a` in `a()` aren't.
+                "case_pattern" | "keyword_pattern" => {
+                    let new = |part: &tree_sitter::Node| part.kind() == "dotted_name" && part.child_count() == 1;
+                    ((0..node.child_count()).filter_map(|i| node.child(i as _)).filter(new).map(|part| Some(part.id())).collect(), true)
+                }
+                "splat_pattern" => (vec![node.named_child(0).map(|node| node.id())], false),
+                "as_pattern" if node.child(0).is_some_and(|part| part.kind() == "case_pattern") => {
+                    (vec![node.child(node.child_count().saturating_sub(1) as _).map(|node| node.id())], true)
+                }
                 "as_pattern_target" | "delete_statement" => {
                     waiting.extend((0..node.child_count()).filter_map(|i| node.child(i as _)).map(|part| (part, true)));
                     continue;
@@ -246,6 +256,9 @@ mod tests {
             ("if x:\n    a = 1\nelse:\n    import b", "a b"), ("for a, b in c: d = 1", "a b d"), ("with x as a, y as (b, c): pass", "a b c"),
             ("try: pass\nexcept E as a: pass", "a"), ("del a, b", "a b"), ("print(a := 1)", "a"), ("x == a\nf(a=1)\n# b = 1", ""),
             ("a = [b for b in c]; d = lambda e: e", "a d"), ("s = \"\"\"\na = 1\n\"\"\"", "s"), ("a = \\\n    1", "a"), ("", ""),
+            ("match x:\n    case A(b=B(val=3), c=d, e=f.g): pass", "d"), ("match x:\n    case [a, *b]: pass\n    case {'k': c, **d}: pass", "a b c d"),
+            ("match x:\n    case E() as f: pass\n    case (3 | 4) as g: pass", "f g"), ("match x:\n    case k.v: y = 1\n    case _: pass\n    case w: pass", "w y"),
+            ("[a := b for b in c]", "a"),
         ] {
             let mut found: Vec<_> = Grammar::python_names(code).into_iter().collect();
             found.sort();

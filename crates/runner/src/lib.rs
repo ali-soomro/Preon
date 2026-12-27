@@ -203,12 +203,24 @@ fn c_tests(text: &str) -> CTests {
             }
             // Preprocessor lines, including those continued with a backslash.
             '#' if first => {
-                let (mut last, mut text) = (' ', String::new());
+                let (mut last, mut text, mut quoted) = (' ', String::new(), false);
                 while let Some(c) = chars.next_if(|c| *c != '\n' || last == '\\') {
+                    if c == '*' && last == '/' && !quoted {
+                        // A comment, which can go on in the next lines.
+                        text.pop();
+                        last = ' ';
+                        while let Some(c) = chars.next() && !(last == '*' && c == '/') {
+                            last = c;
+                        }
+                        (last, _) = (' ', text.push(' '));
+                        continue;
+                    }
+                    quoted ^= c == '"' && last != '\\';
                     last = if c == '\r' { last } else { c };
                     text.push(c);
                 }
-                let text = text.split("//").next().unwrap_or("").split("/*").next().unwrap_or("");
+                let text = text.replace("\\\r\n", " ").replace("\\\n", " ");
+                let text = text.split("//").next().unwrap_or("");
                 let (word, condition) = text.trim().split_at(text.trim().find(|c: char| !c.is_alphabetic()).unwrap_or(text.trim().len()));
                 let part = |done: bool| match condition.trim().trim_matches(['(', ')']).trim() {
                     "0" | "false" if word.ends_with("if") => (false, done),
@@ -1098,6 +1110,8 @@ mod tests {
         let off = "#if 0\nvoid test_old() { it's }\n#if X\n#endif\nvoid test_old2() {}\n#else\nvoid test_new() {}\n#endif\n#if 1\nvoid test_on() {}\n#endif\n#  if 0 // later\nvoid test_off() {}\n#endif\nvoid test_after() {}\n";
         assert_eq!(c_tests(off).names, ["test_new", "test_on", "test_after"]);
         let parts = "#if 0\nvoid test_a() {}\n#elif 0\nvoid test_b() {}\n#elif X\nvoid test_c() {}\n#else\nvoid test_d() {}\n#endif\n#if (1)\nvoid test_e() {}\n#elif X\nvoid test_f() {}\n#else\nvoid test_g() {}\n#endif\n#ifdef X\n#if 0\n#else\nvoid test_h() {}\n#endif\n#else\nvoid test_i() {}\n#endif\n#else\n#endif\n#if 10\nvoid test_j() {}\n#endif\n";
+        let comments = "#if 0 /* x */ || 1\nvoid test_a() {}\n#endif\n#if /* 1 */ 0 // 1\nvoid test_b() {}\n#endif /* over\nvoid test_c() {}\ntwo lines */\n#define ALL \"/*\"\nvoid test_d() {}\n#if \\\n 0\nvoid test_e() {}\n#endif\n";
+        assert_eq!(c_tests(comments).names, ["test_a", "test_d"]);
         assert_eq!(c_tests(parts).names, ["test_c", "test_d", "test_e", "test_h", "test_i", "test_j"]);
         let long: String = (1..=50).map(|i| format!("    x({i})\n")).collect();
         let shown = |at| code_of(&long, (1, 50), at);
