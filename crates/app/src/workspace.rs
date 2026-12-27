@@ -832,6 +832,8 @@ impl Workspace {
     fn end_completion(&mut self) {
         self.popup = None;
         self.list_wanted = None;
+        // Nor may an answer that's still on its way open it again.
+        self.pending.retain(|_, pending| !matches!(pending.ask, Ask::Completion));
     }
 
     pub(crate) fn close_popups(&mut self) {
@@ -2947,6 +2949,24 @@ mod tests {
             w.tab_mut().document.set_selections(vec![Selection::cursor(5)]);
             w.server_event(key, 9, Event::Response { id: 1, result: Ok(list([0, 2], "foo")) }, window, cx);
             assert!(w.popup.is_none());
+        });
+    }
+
+    /// The answer can still be on its way when you press Escape or do something else.
+    #[gpui::test]
+    fn completion_that_you_ended_doesnt_come_back(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "pri");
+        workspace.update_in(cx, |w, window, cx| {
+            let key: ServerKey = ("Python", PathBuf::from("/"));
+            w.servers.insert(key.clone(), Server { generation: 9, client: None });
+            for (id, end) in [None, Some(Command::Cancel), Some(Command::SelectAll)].into_iter().enumerate() {
+                w.tab_mut().document.set_selections(vec![Selection::cursor(3)]);
+                let pending = Pending { ask: Ask::Completion, tab: w.tab().id, edits: w.edits, cursor: w.cursor() };
+                w.pending.insert((9, id as u64), pending);
+                if let Some(command) = end { w.run(&Run(command), window, cx); }
+                w.server_event(key.clone(), 9, Event::Response { id: id as u64, result: Ok(json!([{ "label": "print" }])) }, window, cx);
+                assert_eq!(w.popup.is_some(), end.is_none(), "{end:?}");
+            }
         });
     }
 
