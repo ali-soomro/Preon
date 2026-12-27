@@ -172,3 +172,27 @@ fn a_rename_for_another_file_or_text_changes_nothing(cx: &mut TestAppContext) {
     assert!(message(&w, cx).starts_with("Cancelled"), "{}", message(&w, cx));
     assert_eq!(w.read_with(cx, |w, _| w.tab_names()), ["b.cpp", "copy.cpp"]);
 }
+
+#[gpui::test]
+fn errors_go_when_their_server_does(cx: &mut TestAppContext) {
+    let plan = json!({ "after": { "textDocument/didOpen a.py": [error("a.py", json!(null), "old")] } });
+    let mut plan = plan;
+    plan["after"]["textDocument/didOpen a.py"][0]["version"] = json!("LAST a.py");
+    let (_turn, folder) = project("gone", plan.clone(), &[("a.py", "x = y\n")]);
+    let (w, cx) = start(cx, &[folder.join("a.py")]);
+    wait("the error", &w, cx, |w| w.problems() == ["old"]);
+    plan["die"] = json!(["textDocument/didChange"]);
+    fs::write(folder.join("fake.json"), plan.to_string()).unwrap();
+    cx.simulate_input("x");
+    wait("the end of the server", &w, cx, |w| w.message().contains("stopped: it broke"));
+    assert!(w.read_with(cx, |w, _| w.problems().is_empty()));
+
+    // The same if you restart it, and it doesn't start again.
+    run(&w, cx, Command::RestartServer);
+    wait("the error again", &w, cx, |w| w.problems() == ["old"]);
+    allow(&programs().join("pyright-langserver"), false);
+    run(&w, cx, Command::RestartServer);
+    allow(&programs().join("pyright-langserver"), true);
+    assert!(message(&w, cx).starts_with("Couldn't start"), "{}", message(&w, cx));
+    assert!(w.read_with(cx, |w, _| w.problems().is_empty()));
+}

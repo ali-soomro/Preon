@@ -146,6 +146,10 @@ impl Tab {
     fn text(&self) -> String {
         self.document.slice(0..self.document.len())
     }
+    fn clear_problems(&mut self) {
+        self.problems.clear();
+        self.document.set_marks(vec![]);
+    }
 }
 
 /// A file's syntax tree. After an edit, the old tree is shifted to fit and stays in use until
@@ -1276,6 +1280,7 @@ impl Workspace {
                     for index in 0..self.tabs.len() {
                         if self.tabs[index].server.as_ref() == Some(&key) {
                             self.tabs[index].server = None;
+                            self.tabs[index].clear_problems();
                             self.connect(index);
                         }
                     }
@@ -1829,8 +1834,7 @@ impl Workspace {
             client.did_close(path);
         }
         let tab = &mut self.tabs[index];
-        tab.problems.clear();
-        tab.document.set_marks(vec![]);
+        tab.clear_problems();
         if let Some(key) = tab.server.take()
             && !self.tabs.iter().any(|tab| tab.server.as_ref() == Some(&key))
         {
@@ -1897,6 +1901,8 @@ impl Workspace {
             }
             Event::Exited(log) => {
                 self.servers.get_mut(&key).unwrap().client = None;
+                // Nothing would take them away once they're fixed.
+                self.tabs.iter_mut().filter(|tab| tab.server.as_ref() == Some(&key)).for_each(Tab::clear_problems);
                 let reason = log.lines().last().unwrap_or("no reason given").to_string();
                 self.message = format!("The {} language server stopped: {reason}", key.0);
             }
