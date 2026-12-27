@@ -165,6 +165,11 @@ struct Journal {
 }
 
 impl Journal {
+    fn write(&self, path: &Path) -> Result<(), Error> {
+        let text = json!({ "values": self.values, "times": self.times, "looked": self.looked }).to_string();
+        write_safely(path, &text).map_err(|problem| Error(format!("couldn't save the sync state: {problem}")))
+    }
+
     fn read(path: &Path) -> Journal {
         // Without it, the files still say roughly when something changed.
         let value: Value = fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
@@ -299,6 +304,29 @@ impl Sync {
         self.write_down(&self.journal_turn()?, store, &Values::new()).map(drop)
     }
 
+    /// Writes down one change that you made at this time, without looking at the settings. For
+    /// changes that can follow each other faster than those can be read.
+    pub fn note(&self, key: &str, value: &Value, time: SystemTime) -> Result<(), Error> {
+        self.create_folder()?;
+        let _turn = self.journal_turn()?;
+        let path = self.folder.join("changes.json");
+        let mut journal = Journal::read(&path);
+        // A later one can get here first.
+        if journal.times.get(key).is_some_and(|last| *last > millis(time)) {
+            return Ok(());
+        }
+        journal.times.insert(key.to_string(), millis(time));
+        // If the settings were read since, it's known better what they are now.
+        if journal.looked <= millis(time) {
+            if value.is_null() {
+                journal.values.remove(key);
+            } else {
+                journal.values.insert(key.to_string(), value.clone());
+            }
+        }
+        journal.write(&path)
+    }
+
     /// Only one at a time can look at the settings and write in the journal.
     fn journal_turn(&self) -> Result<Lock, Error> {
         Lock::wait(&self.folder.join("changes.lock"))
@@ -331,8 +359,7 @@ impl Sync {
             changed = true;
         }
         journal.looked = now;
-        let text = json!({ "values": journal.values, "times": journal.times, "looked": now }).to_string();
-        let written = write_safely(&path, &text).map_err(|problem| Error(format!("couldn't save the sync state: {problem}")));
+        let written = journal.write(&path);
         // Otherwise there's nothing to lose.
         if changed {
             written?;

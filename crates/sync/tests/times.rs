@@ -182,6 +182,26 @@ fn changing_something_back_is_your_latest_change() {
 }
 
 #[test]
+fn changes_can_be_noted_faster_than_they_can_be_read() {
+    let folder = folder("fast");
+    let remote = server(&folder);
+    let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+    a.set("size", json!(14)); a.set("gone", json!(1)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    b.set("size", json!(20)); b.set("gone", json!(2)); b.sync(&remote).unwrap();
+    let mut notes = vec![];
+    for (key, value) in [("size", json!(16)), ("size", json!(14)), ("gone", json!(3)), ("gone", Value::Null)] {
+        a.set(key, value.clone());
+        notes.push((key, value, UNIX_EPOCH + Duration::from_millis(CLOCK.get().0)));
+    }
+    // All of them only now, not in order, and after it has looked by itself.
+    a.notice();
+    for (key, value, time) in notes.iter().rev() { a.engine().note(key, value, *time).unwrap(); }
+    a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    assert_eq!((&a.values, &b.values), (&Values::from([("size".into(), json!(14))]), &a.values));
+    assert_eq!((a.sync(&remote).unwrap(), b.sync(&remote).unwrap()), (Report::default(), Report::default()));
+}
+
+#[test]
 fn a_sync_never_replaces_what_you_changed_since_it_began() {
     let folder = folder("since");
     let remote = server(&folder);

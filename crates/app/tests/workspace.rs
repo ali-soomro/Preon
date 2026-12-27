@@ -603,6 +603,17 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     assert_eq!(font_size(), 25);
     cx.simulate_keystrokes("cmd-w");
 
+    // The same on the settings screen, where changes can be faster than reading the files.
+    let screen = |w: &Entity<Workspace>, cx: &mut VisualTestContext, sizes: &[i64]| w.update(cx, |w, cx| for size in sizes { w.set_shared_setting("font_size", json!(size), cx).unwrap(); });
+    std::thread::sleep(Duration::from_millis(20));
+    values.0.insert("settings/font_size".into(), json!(40));
+    other.run(&remote, &mut values, &|| true).unwrap();
+    screen(&w, cx, &[17, 25]);
+    cx.run_until_parked();
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the sync after the settings screen", &w, cx, |w| !w.is_syncing());
+    assert_eq!(font_size(), 25);
+
     // A mistake in a file pauses sync, and removes nothing anywhere.
     fs::write(config().join("settings.json"), "{ \"font_size\": 20, oops").unwrap();
     w.update(cx, |w, cx| w.sync_now(cx));

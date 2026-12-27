@@ -5,7 +5,7 @@ use crate::{
     languages,
     look::{self, Layer, look},
     paint::*,
-    synced::SettingsFolder,
+    synced::{SettingsFolder, setting_key},
     workspace::*,
 };
 use editor_core::Document;
@@ -16,7 +16,7 @@ use std::{
     collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, atomic::{AtomicBool, Ordering}},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 pub(crate) struct SettingsScreen {
@@ -204,14 +204,21 @@ impl Workspace {
             return Err("That settings file is open with unsaved changes. Save or close it first.".into());
         }
         look::change(name, value.as_ref(), layer)?;
+        let made = SystemTime::now();
         // At once, so that what comes next starts from it. The rest is up to `watch_config`.
         self.config_version += 1;
         self.apply_look(look::read(), cx);
-        if self.sync.remote.is_some() {
-            cx.background_spawn(async { notice() }).detach();
+        if self.sync.remote.is_some() && layer == Layer::Everywhere {
+            let name = setting_key(name);
+            cx.background_spawn(async move { drop(engine().note(&name, &value.unwrap_or_default(), made)) }).detach();
         }
         cx.notify();
         Ok(())
+    }
+
+    /// For tests: what a click on the settings screen does.
+    pub fn set_shared_setting(&mut self, name: &str, value: Value, cx: &mut Context<Self>) -> Result<(), String> {
+        self.change_setting(name, Some(value), Layer::Everywhere, cx)
     }
 
     /// Makes text bigger or smaller, or with `None` goes back. Only on this computer, because

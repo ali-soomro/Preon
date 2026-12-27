@@ -12,6 +12,11 @@ const SETTING: &str = "settings/";
 const KEYS: &str = "keys/";
 const THEME: &str = "themes/";
 
+/// The name for syncing of a setting.
+pub fn setting_key(name: &str) -> String {
+    format!("{SETTING}{name}")
+}
+
 fn theme_key(name: &str) -> String {
     format!("{THEME}{}", name.to_ascii_lowercase())
 }
@@ -39,7 +44,7 @@ fn settings(text: &str) -> Result<Values, Error> {
     let (values, problems) = look::read_layer(text);
     match problems.into_iter().next() {
         Some(problem) => Err(mistake("settings.json", problem)),
-        None => Ok(values.into_iter().map(|(name, value)| (format!("{SETTING}{name}"), value)).collect()),
+        None => Ok(values.into_iter().map(|(name, value)| (setting_key(&name), value)).collect()),
     }
 }
 
