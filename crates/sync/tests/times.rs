@@ -775,24 +775,33 @@ fn a_removal_from_an_earlier_version_isnt_newer_than_it_is() {
 /// The first sync after updating may have to wait, and what you do until then counts too.
 #[test]
 fn changing_back_counts_before_the_first_sync_of_a_new_version() {
-    for changes in [&[16, 14][..], &[14], &[]] {
-        let folder = folder("before-back");
-        let remote = server(&folder);
-        let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
-        a.set("size", json!(14)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
-        a.forget_times(|_| ());
-        disconnect(&folder, true);
-        a.notice();
-        assert!(a.sync(&remote).is_err());
-        disconnect(&folder, false);
-        b.set("size", json!(20)); b.sync(&remote).unwrap();
-        for size in changes { a.set("size", json!(size)); a.notice(); }
-        a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
-        // Setting it to what it was isn't a change.
-        let expected = json!(if changes.len() == 2 { 14 } else { 20 });
-        assert_eq!((a.get("size"), b.get("size")), (expected.clone(), expected), "{changes:?}");
-        assert_eq!((a.sync(&remote).unwrap(), b.sync(&remote).unwrap()), (Report::default(), Report::default()));
-    }
+    // Whether a sync was tried before, and whether anything has looked at the settings.
+    std::thread::scope(|scope| for (tried, looked) in [(true, true), (false, true), (false, false)] { scope.spawn(move || {
+        // Setting it to what it was isn't a change, unless you did that on the settings screen.
+        for (changes, noted, expected) in [(&[16, 14][..], false, 14), (&[16, 14], true, 14), (&[14], false, 20), (&[], false, 20)] {
+            // Without a look in between, nobody can know that a file was changed twice.
+            if !looked && !noted && changes.len() == 2 { continue; }
+            let folder = folder(&format!("before-back-{tried}-{looked}"));
+            let remote = server(&folder);
+            let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+            a.set("size", json!(14)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+            a.forget_times(|_| ());
+            if looked { a.notice(); }
+            if tried {
+                disconnect(&folder, true);
+                assert!(a.sync(&remote).is_err());
+                disconnect(&folder, false);
+            }
+            b.set("size", json!(20)); b.sync(&remote).unwrap();
+            for size in changes {
+                if noted { a.change("size", json!(size)); } else { a.set("size", json!(size)); }
+                if looked { a.notice(); }
+            }
+            a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+            assert_eq!((a.get("size"), b.get("size")), (json!(expected), json!(expected)), "{tried} {looked} {noted} {changes:?}");
+            assert_eq!((a.sync(&remote).unwrap(), b.sync(&remote).unwrap()), (Report::default(), Report::default()));
+        }
+    }); });
 }
 
 /// Without the journal, nothing says that a setting was changed, so it wasn't.
@@ -876,6 +885,90 @@ fn joining_never_replaces_work_with_the_same_name() {
     }); });
 }
 
+/// Yours has arrived, but this computer doesn't know. Then the others' came after it, and the latest wins.
+#[test]
+fn work_that_arrived_unnoticed_isnt_new() {
+    std::thread::scope(|scope| for way in ["known", "answer", "apply", "during", "twice"] { scope.spawn(move || {
+        for (last, noticed) in [(Value::Null, false), (Value::Null, true), (json!("b3"), false), (json!("b3"), true)] {
+            let folder = folder(&format!("arrived-{way}"));
+            let remote = server(&folder);
+            let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+            a.set("size", json!(1)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+            if way == "apply" { a.set("size", json!(2)); a.sync(&remote).unwrap(); b.fails_after = Some(0); }
+            b.set("themes/mine", json!("b1"));
+            if way == "during" { b.changes_during.push(("themes/mine".into(), json!("b2"))); }
+            if ["answer", "twice"].contains(&way) { lose_answers(&folder, true); }
+            assert_eq!(b.sync(&remote).is_ok(), ["known", "during"].contains(&way));
+            if ["answer", "twice"].contains(&way) { lose_answers(&folder, false); }
+            b.fails_after = None;
+            a.sync(&remote).unwrap();
+            assert_eq!(a.get("themes/mine"), "b1");
+            a.set("themes/mine", json!("a2")); a.sync(&remote).unwrap();
+            b.set("themes/mine", last.clone());
+            if noticed { b.notice(); }
+            if way == "twice" { interrupt_pushes(&folder, true); assert!(b.sync(&remote).is_err()); interrupt_pushes(&folder, false); }
+            for _ in 0..3 { b.sync(&remote).unwrap(); a.sync(&remote).unwrap(); }
+            assert_eq!((a.get("themes/mine"), b.get("themes/mine")), (last.clone(), last.clone()), "{way} {noticed}");
+            assert!(a.copies.is_empty() && b.copies.is_empty(), "{way} {noticed}");
+        }
+    }); });
+}
+
+/// What this computer sent long ago says nothing about what the others have made of it since.
+#[test]
+fn coming_back_to_a_repository_replaces_no_work() {
+    std::thread::scope(|scope| for problem in ["none", "push", "apply"] { scope.spawn(move || {
+        for last in [json!("b9"), Value::Null] {
+            let folder = folder(&format!("back-{problem}"));
+            let remote = server(&folder);
+            std::fs::create_dir_all(folder.join("two")).unwrap();
+            let two = server(&folder.join("two"));
+            let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+            b.set("themes/mine", json!("b0")); b.sync(&remote).unwrap(); a.sync(&remote).unwrap();
+            b.sync(&two).unwrap();
+            a.set("themes/mine", json!("a5")); a.sync(&remote).unwrap();
+            b.set("themes/mine", json!("b8")); b.set("size", json!(3));
+            interrupt_pushes(&folder, problem == "push");
+            if problem == "apply" { b.fails_after = Some(0); }
+            assert_eq!(b.sync(&remote).is_ok(), problem == "none");
+            interrupt_pushes(&folder, false); b.fails_after = None;
+            if problem != "none" { b.set("themes/mine", last.clone()); b.notice(); }
+            for _ in 0..3 { b.sync(&remote).unwrap(); a.sync(&remote).unwrap(); }
+            assert_eq!((a.get("themes/mine"), &a.values), (json!("a5"), &b.values), "{problem} {last}");
+            assert!(last.is_null() || a.values.values().any(|value| *value == if problem == "none" { "b8" } else { "b9" }), "{problem}");
+        }
+    }); });
+}
+
+/// Someone else's was removed, and it only had the same name.
+#[test]
+fn a_removal_isnt_about_other_work_with_that_name() {
+    for joined in [true, false] {
+        for (case, kept) in [("before", true), ("after", true), ("seen", false), ("arrived", false)] {
+            let folder = folder("removal-name");
+            let remote = server(&folder);
+            let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+            a.set("size", json!(1)); a.sync(&remote).unwrap();
+            if joined { b.sync(&remote).unwrap(); }
+            if case == "arrived" {
+                b.set("themes/mine", json!("b"));
+                lose_answers(&folder, true); assert!(b.sync(&remote).is_err()); lose_answers(&folder, false);
+                a.sync(&remote).unwrap();
+            } else {
+                a.set("themes/mine", json!("a")); a.sync(&remote).unwrap();
+                if case == "seen" { b.sync(&remote).unwrap(); }
+                if case == "before" { b.set("themes/mine", json!("b")); b.notice(); }
+            }
+            a.set("themes/mine", Value::Null); a.sync(&remote).unwrap();
+            if case == "after" { b.set("themes/mine", json!("b")); b.notice(); }
+            for _ in 0..3 { b.sync(&remote).unwrap(); a.sync(&remote).unwrap(); }
+            let expected = if kept { json!("b") } else { Value::Null };
+            assert_eq!((a.get("themes/mine"), b.get("themes/mine")), (expected.clone(), expected), "{joined} {case}");
+            assert_eq!((a.copies.len(), b.copies.len()), (0, 0), "{joined} {case}");
+        }
+    }
+}
+
 /// The connection is lost while sending, and then the power.
 #[test]
 fn what_an_interrupted_push_leaves_behind_does_no_harm() {
@@ -904,6 +997,33 @@ fn what_an_interrupted_push_leaves_behind_does_no_harm() {
             assert_eq!(a.get("mine"), json!(2));
         }
     }); });
+}
+
+/// Then it's not about the copy here, whatever oddities others have pushed.
+#[test]
+fn a_refused_push_keeps_the_copy_and_says_why() {
+    let folder = folder("refused");
+    let remote = server(&folder);
+    let mut a = Machine::new(&folder, "a");
+    a.set("size", json!(1)); a.sync(&remote).unwrap();
+    // A commit without a proper date, as some tools have made. Git's own check calls that an error.
+    let server = folder.join("server");
+    let odd = Command::new("sh").current_dir(&server).arg("-c").arg(r#"
+        branch=$(git for-each-ref --format='%(refname)' refs/heads)
+        commit=$(printf 'tree %s\nparent %s\nauthor x <x> 0001 +0000\ncommitter x <x> 0001 +0000\n\nx\n' $(git rev-parse "$branch^{tree}" "$branch") | git hash-object -t commit -w --literally --stdin)
+        git update-ref "$branch" "$commit"; ! git fsck
+    "#).output().unwrap();
+    assert!(odd.status.success(), "{odd:?}");
+    a.set("size", json!(2));
+    let kept = a.folder.join("repository/kept");
+    std::fs::write(&kept, "").unwrap();
+    let hook = server.join("hooks/pre-receive");
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    for _ in 0..2 { assert_eq!(a.sync(&remote).unwrap_err().0, "you can read that repository, but not change it"); }
+    assert!(kept.exists());
+    std::fs::remove_file(&hook).unwrap();
+    assert_eq!(a.sync(&remote).unwrap().sent, 1);
 }
 
 /// Three computers, with lost connections and answers, and changes during a sync. In the end all

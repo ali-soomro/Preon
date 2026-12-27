@@ -151,6 +151,9 @@ struct Memory {
     handled: Times,
     /// Which journal that was. A new one says nothing about that.
     journal: String,
+    /// The time of the first change to each that may have been sent to `remote`, because the
+    /// answer can get lost.
+    tried: Times,
     /// The time of the change behind each value you've seen, also for removed settings.
     times: Times,
     /// Written by a version that didn't remember times yet, and not synced since.
@@ -166,6 +169,7 @@ struct Journal {
     id: String,
     values: Values,
     /// The time of each, and how many there have been. A clock that's set back can't change that.
+    /// None means that it was only found when this journal was new, so it may be from any time.
     times: Times,
     /// When this machine last looked at its settings. A change found later was made after that.
     looked: u64,
@@ -212,7 +216,7 @@ impl Drop for Change {
 impl Journal {
     /// A note says all there is to know about its change.
     fn record(&mut self, key: &str, value: &Value, time: u64) {
-        let count = self.times.get(key).map_or(0, |last| last.count + 1);
+        let count = self.times.get(key).map_or(1, |last| last.count + 1);
         self.times.insert(key.to_string(), Time { millis: time, count });
         match value {
             Value::Null => drop(self.values.remove(key)),
@@ -256,6 +260,7 @@ impl Memory {
             pending: changes_from_json(&value["pending"]).or_else(|_| changes_from_json(&value["leaving"])).unwrap_or_default(),
             handled: times_from_json(&value["handled"]),
             journal: value["journal"].as_str().unwrap_or("").to_string(),
+            tried: times_from_json(&value["tried"]),
             times: times_from_json(&value["times"]),
             old: value["old"].as_bool().unwrap_or(value.get("pending").is_none()),
             joined: value["joined"].as_bool().unwrap_or(false),
@@ -284,7 +289,7 @@ impl Memory {
             "machine": self.machine, "remote": self.remote, "joined": self.joined,
             "seen": self.seen, "arriving": self.arriving, "pending": changes_to_json(&self.pending),
             "arriving_times": times_to_json(&self.arriving_times), "times": times_to_json(&self.times),
-            "handled": times_to_json(&self.handled), "journal": self.journal, "old": self.old,
+            "handled": times_to_json(&self.handled), "journal": self.journal, "tried": times_to_json(&self.tried), "old": self.old,
         });
         write_safely(path, &value.to_string()).map_err(|problem| Error(format!("couldn't save the sync state: {problem}")))
     }
@@ -509,7 +514,8 @@ impl Sync {
                 })
             };
             if let Some(made) = made {
-                let count = journal.times.get(&key).map_or(0, |last| last.count + 1);
+                let only_found = first && mine.is_empty();
+                let count = journal.times.get(&key).map_or(!only_found as u64, |last| last.count + 1);
                 journal.times.insert(key.clone(), Time { millis: made, count });
             }
             changed |= differs || made.is_some();
@@ -548,7 +554,8 @@ impl Sync {
             let pending = memory.pending.get(&key);
             let before = pending.map(|record| &record.value).or(memory.seen.get(&key)).unwrap_or(&Value::Null);
             // Also if you've changed it back, because then that's your latest change.
-            let again = memory.joined && memory.journal == journal && changed.get(&key) != memory.handled.get(&key);
+            let again = memory.joined
+                && if memory.journal == journal { changed.get(&key) != memory.handled.get(&key) } else { changed.get(&key).is_some_and(|time| time.count > 0) };
             if (*before == value && !again) || (value.is_null() && is_missing(&key, &missing)) {
                 continue;
             }
@@ -646,18 +653,38 @@ impl Sync {
                 memory.old = false;
                 memory.write(&self.memory_file())?;
             }
+            let mine = machines.get(&memory.machine);
+            // Work with a name that's new to this machine. If the others have had yours, even if
+            // its answer got lost, then what they have now came after that.
+            let is_new: BTreeSet<String> = memory
+                .pending
+                .keys()
+                .filter(|key| store.is_work(key) && !memory.seen.contains_key(*key))
+                .filter(|key| {
+                    let sent = mine.and_then(|mine| mine.get(*key)).filter(|sent| !sent.value.is_null());
+                    // Not something from before this machine used another repository.
+                    let arrived = sent.filter(|sent| memory.tried.get(*key).is_some_and(|first| *first <= sent.time));
+                    arrived.is_none_or(|sent| memory.times.get(*key).is_some_and(|known| sent.time < *known))
+                })
+                .cloned()
+                .collect();
+            // Another one with that name was removed. That's not about yours, so it can have the name.
+            for (key, record) in memory.pending.iter_mut().filter(|(key, record)| is_new.contains(*key) && !record.value.is_null()) {
+                if let Some(removed) = before.get(key).filter(|known| known.value.is_null() && known.time >= record.time) {
+                    record.time = removed.time.after(record.time.millis)?;
+                }
+            }
             // Anything newer from another machine wins, and needs no answer. The same value with a
             // newer time does count, because something between the two may still arrive.
             let mut changes = memory.pending.clone();
             changes.retain(|key, record| before.get(key).is_none_or(|known| known.time <= record.time && known != record));
-            let mine = machines.get(&memory.machine);
             // Your own work and someone else's can get the same name before you see each other's.
             // Only this machine can tell, because it hasn't seen theirs. So theirs keeps the name,
             // also if it's older, and yours is copied below.
             changes.retain(|key, record| {
                 let theirs = before.get(key).filter(|theirs| mine.and_then(|mine| mine.get(key)) != Some(theirs));
                 let same_name = theirs.is_some_and(|theirs| !theirs.value.is_null() && theirs.value != record.value);
-                !(store.is_work(key) && !memory.seen.contains_key(key) && same_name)
+                !(is_new.contains(key) && same_name)
             });
             // What nobody else has ever had from you.
             let mut unshared = memory.pending.clone();
@@ -665,6 +692,10 @@ impl Sync {
             if changes.is_empty() && base.is_ready() {
                 break (before, 0, unshared);
             }
+            for (key, record) in &changes {
+                memory.tried.entry(key.clone()).or_insert(record.time);
+            }
+            memory.write(&self.memory_file())?;
             let sent = changes.len();
             machines.entry(memory.machine.clone()).or_default().extend(changes);
             let text = write_records(&self.machine_name, &machines[&memory.machine]);
@@ -674,16 +705,15 @@ impl Sync {
             // Never send something that no machine could read.
             read_records(&text)?;
             check()?;
-            match repository.push(&base, &memory.machine, &text, &format!("Changes from {}", self.machine_name)) {
-                Ok(true) => break (merge(machines.iter()), sent, unshared),
-                Ok(false) => {}
-                // Such as after a power cut during the last push.
-                Err(problem) if problem.0 == git::DAMAGED && !repaired => {
+            match repository.push(&base, &memory.machine, &text, &format!("Changes from {}", self.machine_name))? {
+                git::Pushed::Arrived => break (merge(machines.iter()), sent, unshared),
+                git::Pushed::LostRace => {}
+                git::Pushed::Damaged(problem) if repaired => return Err(problem),
+                git::Pushed::Damaged(problem) => {
                     repaired = true;
                     repository.rebuild(problem)?;
                     continue;
                 }
-                Err(problem) => return Err(problem),
             }
             // Another machine was faster. Look at its changes and try again.
             tries += 1;

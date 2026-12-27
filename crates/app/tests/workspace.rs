@@ -2,10 +2,33 @@
 
 use editor::{keymap::{self, Command, Run}, workspace::Workspace};
 use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
-use std::{fs, path::{Path, PathBuf}, sync::OnceLock, time::{Duration, Instant}};
+use std::{cell::RefCell, fs, path::{Path, PathBuf}, sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard}, time::{Duration, Instant}};
 
-/// Tests that change the keybindings file take turns.
-static KEYBINDINGS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// All tests share one folder with settings. One that changes the shortcuts there runs `alone`, or
+/// the others would suddenly have no ⌘D.
+static SETTINGS: RwLock<()> = RwLock::new(());
+
+enum Turn { Shared(#[allow(dead_code)] RwLockReadGuard<'static, ()>), Alone(#[allow(dead_code)] RwLockWriteGuard<'static, ()>) }
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // Also if the test has failed, so the others don't fail with it.
+        if let Turn::Alone(_) = self { remove_settings(); }
+    }
+}
+
+fn remove_settings() {
+    for name in ["keybindings.json", "settings.json", "this-machine.json"] { let _ = fs::remove_file(config().join(name)); }
+}
+
+thread_local! { static TURN: RefCell<Option<Turn>> = const { RefCell::new(None) }; }
+
+/// Until the end of the test, which has a thread of its own. Before `start`.
+fn alone() {
+    TURN.take();
+    TURN.set(Some(Turn::Alone(SETTINGS.write().unwrap_or_else(|poisoned| poisoned.into_inner()))));
+    remove_settings();
+}
 /// Tests that solve problems take turns, because they share one list of what is solved.
 static PROGRESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -31,6 +54,10 @@ fn folder(name: &str) -> PathBuf {
 
 fn start<'a>(cx: &'a mut TestAppContext, files: &[&Path]) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     config();
+    if !TURN.with_borrow(|turn| matches!(turn, Some(Turn::Alone(_)))) {
+        TURN.take();
+        TURN.set(Some(Turn::Shared(SETTINGS.read().unwrap_or_else(|poisoned| poisoned.into_inner()))));
+    }
     cx.executor().allow_parking();
     cx.update(|cx| { keymap::load(cx); });
     let (workspace, cx) = cx.add_window_view(Workspace::new);
@@ -127,7 +154,7 @@ fn unsaved_work_is_protected(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn keybindings_reload_when_the_file_changes(cx: &mut TestAppContext) {
-    let _turn = KEYBINDINGS.lock().unwrap();
+    alone();
     let (w, cx) = start(cx, &[]);
     cx.simulate_input("abc");
     fs::write(config().join("keybindings.json"), r#"[
@@ -465,8 +492,7 @@ fn running_tests_with_one_key(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn changing_shortcuts_on_the_screen(cx: &mut TestAppContext) {
-    let _turn = KEYBINDINGS.lock().unwrap();
-    let _ = fs::remove_file(config().join("keybindings.json"));
+    alone();
     let (w, cx) = start(cx, &[]);
     cx.simulate_input("abc");
     cx.simulate_keystrokes("cmd-k cmd-s");
@@ -497,9 +523,8 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     use editor::{look::{self, Layer, look}, synced::SettingsFolder};
     use editor_sync::{Remote, Store, Sync, Values};
     use serde_json::json;
-    let _turn = KEYBINDINGS.lock().unwrap();
+    alone();
     let (w, cx) = start(cx, &[]);
-    for name in ["keybindings.json", "settings.json", "this-machine.json"] { let _ = fs::remove_file(config().join(name)); }
     let tick = |cx: &mut VisualTestContext| { cx.executor().advance_clock(Duration::from_secs(1)); cx.run_until_parked(); };
 
     // Settings apply as soon as the file is saved, and this machine's own ones win.
@@ -780,7 +805,6 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     drop(w);
     cx.cx.update(|_| ());
     assert_eq!(notes(), 1);
-    for name in ["keybindings.json", "settings.json", "this-machine.json"] { let _ = fs::remove_file(config().join(name)); }
 }
 
 #[gpui::test]
@@ -906,8 +930,7 @@ fn goto_anything_finds_files_lines_and_functions(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_shortcuts_you_expect(cx: &mut TestAppContext) {
     use editor::look::look;
-    let _turn = KEYBINDINGS.lock().unwrap();
-    for name in ["keybindings.json", "settings.json", "this-machine.json"] { let _ = fs::remove_file(config().join(name)); }
+    alone();
     let folder = folder("expected");
     let (one, two) = (folder.join("one/a.txt"), folder.join("two/b.txt"));
     for file in [&one, &two] {

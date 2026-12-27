@@ -137,6 +137,15 @@ pub(crate) struct Repository<'a> {
     ssh: String,
 }
 
+/// What became of a push.
+pub(crate) enum Pushed {
+    Arrived,
+    /// Another machine pushed since the `Base`.
+    LostRace,
+    /// The copy on this computer doesn't work, such as after a power cut during the last push.
+    Damaged(Error),
+}
+
 /// The state of the remote repository that a change is based on.
 pub(crate) struct Base {
     commit: Option<String>,
@@ -284,21 +293,42 @@ impl<'a> Repository<'a> {
         if ours { Ok(Base { commit: Some(commit), files }) } else { error(not_ours) }
     }
 
-    /// Adds a commit with this machine's file. `false` if another machine pushed since `base`.
-    pub(crate) fn push(&self, base: &Base, machine: &str, text: &str, message: &str) -> Result<bool, Error> {
+    /// Adds a commit with this machine's file.
+    pub(crate) fn push(&self, base: &Base, machine: &str, text: &str, message: &str) -> Result<Pushed, Error> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let index = self.folder.join(format!("index-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         let result = self.push_with(&index, base, machine, text, message);
         let _ = std::fs::remove_file(&index);
-        // What's sent was written here first. Git doesn't write a file again that's there already,
-        // even if it's damaged, and the server's answer to that says little about it.
-        if result.is_err() && !self.git(&["fsck", "--no-dangling", "--no-progress"], None)?.ok {
-            return error(DAMAGED);
-        }
         result
     }
 
-    fn push_with(&self, index: &Path, base: &Base, machine: &str, text: &str, message: &str) -> Result<bool, Error> {
+    fn push_with(&self, index: &Path, base: &Base, machine: &str, text: &str, message: &str) -> Result<Pushed, Error> {
+        let commit = match self.commit(index, base, machine, text, message) {
+            Ok(commit) => commit,
+            Err(problem) => return Ok(Pushed::Damaged(problem)),
+        };
+        // Only succeeds if the branch is still exactly where it was, or still doesn't exist.
+        let lease = format!("--force-with-lease={BRANCH}:{}", base.commit.as_deref().unwrap_or(""));
+        let output = self.git(&["push", "--quiet", "--porcelain", &lease, "--", self.remote.address(), &format!("{commit}:{BRANCH}")], None)?;
+        if output.ok {
+            return Ok(Pushed::Arrived);
+        }
+        let log = format!("{}\n{}", String::from_utf8_lossy(&output.out), output.log);
+        let lost_race = ["stale info", "[rejected]", "fetch first", "non-fast-forward", "cannot lock ref", "reference already exists", "failed to update ref"];
+        if lost_race.iter().any(|sign| log.contains(sign)) {
+            return Ok(Pushed::LostRace);
+        }
+        // Git doesn't write a file again that's there already, even if it's damaged, and what it
+        // says about that can look like an answer from the server. So read what was to be sent.
+        let sent = format!("{commit}\n{}", base.commit.iter().map(|base| format!("^{base}\n")).collect::<String>());
+        match self.git(&["pack-objects", "--quiet", "--revs", "--stdout"], Some(&sent)) {
+            Ok(output) if !output.ok => Ok(Pushed::Damaged(Error(DAMAGED.into()))),
+            _ => error(explain(&log)),
+        }
+    }
+
+    /// Makes the commit in the copy on this computer.
+    fn commit(&self, index: &Path, base: &Base, machine: &str, text: &str, message: &str) -> Result<String, Error> {
         let staged = |args: &[&str]| -> Result<String, Error> {
             let mut command = self.command(args);
             command.env("GIT_INDEX_FILE", index);
@@ -322,16 +352,7 @@ impl<'a> Repository<'a> {
         if let Some(parent) = &base.commit {
             commit.extend(["-p", parent]);
         }
-        let commit = self.must(&commit, None)?.trim().to_string();
-        // Only succeeds if the branch is still exactly where it was, or still doesn't exist.
-        let lease = format!("--force-with-lease={BRANCH}:{}", base.commit.as_deref().unwrap_or(""));
-        let output = self.git(&["push", "--quiet", "--porcelain", &lease, "--", self.remote.address(), &format!("{commit}:{BRANCH}")], None)?;
-        if output.ok {
-            return Ok(true);
-        }
-        let log = format!("{}\n{}", String::from_utf8_lossy(&output.out), output.log);
-        let lost_race = ["stale info", "[rejected]", "fetch first", "non-fast-forward", "cannot lock ref", "reference already exists", "failed to update ref"];
-        if lost_race.iter().any(|sign| log.contains(sign)) { Ok(false) } else { error(explain(&log)) }
+        Ok(self.must(&commit, None)?.trim().to_string())
     }
 }
 
@@ -395,7 +416,7 @@ pub(crate) fn tool(command: Command) -> Result<Result<String, String>, Error> {
 }
 
 const UNKNOWN: &str = "Git reported a problem: ";
-pub(crate) const DAMAGED: &str = "the copy of your settings on this computer is damaged";
+const DAMAGED: &str = "the copy of your settings on this computer is damaged";
 const NO_REPOSITORY: &str = "that repository doesn't exist";
 
 fn explain(log: &str) -> String {
