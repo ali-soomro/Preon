@@ -143,6 +143,12 @@ impl Shared {
     }
 }
 
+/// Whether this version of the editor can use a theme from another computer.
+fn is_good_theme(name: &str, text: &str) -> bool {
+    let short = &name[THEME.len()..];
+    look::is_theme_name(short) && theme_key(short) == name && text.len() as u64 <= look::MAX_THEME && look::parse_theme(text).is_ok()
+}
+
 impl Store for SettingsFolder {
     fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
         let (mut values, mut missing) = (Values::new(), vec![]);
@@ -194,23 +200,27 @@ impl Store for SettingsFolder {
     }
 
     /// A theme can be an evening of work. For anything else, the shared value is fine.
-    fn keep_copy(&mut self, name: &str, shared: &dyn Fn(&str) -> bool) -> Result<(), Error> {
+    fn keep_copy(&mut self, name: &str, shared: &Values) -> Result<(), Error> {
         let Some(short) = name.strip_prefix(THEME) else { return Ok(()) };
+        // Then it won't replace yours.
+        if shared.get(name).and_then(Value::as_str).is_some_and(|text| !is_good_theme(name, text)) {
+            return Ok(());
+        }
         let failed = |error: io::Error| Error(format!("couldn't keep a copy of your theme {short}: {error}"));
         let Some(path) = look::theme_file(short).map_err(failed)? else { return Ok(()) };
         let Some(text) = read(&path)? else { return Ok(()) };
         let mut themes = look::theme_files().map_err(failed)?;
         themes.retain(|(_, other)| *other != path);
         for (name, other) in &themes {
-            // Kept already, for example by a sync that was interrupted.
-            if !shared(&theme_key(name)) && read(other)?.as_ref() == Some(&text) {
+            // Kept already, for example by a sync that was interrupted. It may have been sent since.
+            if shared.get(&theme_key(name)).is_none_or(|theirs| *theirs == text) && read(other)?.as_ref() == Some(&text) {
                 return Ok(());
             }
         }
         let title = path.file_stem().unwrap_or_default().to_string_lossy();
         // Names can't be longer than 60.
         let title = title.get(..50).unwrap_or(&title).trim_end();
-        let free = |title: &String| !shared(&theme_key(title)) && !themes.iter().any(|(other, _)| other.eq_ignore_ascii_case(title));
+        let free = |title: &String| !shared.contains_key(&theme_key(title)) && !themes.iter().any(|(other, _)| other.eq_ignore_ascii_case(title));
         let title = (2..).map(|i| format!("{title} {i}")).find(free).unwrap();
         write(&look::themes_folder().join(format!("{title}.json")), None, &text)
     }
@@ -268,11 +278,7 @@ impl Store for SettingsFolder {
                 (Value::Null, Some(path), Some(stamp)) => files::remove(&path, stamp).map_err(failed)?,
                 (Value::String(text), path, _) => {
                     let short = &name[THEME.len()..];
-                    let good = look::is_theme_name(short)
-                        && theme_key(short) == *name
-                        && text.len() as u64 <= look::MAX_THEME
-                        && look::parse_theme(text).is_ok();
-                    if good && old.as_ref() != Some(text) {
+                    if is_good_theme(name, text) && old.as_ref() != Some(text) {
                         // Capitals aren't synced, because computers disagree on whether they
                         // matter. A file that's here already keeps its own.
                         let title = short[..1].to_uppercase() + &short[1..];

@@ -174,6 +174,11 @@ impl<'a> Repository<'a> {
             Err(problem) if problem.0 == DAMAGED || problem.0.starts_with(UNKNOWN) || problem.0.starts_with(NO_REPOSITORY) => problem,
             result => return result,
         };
+        self.rebuild(problem)
+    }
+
+    /// Makes a new copy. If that doesn't work either, it's still the same `problem`.
+    pub(crate) fn rebuild(&mut self, problem: Error) -> Result<Base, Error> {
         let fresh = self.folder.with_extension("new");
         let _ = std::fs::remove_dir_all(&fresh);
         let base = Repository::open(&fresh, self.remote, self.allowed).and_then(|repository| repository.fetch());
@@ -190,7 +195,7 @@ impl<'a> Repository<'a> {
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new("git");
         // Settings meant for your own work, such as hooks and signing, don't belong here.
-        for setting in ["core.hooksPath=/dev/null", "commit.gpgSign=false", "gc.auto=200", "maintenance.auto=false", "protocol.ext.allow=never"] {
+        for setting in ["core.hooksPath=/dev/null", "commit.gpgSign=false", "gc.auto=200", "core.fsync=all", "maintenance.auto=false", "protocol.ext.allow=never"] {
             command.args(["-c", setting]);
         }
         if let Some(gh) = &self.remote.gh {
@@ -285,6 +290,11 @@ impl<'a> Repository<'a> {
         let index = self.folder.join(format!("index-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         let result = self.push_with(&index, base, machine, text, message);
         let _ = std::fs::remove_file(&index);
+        // What's sent was written here first. Git doesn't write a file again that's there already,
+        // even if it's damaged, and the server's answer to that says little about it.
+        if result.is_err() && !self.git(&["fsck", "--no-dangling", "--no-progress"], None)?.ok {
+            return error(DAMAGED);
+        }
         result
     }
 
@@ -385,7 +395,7 @@ pub(crate) fn tool(command: Command) -> Result<Result<String, String>, Error> {
 }
 
 const UNKNOWN: &str = "Git reported a problem: ";
-const DAMAGED: &str = "the copy of your settings on this computer is damaged";
+pub(crate) const DAMAGED: &str = "the copy of your settings on this computer is damaged";
 const NO_REPOSITORY: &str = "that repository doesn't exist";
 
 fn explain(log: &str) -> String {

@@ -74,10 +74,17 @@ impl Store for Machine {
     fn changed_at(&self, key: &str) -> Option<SystemTime> {
         self.files_have_times.then(|| UNIX_EPOCH + Duration::from_millis(*self.changed_then.get(key).unwrap_or(&0)))
     }
-    fn is_work(&self, name: &str) -> bool { name.starts_with("themes/") }
-    fn keep_copy(&mut self, name: &str, shared: &dyn Fn(&str) -> bool) -> Result<(), Error> {
-        assert!(shared(name));
-        self.copies.push(name.into());
+    fn is_work(&self, name: &str) -> bool { name.starts_with("theme") }
+    fn keep_copy(&mut self, name: &str, shared: &Values) -> Result<(), Error> {
+        assert!(shared.contains_key(name) && self.is_work(name));
+        // As in the app.
+        let text = self.values[name].clone();
+        let kept = |(other, value): (&String, &Value)| other != name && *value == text && shared.get(other).is_none_or(|theirs| *theirs == text);
+        if !self.values.iter().any(kept) {
+            let free = (2..).map(|i| format!("{name} {i}")).find(|name| !shared.contains_key(name) && !self.values.contains_key(name)).unwrap();
+            self.set(&free, text);
+            self.copies.push(free);
+        }
         Ok(())
     }
     fn apply(&mut self, changes: &Values, before: &Values, noted: &dyn Fn(&str) -> bool) -> Result<(), Error> {
@@ -425,7 +432,7 @@ fn what_nobody_else_had_is_never_lost() {
     assert_eq!(c.get("size"), Value::Null);
     b.set("theme", json!("b's")); b.sync(&remote).unwrap();
     c.sync(&remote).unwrap();
-    assert_eq!((c.get("theme"), c.copies.as_slice()), (json!("b's"), &["theme".to_string()][..]));
+    assert_eq!((c.get("theme"), c.copies.as_slice()), (json!("b's"), &["theme 2".to_string()][..]));
     // Once everyone has had it, the latest is enough.
     c.set("theme", json!("c's again")); a.sync(&remote).unwrap();
     b.set("theme", json!("b's again")); b.sync(&remote).unwrap(); c.sync(&remote).unwrap();
@@ -714,8 +721,9 @@ fn joining_loses_nothing() {
     // have removed isn't shared, so yours stays.
     for (key, value) in [("size", json!(8)), ("old", json!(2)), ("theme", json!("b's")), ("same", json!(1))] { b.set(key, value); }
     b.sync(&remote).unwrap(); a.sync(&remote).unwrap();
-    assert_eq!(b.copies, ["size", "theme"]);
-    assert_eq!(b.values, Values::from([("size".into(), json!(20)), ("old".into(), json!(2)), ("theme".into(), json!("a's")), ("same".into(), json!(1))]));
+    assert_eq!(b.copies, ["theme 2"]);
+    a.sync(&remote).unwrap(); b.sync(&remote).unwrap(); a.sync(&remote).unwrap();
+    assert_eq!(b.values, Values::from([("size".into(), json!(20)), ("old".into(), json!(2)), ("theme".into(), json!("a's")), ("theme 2".into(), json!("b's")), ("same".into(), json!(1))]));
     assert_eq!(a.values, b.values);
     assert!(a.copies.is_empty());
 }
@@ -761,6 +769,29 @@ fn a_removal_from_an_earlier_version_isnt_newer_than_it_is() {
         a.notice();
         a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
         assert_eq!((a.get("size"), b.get("size")), (expected.clone(), expected), "{later}");
+    }
+}
+
+/// The first sync after updating may have to wait, and what you do until then counts too.
+#[test]
+fn changing_back_counts_before_the_first_sync_of_a_new_version() {
+    for changes in [&[16, 14][..], &[14], &[]] {
+        let folder = folder("before-back");
+        let remote = server(&folder);
+        let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+        a.set("size", json!(14)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        a.forget_times(|_| ());
+        disconnect(&folder, true);
+        a.notice();
+        assert!(a.sync(&remote).is_err());
+        disconnect(&folder, false);
+        b.set("size", json!(20)); b.sync(&remote).unwrap();
+        for size in changes { a.set("size", json!(size)); a.notice(); }
+        a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        // Setting it to what it was isn't a change.
+        let expected = json!(if changes.len() == 2 { 14 } else { 20 });
+        assert_eq!((a.get("size"), b.get("size")), (expected.clone(), expected), "{changes:?}");
+        assert_eq!((a.sync(&remote).unwrap(), b.sync(&remote).unwrap()), (Report::default(), Report::default()));
     }
 }
 
@@ -812,6 +843,67 @@ fn work_with_the_same_name_is_kept_on_both() {
             assert_eq!((a.get("themes/mine"), a.copies.len()), (json!("changed"), 0));
         }
     }
+}
+
+/// The first sync doesn't always succeed at once, and you may go on with your theme meanwhile.
+#[test]
+fn joining_never_replaces_work_with_the_same_name() {
+    std::thread::scope(|scope| for problem in ["none", "during", "push", "apply"] { scope.spawn(move || {
+        for then in [Value::Null, json!("b"), json!("b, better")] {
+            let folder = folder(&format!("join-{problem}"));
+            let remote = server(&folder);
+            let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+            a.set("themes/mine", json!("a")); a.sync(&remote).unwrap();
+            b.set("themes/mine", json!("b")); b.set("size", json!(1));
+            match problem {
+                "during" => b.changes_during.push(("themes/mine".into(), then.clone())),
+                "push" => interrupt_pushes(&folder, true),
+                "apply" => b.fails_after = Some(0),
+                _ => {}
+            }
+            assert_eq!(b.sync(&remote).is_ok(), ["none", "during"].contains(&problem));
+            interrupt_pushes(&folder, false);
+            b.fails_after = None;
+            if ["push", "apply"].contains(&problem) && then != "b" { b.set("themes/mine", then.clone()); b.notice(); }
+            for _ in 0..3 { b.sync(&remote).unwrap(); a.sync(&remote).unwrap(); }
+            let about = format!("{problem} {then}");
+            assert_eq!((a.get("themes/mine"), &a.values), (json!("a"), &b.values), "{about}");
+            let copies: Vec<_> = a.values.iter().filter(|(name, _)| name.starts_with("themes/mine ")).map(|(_, value)| value.clone()).collect();
+            // What you've removed yourself needs no copy, unless it was made before that.
+            let last = if problem == "none" { json!("b") } else { then };
+            assert!(copies == [last.clone()] || last.is_null() && copies.is_empty() || problem == "apply" && copies[0] == "b" && copies.len() <= 2, "{about}: {copies:?}");
+        }
+    }); });
+}
+
+/// The connection is lost while sending, and then the power.
+#[test]
+fn what_an_interrupted_push_leaves_behind_does_no_harm() {
+    std::thread::scope(|scope| for damage in ["", "nonsense", "gone"] { scope.spawn(move || {
+        // Each new file on its own, and then all of them.
+        for only in [Some(0), Some(1), Some(2), Some(3), None] {
+            let folder = folder(&format!("interrupted-{damage}"));
+            let remote = server(&folder);
+            let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+            a.set("size", json!(1)); a.sync(&remote).unwrap(); b.set("mine", json!(1)); b.sync(&remote).unwrap();
+            let copy = b.folder.join("repository");
+            let before = objects(&copy);
+            b.set("mine", json!(2));
+            interrupt_pushes(&folder, true);
+            assert!(b.sync(&remote).is_err());
+            interrupt_pushes(&folder, false);
+            let new: Vec<_> = objects(&copy).into_iter().filter(|file| !before.contains(file)).collect();
+            assert_eq!(new.len(), 4);
+            for (_, file) in new.iter().enumerate().filter(|(i, _)| only.is_none_or(|only| only == *i)) {
+                std::fs::remove_file(file).unwrap();
+                if damage != "gone" { std::fs::write(file, damage).unwrap(); }
+            }
+            // Without the change getting another time, it's the same files again.
+            b.sync(&remote).unwrap_or_else(|problem| panic!("{damage} {only:?}: {problem}"));
+            a.sync(&remote).unwrap();
+            assert_eq!(a.get("mine"), json!(2));
+        }
+    }); });
 }
 
 /// Three computers, with lost connections and answers, and changes during a sync. In the end all
@@ -894,16 +986,29 @@ fn random_use_ends_with_the_latest_changes() {
     }); });
 }
 
+/// Git's own files in a repository.
+fn objects(repository: &Path) -> Vec<PathBuf> {
+    let inside = |folder: &Path| std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).collect::<Vec<_>>();
+    let folders = inside(&repository.join("objects")).into_iter().filter(|path| path.file_name().unwrap().len() == 2);
+    let mut files: Vec<_> = folders.flat_map(|folder| inside(&folder)).collect();
+    files.sort();
+    files
+}
+
+/// The server hangs up before it has taken anything.
+fn interrupt_pushes(folder: &Path, interrupt: bool) {
+    let hook = folder.join("server/hooks/pre-receive");
+    if interrupt {
+        std::fs::write(&hook, "#!/bin/sh\nkill -9 $PPID\n").unwrap();
+        std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    } else {
+        let _ = std::fs::remove_file(&hook);
+    }
+}
+
 /// Git's own files, each emptied or removed while there's something to send.
 #[test]
 fn any_damaged_file_in_the_copy_is_made_again() {
-    fn objects(copy: &Path) -> Vec<PathBuf> {
-        let inside = |folder: &Path| std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).collect::<Vec<_>>();
-        let folders = inside(&copy.join("objects")).into_iter().filter(|path| path.file_name().unwrap().len() == 2);
-        let mut files: Vec<_> = folders.flat_map(|folder| inside(&folder)).collect();
-        files.sort();
-        files
-    }
     // They run side by side, because each takes a while.
     const PARTS: usize = 6;
     std::thread::scope(|scope| for part in 0..PARTS { scope.spawn(move || {

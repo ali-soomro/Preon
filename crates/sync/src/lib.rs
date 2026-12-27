@@ -332,9 +332,9 @@ pub trait Store {
     }
 
     /// This is about to be replaced because other machines have something else under the same
-    /// name, and they've never had this. If it's your own work, keep it under a name that isn't `shared`,
-    /// because all of those are replaced.
-    fn keep_copy(&mut self, _name: &str, _shared: &dyn Fn(&str) -> bool) -> Result<(), Error> {
+    /// name, and they've never had this work of yours. Keep it under a name that isn't `shared`,
+    /// because all of those are replaced. It can be asked again if a sync was interrupted.
+    fn keep_copy(&mut self, _name: &str, _shared: &Values) -> Result<(), Error> {
         Ok(())
     }
 
@@ -548,7 +548,7 @@ impl Sync {
             let pending = memory.pending.get(&key);
             let before = pending.map(|record| &record.value).or(memory.seen.get(&key)).unwrap_or(&Value::Null);
             // Also if you've changed it back, because then that's your latest change.
-            let again = memory.joined && !memory.old && memory.journal == journal && changed.get(&key) != memory.handled.get(&key);
+            let again = memory.joined && memory.journal == journal && changed.get(&key) != memory.handled.get(&key);
             if (*before == value && !again) || (value.is_null() && is_missing(&key, &missing)) {
                 continue;
             }
@@ -598,7 +598,7 @@ impl Sync {
         memory.write(&self.memory_file())?;
 
         let mut repository = git::Repository::open(&self.folder.join("repository"), remote, allowed)?;
-        let mut tries = 0;
+        let (mut tries, mut repaired) = (0, false);
         let (latest, sent, unshared) = loop {
             let base = if tries == 0 { repository.fetch_or_rebuild()? } else { repository.fetch()? };
             let mut machines = BTreeMap::new();
@@ -617,10 +617,13 @@ impl Sync {
                         continue;
                     }
                     if let Some(record) = shared(key) {
-                        if record.value != *value {
-                            store.keep_copy(key, &|name| before.contains_key(name))?;
+                        if store.is_work(key) && record.value != *value {
+                            // Another one with the same name. It's older than any, so theirs keeps
+                            // the name, and yours is copied before it's replaced.
+                            memory.pending.insert(key.clone(), Record { value: value.clone(), time: Time::default() });
+                        } else {
+                            memory.seen.insert(key.clone(), value.clone());
                         }
-                        memory.seen.insert(key.clone(), value.clone());
                     } else {
                         // Later than if it was once shared and then removed.
                         let known = before.get(key).map_or(Time::default(), |record| record.time);
@@ -671,8 +674,16 @@ impl Sync {
             // Never send something that no machine could read.
             read_records(&text)?;
             check()?;
-            if repository.push(&base, &memory.machine, &text, &format!("Changes from {}", self.machine_name))? {
-                break (merge(machines.iter()), sent, unshared);
+            match repository.push(&base, &memory.machine, &text, &format!("Changes from {}", self.machine_name)) {
+                Ok(true) => break (merge(machines.iter()), sent, unshared),
+                Ok(false) => {}
+                // Such as after a power cut during the last push.
+                Err(problem) if problem.0 == git::DAMAGED && !repaired => {
+                    repaired = true;
+                    repository.rebuild(problem)?;
+                    continue;
+                }
+                Err(problem) => return Err(problem),
             }
             // Another machine was faster. Look at its changes and try again.
             tries += 1;
@@ -696,8 +707,8 @@ impl Sync {
         let Look { local: mut after, changed: mut now_changed, .. } = self.write_down(&turn, store, &Values::new())?;
         incoming.retain(|key, _| now_changed.get(key) == changed.get(key) && !self.is_noted(key));
         if !incoming.is_empty() {
-            for key in incoming.keys().filter(|key| unshared.contains_key(*key) && local.contains_key(*key)) {
-                store.keep_copy(key, &|name| wanted.contains_key(name))?;
+            for key in incoming.keys().filter(|key| store.is_work(key) && unshared.contains_key(*key) && local.contains_key(*key)).cloned().collect::<Vec<_>>() {
+                store.keep_copy(&key, &wanted)?;
             }
             memory.arriving = incoming.clone();
             memory.arriving_times = incoming.keys().map(|key| (key.clone(), latest_times[key])).collect();
