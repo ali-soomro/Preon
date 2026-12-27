@@ -216,6 +216,8 @@ struct Pending {
     tab: u64,
     /// The value of `Workspace::edits` when asked. Answers about older text are dropped.
     edits: u64,
+    /// The value of `Workspace::acts` when asked.
+    acts: u64,
     cursor: Position,
 }
 
@@ -1952,7 +1954,7 @@ impl Workspace {
         let generation = self.servers[self.tab().server.as_ref().unwrap()].generation;
         // Only the newest request of each kind matters.
         self.pending.retain(|_, pending| std::mem::discriminant(&pending.ask) != std::mem::discriminant(&ask));
-        let pending = Pending { ask, tab: self.tab().id, edits: self.edits, cursor: at };
+        let pending = Pending { ask, tab: self.tab().id, edits: self.edits, acts: self.acts, cursor: at };
         self.pending.insert((generation, id), pending);
     }
 
@@ -1989,6 +1991,10 @@ impl Workspace {
                     if matches!(pending.ask, Ask::Rename(..) | Ask::Format) {
                         self.message = "Cancelled, because something changed while waiting".into();
                     }
+                    return;
+                }
+                // You're doing something else by now, such as typing in a box, so you stay there.
+                if matches!(pending.ask, Ask::Definition) && pending.acts != self.acts {
                     return;
                 }
                 // Lists and descriptions belong where the cursor was.
@@ -3026,7 +3032,7 @@ mod tests {
             let key: ServerKey = ("C++", PathBuf::from("/"));
             w.servers.insert(key.clone(), Server { generation: 9, client: None });
             let cursor = Position { line: 0, utf16: 2 };
-            w.pending.insert((9, 1), Pending { ask: Ask::Completion, tab: w.tab().id, edits: w.edits, cursor });
+            w.pending.insert((9, 1), Pending { ask: Ask::Completion, tab: w.tab().id, edits: w.edits, acts: w.acts, cursor });
             w.tab_mut().document.set_selections(vec![Selection::cursor(5)]);
             w.server_event(key, 9, Event::Response { id: 1, result: Ok(list([0, 2], "foo")) }, window, cx);
             assert!(w.popup.is_none());
@@ -3042,7 +3048,7 @@ mod tests {
             w.servers.insert(key.clone(), Server { generation: 9, client: None });
             for (id, end) in [None, Some(Command::Cancel), Some(Command::SelectAll)].into_iter().enumerate() {
                 w.tab_mut().document.set_selections(vec![Selection::cursor(3)]);
-                let pending = Pending { ask: Ask::Completion, tab: w.tab().id, edits: w.edits, cursor: w.cursor() };
+                let pending = Pending { ask: Ask::Completion, tab: w.tab().id, edits: w.edits, acts: w.acts, cursor: w.cursor() };
                 w.pending.insert((9, id as u64), pending);
                 if let Some(command) = end { w.run(&Run(command), window, cx); }
                 w.server_event(key.clone(), 9, Event::Response { id: id as u64, result: Ok(json!([{ "label": "print" }])) }, window, cx);
@@ -3086,7 +3092,7 @@ mod tests {
         workspace.update_in(cx, |w, window, cx| {
             let key: ServerKey = ("C++", PathBuf::from("/"));
             w.servers.insert(key.clone(), Server { generation: 9, client: None });
-            let pending = Pending { ask: Ask::Rename("foo".into(), SystemTime::now()), tab: w.tab().id, edits: w.edits, cursor: w.cursor() };
+            let pending = Pending { ask: Ask::Rename("foo".into(), SystemTime::now()), tab: w.tab().id, edits: w.edits, acts: w.acts, cursor: w.cursor() };
             w.pending.insert((9, 1), pending);
             w.remove_tab(w.tabs[0].id, cx);
             w.server_event(key, 9, Event::Response { id: 1, result: Ok(json!({})) }, window, cx);
@@ -3313,6 +3319,45 @@ mod tests {
         open(cx, 3, Then::Show);
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| assert_eq!(w.active, 5));
+    }
+
+    #[gpui::test]
+    fn a_late_definition_doesnt_take_your_typing(cx: &mut TestAppContext) {
+        let (_, files) = session_with("late-definition", 3);
+        let (workspace, cx) = cx.add_window_view(Workspace::new);
+        for file in &files[..2] {
+            workspace.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
+            cx.run_until_parked();
+        }
+        let key: ServerKey = ("C++", PathBuf::from("/"));
+        workspace.update(cx, |w, _| drop(w.servers.insert(key.clone(), Server { generation: 9, client: None })));
+        // It's in this file, in one that's open too, or in one that isn't.
+        for (found, tabs) in [(1, 2), (0, 2), (2, 3)] {
+            for meanwhile in [Some(Command::Goto), Some(Command::Find), Some(Command::Settings), Some(Command::LineEnd), None] {
+                workspace.update_in(cx, |w, window, cx| {
+                    w.activate(1, cx);
+                    w.tab_mut().document.set_selections(vec![Selection::cursor(0)]);
+                    let pending = Pending { ask: Ask::Definition, tab: w.tab().id, edits: w.edits, acts: w.acts, cursor: w.cursor() };
+                    w.pending.insert((9, 1), pending);
+                    if let Some(command) = meanwhile { w.run(&Run(command), window, cx); }
+                    let at = json!({ "line": 1, "character": 0 });
+                    let place = json!({ "uri": format!("file://{}", files[found].display()), "range": { "start": at, "end": at } });
+                    w.server_event(key.clone(), 9, Event::Response { id: 1, result: Ok(place) }, window, cx);
+                });
+                cx.run_until_parked();
+                workspace.update_in(cx, |w, window, cx| {
+                    let went = (w.active, w.cursor().line) == (found, 1);
+                    assert_eq!((went, w.tabs.len()), (meanwhile.is_none(), if went { tabs } else { 2 }), "{found} {meanwhile:?}");
+                    match meanwhile {
+                        Some(Command::Goto) => assert!(w.goto.is_some()),
+                        Some(Command::Find) => assert!(w.find.focus.is_some()),
+                        Some(Command::Settings) => assert!(w.front == Some(Page::Settings)),
+                        _ => {}
+                    }
+                    w.run(&Run(Command::Cancel), window, cx);
+                });
+            }
+        }
     }
 
     #[test]
