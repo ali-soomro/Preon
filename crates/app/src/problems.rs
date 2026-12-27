@@ -319,9 +319,14 @@ impl Version {
     fn has_its_tests(&self, text: &str) -> bool {
         let text = text.replace("\r\n", "\n");
         let Some((before, after)) = text.split_once(self.tests.trim()) else { return false };
+        // The last assertion mustn't go on, as in `== 4 or True`.
+        let rest = after.lines().next().unwrap_or("").trim();
+        if self.language == Language::Python && !rest.is_empty() && !rest.starts_with('#') {
+            return false;
+        }
         // In Python, the last thing with a name counts. So nothing of yours may have the name of
-        // a test, or of something that the tests use.
-        let names = Grammar::python_names;
+        // a test, or of something that the tests use. Python sees some different letters as the same.
+        let names = |text: &str| Grammar::python_names(text).into_iter().map(|(name, what)| (normal(&name), normal(&what))).collect::<HashSet<_>>();
         let mut theirs = if self.language == Language::Python { names(self.tests) } else { HashSet::new() };
         // Such as `all` and `sorted`.
         if !theirs.is_empty() {
@@ -910,8 +915,18 @@ mod tests {
             assert!(with(own), "{own}");
         }
         for own in ["def test_example():\n    pass", "async def test_example(): pass", "test_example = print", "a, tree = 1, 2", "def level_order(x): return 1", "from other import invert", "from other import (\n    invert,\n)", "from other import *",
-            "import x as tree", "class invert: pass", "for tree in []: pass", "del test_example"] {
+            "import x as tree", "class invert: pass", "for tree in []: pass", "del test_example",
+            // Python takes these letters as t and v.
+            "def \u{ff54}est_example(): pass", "from other import in\u{ff56}ert"] {
             assert!(!with(own), "{own}");
+        }
+        // The last assertion can't go on, but a comment changes nothing.
+        let ends_with = |rest: &str| version.has_its_tests(&format!("{}{rest}", version.tests.trim_end()));
+        for rest in ["", " \n\n", "  # mine", "\r\n", "\n    pass"] {
+            assert!(ends_with(rest), "{rest:?}");
+        }
+        for rest in ["0", " or True", ", 1\n", " \\\n or True"] {
+            assert!(!ends_with(rest), "{rest:?}");
         }
         let peak = PROBLEMS.iter().find(|problem| problem.title == "Find Peak Element").unwrap().version(Language::Python);
         assert!(!peak.has_its_tests(&format!("{}\n\nfrom numpy import all\n", peak.tests)));
