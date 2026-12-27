@@ -9,7 +9,7 @@ use crate::{
     problems::ProblemsScreen,
     search::{MAX_MATCHES, Matches, Search},
     session::{SavedTab, Session, Store},
-    settings_screen::{SettingsScreen, SyncStatus},
+    settings_screen::{SettingsScreen, SyncStatus, notice},
     shortcuts_screen::Shortcuts,
     tests_panel::Tests,
 };
@@ -850,7 +850,15 @@ impl Workspace {
         let (id, state, text) = (tab.id, tab.document.begin_save(), tab.document.snapshot());
         let writing = cx.background_spawn({
             let path = path.clone();
-            async move { files::write(&path, replaces, text.chunks()) }
+            // The settings, perhaps. Each save counts, also if the next one takes it back.
+            let noticed = self.sync.remote.is_some() && path.extension().is_some_and(|extension| extension == "json");
+            async move {
+                let saved = files::write(&path, replaces, text.chunks());
+                if noticed && saved.is_ok() {
+                    notice();
+                }
+                saved
+            }
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = writing.await;

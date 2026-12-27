@@ -582,6 +582,27 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     wait("the sync after that", &w, cx, |w| !w.is_syncing());
     assert_eq!(font_size(), 25);
 
+    // Taking a change back is a change too, even if it's only a moment later.
+    std::thread::sleep(Duration::from_millis(20));
+    values.0.insert("settings/font_size".into(), json!(35));
+    other.run(&remote, &mut values, &|| true).unwrap();
+    w.update_in(cx, |w, window, cx| w.open(config().join("settings.json"), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-f");
+    cx.simulate_input("25");
+    cx.simulate_keystrokes("escape");
+    cx.simulate_input("16");
+    cx.simulate_keystrokes("cmd-s");
+    cx.run_until_parked();
+    assert_eq!(font_size(), 16);
+    cx.simulate_keystrokes("cmd-z cmd-z cmd-s");
+    cx.run_until_parked();
+    assert_eq!(font_size(), 25);
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the sync after taking it back", &w, cx, |w| !w.is_syncing());
+    assert_eq!(font_size(), 25);
+    cx.simulate_keystrokes("cmd-w");
+
     // A mistake in a file pauses sync, and removes nothing anywhere.
     fs::write(config().join("settings.json"), "{ \"font_size\": 20, oops").unwrap();
     w.update(cx, |w, cx| w.sync_now(cx));

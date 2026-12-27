@@ -181,6 +181,38 @@ fn changing_something_back_is_your_latest_change() {
     }
 }
 
+#[test]
+fn a_sync_never_replaces_what_you_changed_since_it_began() {
+    let folder = folder("since");
+    let remote = server(&folder);
+    let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+    a.set("size", json!(14)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    b.set("size", json!(20)); b.sync(&remote).unwrap();
+    // While it fetches the 20, you try 16 and go back to 14.
+    let shared = std::cell::RefCell::new(a);
+    struct Shared<'a>(&'a std::cell::RefCell<Machine>);
+    impl Store for Shared<'_> {
+        fn read(&mut self) -> Result<(Values, Vec<String>), Error> { self.0.borrow_mut().read() }
+        fn changed_at(&self, key: &str) -> Option<SystemTime> { self.0.borrow().changed_at(key) }
+        fn apply(&mut self, changes: &Values, before: &Values) -> Result<(), Error> { self.0.borrow_mut().apply(changes, before) }
+    }
+    let calls = Cell::new(0);
+    let engine = shared.borrow().engine();
+    engine.run(&remote, &mut Shared(&shared), &|| {
+        calls.set(calls.get() + 1);
+        if calls.get() == 2 {
+            let mut a = shared.borrow_mut();
+            for size in [16, 14] { a.set("size", json!(size)); a.notice(); }
+        }
+        true
+    }).unwrap();
+    assert!(calls.get() >= 2);
+    let mut a = shared.into_inner();
+    assert_eq!(a.get("size"), json!(14));
+    a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    assert_eq!((a.get("size"), b.get("size")), (json!(14), json!(14)));
+}
+
 /// All settings are in one file, so its time isn't enough. What matters is that each change is
 /// written down when it's made, even while a sync is waiting for the network.
 #[test]

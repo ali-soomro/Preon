@@ -495,7 +495,7 @@ impl Sync {
 
         let latest_times: Times = latest.iter().map(|(key, record)| (key.clone(), record.time)).collect();
         let wanted: Values = latest.into_iter().map(|(key, record)| (key, record.value)).collect();
-        let incoming: Values = wanted
+        let mut incoming: Values = wanted
             .iter()
             .filter(|(key, value)| local.get(*key).unwrap_or(&Value::Null) != *value)
             .map(|(key, value)| (key.clone(), value.clone()))
@@ -503,13 +503,14 @@ impl Sync {
         let mut after = local.clone();
         if !incoming.is_empty() {
             check()?;
+            // Nobody may mistake these for changes of yours, nor what you've changed meanwhile for
+            // one of these. That stays, also if you've changed it back, and is sent next time.
+            let turn = self.journal_turn()?;
+            let (_, _, now) = self.write_down(&turn, store, &Values::new())?;
+            incoming.retain(|key, _| now.get(key) == changed.get(key));
             memory.arriving = incoming.clone();
             memory.arriving_times = incoming.keys().map(|key| (key.clone(), latest_times[key])).collect();
             memory.write(&self.memory_file())?;
-            // Nobody may mistake these for changes of yours, nor what you've changed meanwhile for
-            // one of these.
-            let turn = self.journal_turn()?;
-            self.write_down(&turn, store, &Values::new())?;
             store.apply(&incoming, &local)?;
             after = self.write_down(&turn, store, &incoming)?.0;
         }
