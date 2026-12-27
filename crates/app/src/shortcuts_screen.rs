@@ -1,14 +1,17 @@
 //! The keyboard shortcuts screen: every command, its keys, and a way to change them.
 
 use crate::{
-    keymap::{self, Change, Command, Shortcut},
+    files::Stamp,
+    keymap::{self, Binding, Change, Command, Shortcut},
     look::look,
     paint::*,
+    settings_screen::{note_save, notice},
+    synced::Shared,
     workspace::*,
 };
 use editor_core::Document;
 use gpui::{Context, Keystroke, MouseButton, ScrollHandle, Window, div, prelude::*, px, rgb};
-use std::time::{Duration, Instant};
+use std::{path::Path, time::{Duration, Instant, SystemTime}};
 
 pub(crate) struct Shortcuts {
     pub(crate) search: Document,
@@ -111,10 +114,12 @@ impl Workspace {
         self.marked = None;
     }
 
-    pub(crate) fn refresh_shortcuts(&mut self) {
+    /// Uses these changes of yours to the shortcuts.
+    pub(crate) fn apply_shortcuts(&mut self, user: Vec<Binding>, cx: &mut Context<Self>) {
         if let Some(screen) = &mut self.shortcuts {
-            screen.all = keymap::shortcuts();
+            screen.all = keymap::shortcuts_with(user.clone());
         }
+        keymap::apply(user, cx);
     }
 
     /// The titles and keys on the screen, for tests.
@@ -177,6 +182,10 @@ impl Workspace {
         let Some(screen) = &mut self.shortcuts else { return };
         let Some(recording) = &mut screen.recording else { return };
         cx.notify();
+        if !keymap::can_be_recorded(key) {
+            screen.problem = "That key can't be used in a shortcut on this keyboard. Try another one.".into();
+            return;
+        }
         let Some(key) = keymap::pressed(key) else { return };
         screen.problem.clear();
         match key.as_str() {
@@ -207,7 +216,8 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn change_shortcut(&mut self, change: Change, cx: &mut Context<Self>) {
+    pub fn change_shortcut(&mut self, change: Change, cx: &mut Context<Self>) {
+        let asked = SystemTime::now();
         let file = std::fs::canonicalize(keymap::user_file()).unwrap_or(keymap::user_file());
         let open = self.tabs.iter().position(|tab| tab.path.as_ref() == Some(&file));
         let unsaved = open.is_some_and(|index| self.tabs[index].document.is_modified() || self.tabs[index].saving.is_some());
@@ -227,31 +237,50 @@ impl Workspace {
         }
         // One at a time, because each change starts from what the last one wrote.
         self.changing_shortcut = true;
-        let saving = cx.background_spawn(async move { keymap::save_change(&change) });
+        let synced = self.is_synced();
+        let saving = cx.background_spawn(async move {
+            let notes = |before: &str, text: &str| if synced { note_save(&Shared::Shortcuts, asked, before, text) } else { vec![] };
+            let (text, stamp, notes) = keymap::save_change(&change, notes)?;
+            notes.into_iter().for_each(editor_sync::Change::made);
+            Ok((text, stamp))
+        });
+        let version = self.config_version;
         cx.spawn(async move |this, cx| {
             let result = saving.await;
-            this.update(cx, |this, cx| {
-                this.changing_shortcut = false;
-                let problem = match result {
-                    Ok((text, stamp)) => {
-                        // If you started editing the file meanwhile, saving it will ask what to keep.
-                        let open = this.tabs.iter().position(|tab| tab.path.as_ref() == Some(&file));
-                        if let Some(index) = open.filter(|index| !this.tabs[*index].document.is_modified()) {
-                            this.show_new_contents(index, &text, stamp);
-                        }
-                        keymap::load(cx).into_iter().next().unwrap_or_default()
-                    }
-                    Err(problem) => problem,
-                };
-                this.refresh_shortcuts();
-                if let Some(screen) = &mut this.shortcuts {
-                    screen.problem = problem;
-                }
-                cx.notify();
-            })
-            .ok();
+            this.update(cx, |this, cx| this.shortcut_saved(&file, result, version, cx)).ok();
+            if synced {
+                cx.background_spawn(async { notice() }).await;
+            }
         })
         .detach();
+    }
+
+    /// `version` is that of the settings when this began.
+    pub(crate) fn shortcut_saved(&mut self, file: &Path, result: Result<(String, Stamp), String>, version: u64, cx: &mut Context<Self>) {
+        self.changing_shortcut = false;
+        let problem = match result {
+            // Something newer has been applied since, so this may be out of date.
+            Ok(_) if version != self.config_version => {
+                self.config_outdated = true;
+                String::new()
+            }
+            Ok((text, stamp)) => {
+                // If you started editing the file meanwhile, saving it will ask what to keep.
+                let open = self.tabs.iter().position(|tab| tab.path.as_deref() == Some(file));
+                if let Some(index) = open.filter(|index| !self.tabs[*index].document.is_modified()) {
+                    self.show_new_contents(index, &text, stamp);
+                }
+                let (user, problems) = keymap::parse_user(&text);
+                self.config_version += 1;
+                self.apply_shortcuts(user, cx);
+                problems.into_iter().next().unwrap_or_default()
+            }
+            Err(problem) => problem,
+        };
+        if let Some(screen) = &mut self.shortcuts {
+            screen.problem = problem;
+        }
+        cx.notify();
     }
 
     pub(crate) fn render_shortcuts(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {

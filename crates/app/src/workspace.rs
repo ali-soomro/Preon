@@ -9,8 +9,9 @@ use crate::{
     problems::ProblemsScreen,
     search::{MAX_MATCHES, Matches, Search},
     session::{SavedTab, Session, Store},
-    settings_screen::{SettingsScreen, SyncStatus},
+    settings_screen::{SettingsScreen, SyncStatus, keep_notes, note_save, notice},
     shortcuts_screen::Shortcuts,
+    synced::SharedFiles,
     tests_panel::Tests,
 };
 use editor_core::{Change, Document, Edit, Indent as Indentation, Motion, Position, Selection};
@@ -33,6 +34,20 @@ use std::{
 
 /// Language servers get slow and use a lot of memory above this size.
 const MAX_SERVER_BYTES: usize = 20_000_000;
+
+/// Closing the window, also by quitting with a key, ends this before the editor says it's quitting.
+struct KeepsNotes;
+
+impl Drop for KeepsNotes {
+    fn drop(&mut self) {
+        keep_notes();
+    }
+}
+
+/// Which screen the window is on. It stays the same when the computer restarts.
+fn screen_of(window: &Window, cx: &App) -> Option<String> {
+    Some(window.display(cx)?.uuid().ok()?.to_string())
+}
 
 /// The name touching `at`, by the rules of the languages. They allow more than what counts as a
 /// word, such as separate accents.
@@ -114,8 +129,9 @@ pub struct Tab {
     close_when_saved: bool,
     /// You made this empty file or typed in it, so it's more than a stand-in for no files.
     wanted: bool,
-    /// Asked to save while a save was running. Only one runs at a time.
-    save_again: bool,
+    /// When you asked to save while a save was running, and the version of the text then. Only one
+    /// runs at a time.
+    save_again: Option<(SystemTime, u64)>,
 }
 
 impl Tab {
@@ -275,6 +291,13 @@ pub struct Workspace {
     /// Unsaved text can't be kept right now, for example because the disk is full.
     pub(crate) session_problem: bool,
     pub(crate) window_bounds: Option<[f32; 4]>,
+    pub(crate) window_screen: Option<String>,
+    /// Goes up when the settings are applied, so that nothing older is applied later.
+    pub(crate) config_version: u64,
+    pub(crate) shared_files: SharedFiles,
+    _keeps_notes: KeepsNotes,
+    /// What's applied may not be the latest, so `watch_config` has to read it again.
+    pub(crate) config_outdated: bool,
     /// The folder you chose to work in.
     pub(crate) folder: Option<PathBuf>,
     pub(crate) recent: Vec<PathBuf>,
@@ -303,9 +326,11 @@ impl Workspace {
         })
         .detach();
 
+        cx.observe_window_display(window, |this, window, cx| this.window_screen = screen_of(window, cx)).detach();
         // Whatever is still running for you ends with the editor.
         cx.on_app_quit(|this, _| {
             this.end_tests();
+            keep_notes();
             async {}
         })
         .detach();
@@ -386,6 +411,11 @@ impl Workspace {
             arriving: vec![],
             session_problem: false,
             window_bounds: None,
+            window_screen: screen_of(window, cx),
+            config_version: 0,
+            shared_files: SharedFiles::default(),
+            _keeps_notes: KeepsNotes,
+            config_outdated: false,
             folder: None,
             recent: vec![],
             folders: vec![],
@@ -491,7 +521,7 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let (session, problem) = reading.await;
             let started = this.update_in(cx, |this, window, cx| {
-                let Session { tabs, active, folder, recent, folders, window: _ } = session;
+                let Session { tabs, active, folder, recent, folders, window: _, screen: _ } = session;
                 let mut active_id = None;
                 for (index, tab) in tabs.into_iter().enumerate() {
                     // Unsaved text first. It's on this computer, so that's quick.
@@ -651,6 +681,7 @@ impl Workspace {
             recent: self.recent.clone(),
             folders: self.folders.clone(),
             window: self.window_bounds,
+            screen: self.window_screen.clone(),
         };
         (session, versions, self.snapshots)
     }
@@ -726,7 +757,7 @@ impl Workspace {
             saving: None,
             close_when_saved: false,
             wanted: false,
-            save_again: false,
+            save_again: None,
         };
         // A file replaces the empty tab the window started with.
         if self.is_blank() && tab.path.is_some() {
@@ -864,17 +895,22 @@ impl Workspace {
     }
 
     pub(crate) fn save(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_from(index, SystemTime::now(), window, cx);
+    }
+
+    /// `asked` is when you asked for it. Everything from here on can take a while.
+    fn save_from(&mut self, index: usize, asked: SystemTime, window: &mut Window, cx: &mut Context<Self>) {
         let tab = &self.tabs[index];
         let Some(path) = tab.path.clone() else {
             return self.save_as(index, window, cx);
         };
         if tab.saving.is_some() {
-            self.tabs[index].save_again = true;
+            self.tabs[index].save_again = Some((asked, tab.document.version()));
             return;
         }
         let found = files::stamp(&path);
         if found == tab.disk {
-            return self.write(index, path, found, window, cx);
+            return self.write(index, path, found, asked, window, cx);
         }
         let id = tab.id;
         let answer = window.prompt(
@@ -886,6 +922,7 @@ impl Workspace {
         );
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
+            let asked = SystemTime::now();
             if answer != Ok(0) {
                 this.update(cx, |this, _| this.tests.after_saving = None).ok();
             }
@@ -893,7 +930,7 @@ impl Workspace {
                 this.update_in(cx, |this, window, cx| {
                     if let Some(index) = this.index_of(id) {
                         // `found` is the version you agreed to replace.
-                        this.write(index, path, found, window, cx);
+                        this.write(index, path, found, asked, window, cx);
                     }
                 })
                 .ok();
@@ -911,10 +948,11 @@ impl Workspace {
         let choice = cx.prompt_for_new_path(&folder, Some(&tab.name()));
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(path))) = choice.await {
+                let asked = SystemTime::now();
                 this.update_in(cx, |this, window, cx| {
                     if let Some(index) = this.index_of(id) {
                         let found = files::stamp(&path);
-                        this.write(index, path, found, window, cx);
+                        this.write(index, path, found, asked, window, cx);
                     }
                 })
                 .ok();
@@ -923,7 +961,7 @@ impl Workspace {
         .detach();
     }
 
-    fn write(&mut self, index: usize, path: PathBuf, replaces: Option<Stamp>, window: &mut Window, cx: &mut Context<Self>) {
+    fn write(&mut self, index: usize, path: PathBuf, replaces: Option<Stamp>, asked: SystemTime, window: &mut Window, cx: &mut Context<Self>) {
         // The file itself may not exist yet, but its folder does. This also sees through links.
         let path = std::fs::canonicalize(&path).unwrap_or_else(|_| {
             let folder = path.parent().and_then(|folder| std::fs::canonicalize(folder).ok());
@@ -942,12 +980,24 @@ impl Workspace {
         }
         tab.saving = Some(path.clone());
         let (id, state, text) = (tab.id, tab.document.begin_save(), tab.document.snapshot());
+        // Of the synced settings, each save counts, also if the next one takes it back.
+        let shared = self.shared_files.get(&path).filter(|_| self.is_synced());
         let writing = cx.background_spawn({
             let path = path.clone();
-            async move { files::write(&path, replaces, text.chunks()) }
+            let shared = shared.clone();
+            async move {
+                let notes = shared.map(|shared| note_save(&shared, asked, &files::read_config(&path).unwrap_or_default(), &text.to_string()));
+                let saved = files::write(&path, replaces, text.chunks())?;
+                notes.into_iter().flatten().for_each(editor_sync::Change::made);
+                Ok::<_, std::io::Error>(saved)
+            }
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = writing.await;
+            if shared.is_some() {
+                // Can wait for a sync, so nothing waits for it.
+                cx.background_spawn(async { notice() }).detach();
+            }
             this.update_in(cx, |this, window, cx| {
                 let Some(index) = this.index_of(id) else { return };
                 this.tabs[index].saving = None;
@@ -967,12 +1017,14 @@ impl Workspace {
                             client.did_save(path);
                         }
                         this.message = format!("Saved {}", this.tabs[index].name());
-                        if std::mem::take(&mut this.tabs[index].save_again) && this.tabs[index].document.is_modified() {
-                            this.save(index, window, cx);
+                        if let Some((asked, version)) = this.tabs[index].save_again.take().filter(|_| this.tabs[index].document.is_modified()) {
+                            // What you've typed since is saved too.
+                            let asked = if this.tabs[index].document.version() == version { asked } else { SystemTime::now() };
+                            this.save_from(index, asked, window, cx);
                         }
                     }
                     Err(error) => {
-                        this.tabs[index].save_again = false;
+                        this.tabs[index].save_again = None;
                         this.tests.after_saving = None;
                         this.message = format!("Couldn't save: {error}");
                     }
@@ -2696,6 +2748,29 @@ mod tests {
             w.replace_and_mark_text_in_range(None, "", None, window, cx);
             assert_eq!((w.text(), w.marked.clone(), w.tab().document.selections().len()), ("éá éá éá".into(), None, 3));
         });
+    }
+
+    #[gpui::test]
+    fn a_late_shortcut_never_replaces_newer_settings(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "");
+        let file = std::env::temp_dir().join(format!("editor-late-{}", std::process::id()));
+        std::fs::write(&file, "").unwrap();
+        let saved = |keys: &str| Ok((format!("[{{ \"keys\": \"{keys}\", \"command\": \"edit.undo\" }}]"), files::stamp(&file).unwrap()));
+        workspace.update(cx, |w, cx| {
+            w.shortcut_saved(&file, saved("f8"), w.config_version, cx);
+            assert!(!w.config_outdated);
+            let started = w.config_version;
+            // Meanwhile, something else was applied.
+            w.shortcut_saved(&file, saved("f9"), w.config_version, cx);
+            w.shortcut_saved(&file, saved("f7"), started, cx);
+            assert!(w.config_outdated);
+        });
+        let undo = |cx: &mut VisualTestContext, keys: &str| cx.update(|_, cx| {
+            let keys = gpui::Keystroke::parse(String::leak(keys.to_string())).unwrap();
+            cx.key_bindings().borrow().all_bindings_for_input(&[keys]).iter().any(|binding| binding.action().partial_eq(&Run(Command::Undo)))
+        });
+        assert_eq!(["f7", "f8", "f9"].map(|keys| undo(cx, keys)), [false, false, true]);
+        std::fs::remove_file(file).unwrap();
     }
 
     #[gpui::test]

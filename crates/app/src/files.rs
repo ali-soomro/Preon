@@ -3,13 +3,14 @@
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
-    io::{self, Write},
+    io::{self, Read, Seek, Write},
     os::unix::fs::MetadataExt,
     path::Path,
     time::{Duration, SystemTime},
 };
 
-/// Identifies a version of a file on disk, to notice when another program changes it.
+/// Identifies a version of a file on disk, to notice when another program changes it. A program
+/// that keeps the length and sets the time back on purpose isn't noticed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {
     modified: Option<SystemTime>,
@@ -19,7 +20,7 @@ pub struct Stamp {
 }
 
 impl Stamp {
-    fn of(metadata: &fs::Metadata) -> Self {
+    pub fn of(metadata: &fs::Metadata) -> Self {
         Stamp { modified: metadata.modified().ok(), length: metadata.len(), inode: metadata.ino() }
     }
 
@@ -53,6 +54,36 @@ pub fn read(path: &Path) -> io::Result<(String, Option<Stamp>)> {
     Ok((text, stamp))
 }
 
+/// Reads a file from the settings folder. Anything but an ordinary file, such as a pipe, could
+/// wait forever.
+pub fn read_config(path: &Path) -> io::Result<String> {
+    Ok(read_config_with_time(path)?.0)
+}
+
+/// Also when this text was written. If the file is replaced meanwhile, both are of the old one.
+pub fn read_config_with_time(path: &Path) -> io::Result<(String, Option<SystemTime>)> {
+    if !fs::metadata(path)?.is_file() {
+        return Err(io::Error::other("it isn't a file"));
+    }
+    read_settled(File::open(path)?, || ())
+}
+
+/// The text and the time have to belong together, but another program can write in the file
+/// between the two. Then it's read again. `meanwhile` is for tests.
+fn read_settled(mut file: File, mut meanwhile: impl FnMut()) -> io::Result<(String, Option<SystemTime>)> {
+    for _ in 0..10 {
+        let before = Stamp::of(&file.metadata()?);
+        let mut text = String::new();
+        file.rewind()?;
+        file.read_to_string(&mut text)?;
+        meanwhile();
+        if Stamp::of(&file.metadata()?) == before {
+            return Ok((text, before.modified));
+        }
+    }
+    Err(io::Error::other("another program keeps changing it"))
+}
+
 /// Writes a new file next to the old one, then swaps it in. A crash at any point leaves
 /// either the complete old file or the complete new one.
 ///
@@ -77,12 +108,18 @@ pub fn write<'a>(path: &Path, expected: Option<Stamp>, parts: impl Iterator<Item
         }
         if let Some(existing) = &existing {
             file.set_permissions(existing.permissions())?;
+            keep_extras(&target, &file);
         }
         file.sync_all()?;
         // Taken before the swap, so a later change by another program can't be mistaken for ours.
         let written = Stamp::of(&file.metadata()?);
         ours = Some(written);
-        replace(&temporary, &target, expected)?;
+        replace(&temporary, &target, expected).inspect_err(|_| {
+            // Who may use the old file was copied too, and that can forbid removing ours.
+            if stamp(&temporary) == ours {
+                allow_removing(&file);
+            }
+        })?;
         Ok(written)
     })();
     if result.is_ok() {
@@ -131,7 +168,8 @@ fn replace(new: &Path, target: &Path, expected: Option<Stamp>) -> io::Result<()>
             Err(conflict())
         }
         Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists) => Err(conflict()),
-        // Some drives, such as network ones, can't swap. Check just before replacing instead.
+        // Some drives, such as network ones and USB sticks for Windows, can't swap. Check just
+        // before replacing instead. That leaves a moment in which another program could save.
         Err(error) if error.kind() == io::ErrorKind::Unsupported => {
             if stamp(target) != expected {
                 return Err(conflict());
@@ -156,6 +194,48 @@ fn put_back(held: &Path, target: &Path, mut placed: Option<Stamp>) -> io::Result
     }
     Ok(())
 }
+
+/// Copies what else belongs to a file, such as its tags in the Finder and who may use it. Not
+/// every drive has these, and the text matters more.
+#[cfg(target_os = "macos")]
+fn keep_extras(from: &Path, to: &File) {
+    use std::{ffi::{c_int, c_void}, os::fd::AsRawFd};
+    const ACCESS: u32 = 1;
+    const ATTRIBUTES: u32 = 4;
+    unsafe extern "C" {
+        fn fcopyfile(from: c_int, to: c_int, state: *mut c_void, flags: u32) -> c_int;
+    }
+    let Ok(from) = File::open(from) else { return };
+    for flags in [ATTRIBUTES, ACCESS] {
+        // SAFETY: both files stay open during the call, and it needs no state.
+        unsafe { fcopyfile(from.as_raw_fd(), to.as_raw_fd(), std::ptr::null_mut(), flags) };
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn keep_extras(_: &Path, _: &File) {}
+
+/// Takes the access list off a file of our own.
+#[cfg(target_os = "macos")]
+fn allow_removing(file: &File) {
+    use std::{ffi::{c_int, c_void}, os::fd::AsRawFd};
+    unsafe extern "C" {
+        fn acl_init(count: c_int) -> *mut c_void;
+        fn acl_set_fd(file: c_int, list: *mut c_void) -> c_int;
+        fn acl_free(list: *mut c_void) -> c_int;
+    }
+    // SAFETY: the list is made and freed here, and the file stays open during the call.
+    unsafe {
+        let list = acl_init(0);
+        if !list.is_null() {
+            acl_set_fd(file.as_raw_fd(), list);
+            acl_free(list);
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn allow_removing(_: &File) {}
 
 /// Swaps two files in one step, or moves `new` to `target` if nothing is there.
 #[cfg(target_os = "macos")]
@@ -201,6 +281,61 @@ mod tests {
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
         assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o750);
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 2, "a temporary file was left behind");
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn saving_keeps_tags_and_access() {
+        use std::process::Command;
+        let folder = folder("extras");
+        let path = folder.join("a.txt");
+        fs::write(&path, "old").unwrap();
+        let run = |program: &str, args: &[&str]| {
+            let output = Command::new(program).args(args).arg(&path).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        run("/usr/bin/xattr", &["-w", "com.apple.metadata:_kMDItemUserTags", "red"]);
+        run("/bin/chmod", &["+a", "everyone deny execute"]);
+        let written = write(&path, stamp(&path), ["new"].into_iter()).unwrap();
+        assert_eq!((fs::read_to_string(&path).unwrap(), stamp(&path)), ("new".into(), Some(written)));
+        assert_eq!(run("/usr/bin/xattr", &["-p", "com.apple.metadata:_kMDItemUserTags"]).trim(), "red");
+        assert!(run("/bin/ls", &["-le"]).contains("deny execute"));
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_save_that_isnt_allowed_leaves_nothing_behind() {
+        let folder = folder("denied");
+        let path = folder.join("a.txt");
+        let chmod = |args: &[&str]| assert!(std::process::Command::new("/bin/chmod").args(args).arg(&path).status().unwrap().success());
+        for list in ["everyone deny delete", "everyone deny write,delete,append,writeattr,writeextattr,chown"] {
+            fs::write(&path, "old").unwrap();
+            chmod(&["+a", list]);
+            for _ in 0..2 { assert!(write(&path, stamp(&path), ["new"].into_iter()).is_err()); }
+            assert_eq!((fs::read_to_string(&path).unwrap().as_str(), fs::read_dir(&folder).unwrap().count()), ("old", 1), "{list}");
+            chmod(&["-N"]);
+        }
+    }
+
+    #[test]
+    fn text_and_time_belong_together() {
+        let path = folder("settled").join("a.json");
+        let write_at = |text: &str, seconds: u64| {
+            // In place, so it stays the same file.
+            fs::write(&path, text).unwrap();
+            File::options().write(true).open(&path).unwrap().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)).unwrap();
+        };
+        write_at("old", 1000);
+        let mut times = 0;
+        let found = read_settled(File::open(&path).unwrap(), || {
+            times += 1;
+            if times <= 2 { write_at(["new", "newer"][times - 1], 1000 + times as u64); }
+        });
+        assert_eq!(found.unwrap(), ("newer".into(), Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1002))));
+        assert_eq!(times, 3);
+        assert!(read_settled(File::open(&path).unwrap(), || { times += 1; write_at("again", 1000 + times as u64); }).is_err());
     }
 
     #[test]

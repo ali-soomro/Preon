@@ -1,22 +1,22 @@
 //! The settings screen, and running sync in the background.
 
 use crate::{
-    files, keymap::{self, Command, Run},
+    files::{self, Stamp}, keymap::{self, Command, Run},
     languages,
     look::{self, Layer, look},
     paint::*,
-    synced::SettingsFolder,
+    synced::{SettingsFolder, Shared, SharedFiles, setting_key},
     workspace::*,
 };
 use editor_core::Document;
-use editor_sync::{Error, Remote, Report, Sync, TURNED_OFF, github};
+use editor_sync::{Change, Error, Remote, Report, Sync, TURNED_OFF, github};
 use gpui::{Context, MouseButton, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, atomic::{AtomicBool, Ordering}},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 pub(crate) struct SettingsScreen {
@@ -58,6 +58,41 @@ pub fn data_folder() -> PathBuf {
     })
 }
 
+/// The files of tabs with nothing unsaved, and the version that each shows.
+type SavedTabs = Vec<(PathBuf, Option<Stamp>)>;
+
+/// Everything in the settings folder. Reading it can take a while, for example if it's kept on
+/// another computer.
+struct Config {
+    shortcuts: Vec<keymap::Binding>,
+    look: look::Loaded,
+    themes: Vec<String>,
+    shared: SharedFiles,
+    /// Files from the folder that are open and have changed: the version shown, and what's new.
+    tabs: Vec<(PathBuf, Option<Stamp>, String, Stamp)>,
+    problems: Vec<String>,
+}
+
+impl Config {
+    fn read(tabs: SavedTabs) -> Self {
+        let (shortcuts, mut problems) = keymap::read();
+        let mut look = look::read();
+        problems.append(&mut look.problems);
+        let folder = std::fs::canonicalize(keymap::folder()).unwrap_or(keymap::folder());
+        let changed = tabs.into_iter().filter(|(path, shown)| path.starts_with(&folder) && files::stamp(path) != *shown);
+        let tabs = changed.filter_map(|(path, shown)| {
+            let (text, disk) = files::read(&path).ok()?;
+            Some((path, shown, text, disk?))
+        });
+        Config { shortcuts, look, themes: theme_names(), shared: SharedFiles::find(), tabs: tabs.collect(), problems }
+    }
+}
+
+fn theme_names() -> Vec<String> {
+    let own = look::theme_files().unwrap_or_default().into_iter().map(|(name, _)| name);
+    look::BUILT_IN.iter().map(|name| name.to_string()).chain(own).collect()
+}
+
 fn remote_file() -> PathBuf {
     data_folder().join("sync-with.json")
 }
@@ -84,16 +119,40 @@ fn save_remote(remote: Option<&Remote>) -> Result<(), String> {
     }
 }
 
+fn engine() -> Sync {
+    // The name appears in the repository's history, so it says no more than it needs to.
+    let kind = if cfg!(target_os = "macos") { "a Mac" } else if cfg!(windows) { "a Windows PC" } else { "a Linux PC" };
+    Sync::new(data_folder().join("sync"), kind)
+}
+
+/// Writes down when you changed a setting, also while a sync is running. With a mistake in a file,
+/// it waits until that's fixed.
+pub(crate) fn notice() {
+    let _ = engine().notice(&mut SettingsFolder::default());
+}
+
+/// Changes to the settings that couldn't be written down yet are kept when the editor quits.
+pub(crate) fn keep_notes() {
+    engine().keep_notes();
+}
+
+/// Notes for what saving one of these files is about to change. It never waits. `asked` is when
+/// you asked for it, before anything was read.
+pub(crate) fn note_save(shared: &Shared, asked: SystemTime, before: &str, after: &str) -> Vec<Change> {
+    shared.changes(before, after).into_iter().map(|(name, value)| engine().note(&name, value, asked)).collect()
+}
+
 /// `new` is for a repository you've just chosen, which isn't remembered until it works.
 fn sync(remote: &Remote, new: bool, cancelled: &AtomicBool) -> Result<Report, Error> {
+    let engine = engine();
+    // First, so that a change made without a connection keeps the time you made it.
+    engine.notice(&mut SettingsFolder::default())?;
     github::check_private(remote)?;
     // Any window can turn it off, and that has to count for all of them.
     let allowed = || {
         !cancelled.load(Ordering::Relaxed) && (new || saved_remote().is_some_and(|saved| saved.address() == remote.address()))
     };
-    // The name appears in the repository's history, so it says no more than it needs to.
-    let kind = if cfg!(target_os = "macos") { "a Mac" } else if cfg!(windows) { "a Windows PC" } else { "a Linux PC" };
-    Sync::new(data_folder().join("sync"), kind).run(remote, &mut SettingsFolder, &allowed)
+    engine.run(remote, &mut SettingsFolder::default(), &allowed)
 }
 
 impl Workspace {
@@ -112,16 +171,11 @@ impl Workspace {
             });
         }
         self.front = Some(Page::Settings);
-        self.refresh_settings();
-    }
-
-    fn refresh_settings(&mut self) {
         if let Some(screen) = &mut self.settings {
-            screen.values = look::current_values();
-            let own = look::theme_files().unwrap_or_default().into_iter().map(|(name, _)| name);
-            screen.themes = look::BUILT_IN.iter().map(|name| name.to_string()).chain(own).collect();
+            (screen.values, screen.themes) = (look::current_values(), theme_names());
         }
     }
+
 
     pub(crate) fn close_settings(&mut self) {
         self.settings = None;
@@ -156,14 +210,36 @@ impl Workspace {
     }
 
     fn change_setting(&mut self, name: &str, value: Option<Value>, layer: Layer, cx: &mut Context<Self>) -> Result<(), String> {
+        let asked = SystemTime::now();
         let file = look::settings_file(layer);
         let file = std::fs::canonicalize(&file).unwrap_or(file);
         if self.tabs.iter().any(|tab| tab.path.as_ref() == Some(&file) && (tab.document.is_modified() || tab.saving.is_some())) {
             return Err("That settings file is open with unsaved changes. Save or close it first.".into());
         }
-        look::change(name, value.as_ref(), layer)?;
-        self.reload_config(cx);
+        let synced = self.is_synced() && layer == Layer::Everywhere;
+        // Before the change, so that a sync can't see that without this.
+        let note = synced.then(|| engine().note(&setting_key(name), value.clone().unwrap_or_default(), asked));
+        let (text, stamp) = look::change(name, value.as_ref(), layer)?;
+        // It has nothing unsaved, or this wouldn't have got here.
+        if let Some(index) = self.tabs.iter().position(|tab| tab.path.as_ref() == Some(&file)) {
+            self.show_new_contents(index, &text, stamp);
+        }
+        if let Some(note) = note {
+            note.made();
+        }
+        // At once, so that what comes next starts from it. The rest is up to `watch_config`.
+        self.config_version += 1;
+        self.apply_look(look::read(), cx);
+        if synced {
+            cx.background_spawn(async { notice() }).detach();
+        }
+        cx.notify();
         Ok(())
+    }
+
+    /// For tests: what a click on the settings screen does.
+    pub fn set_shared_setting(&mut self, name: &str, value: Value, cx: &mut Context<Self>) -> Result<(), String> {
+        self.change_setting(name, Some(value), Layer::Everywhere, cx)
     }
 
     /// Makes text bigger or smaller, or with `None` goes back. Only on this computer, because
@@ -180,30 +256,40 @@ impl Workspace {
         };
     }
 
-    /// Applies the files in the settings folder again. Returns any problems found.
-    pub(crate) fn reload_config(&mut self, cx: &mut Context<Self>) -> Vec<String> {
-        let mut problems = keymap::load(cx);
-        problems.extend(look::load());
-        look::match_window(cx);
-        self.refresh_shortcuts();
-        self.refresh_settings();
-        // Files from the folder that are open in a tab, and have nothing unsaved, follow along.
-        let folder = std::fs::canonicalize(keymap::folder()).unwrap_or(keymap::folder());
-        for index in 0..self.tabs.len() {
-            let tab = &self.tabs[index];
-            let Some(path) = tab.path.as_ref().filter(|path| path.starts_with(&folder)) else { continue };
-            if tab.document.is_modified() || tab.saving.is_some() || files::stamp(path) == tab.disk {
-                continue;
-            }
-            if let Ok((text, Some(disk))) = files::read(path) {
+    fn saved_tabs(&self) -> SavedTabs {
+        let saved = self.tabs.iter().filter(|tab| !tab.document.is_modified() && tab.saving.is_none());
+        saved.filter_map(|tab| Some((tab.path.clone()?, tab.disk))).collect()
+    }
+
+    /// Returns any problems found.
+    fn apply_config(&mut self, config: Config, cx: &mut Context<Self>) -> Vec<String> {
+        self.config_version += 1;
+        self.apply_look(config.look, cx);
+        self.apply_shortcuts(config.shortcuts, cx);
+        self.shared_files = config.shared;
+        if let Some(screen) = &mut self.settings {
+            screen.themes = config.themes;
+        }
+        for (path, before, text, disk) in config.tabs {
+            // Not if you've changed or saved it since.
+            let same = |tab: &Tab| tab.path.as_ref() == Some(&path) && tab.disk == before && !tab.document.is_modified() && tab.saving.is_none();
+            if let Some(index) = self.tabs.iter().position(same) {
                 self.show_new_contents(index, &text, disk);
             }
+        }
+        cx.notify();
+        config.problems
+    }
+
+    fn apply_look(&mut self, found: look::Loaded, cx: &mut Context<Self>) {
+        look::apply(found.look);
+        look::match_window(cx);
+        if let Some(screen) = &mut self.settings {
+            screen.values = found.values;
         }
         for tab in &mut self.tabs {
             tab.reveal = true;
         }
-        cx.notify();
-        problems
     }
 
     /// Notices changes to the files in the settings folder, whoever makes them.
@@ -214,12 +300,23 @@ impl Workspace {
             files.into_iter().map(|path| (files::stamp(&path), path)).collect::<Vec<_>>()
         };
         cx.spawn(async move |this, cx| {
-            let mut last = cx.background_spawn(async move { stamps() }).await;
+            let (mut last, shared) = cx.background_spawn(async move { (stamps(), SharedFiles::find()) }).await;
+            this.update(cx, |this, _| this.shared_files = shared).ok();
             let mut remote = files::stamp(&remote_file());
             loop {
                 cx.background_executor().timer(Duration::from_millis(500)).await;
                 let now = cx.background_spawn(async move { stamps() }).await;
-                let changed = now != last;
+                let mut config = None;
+                if now != last {
+                    let Ok((version, tabs, synced)) = this.update(cx, |this, _| (this.config_version, this.saved_tabs(), this.is_synced())) else { break };
+                    let reading = cx.background_spawn(async move {
+                        if synced {
+                            notice();
+                        }
+                        Config::read(tabs)
+                    });
+                    config = Some((version, reading.await));
+                }
                 last = now;
                 let updated = this.update(cx, |this, cx| {
                     // Another window turned sync on or off.
@@ -229,12 +326,20 @@ impl Workspace {
                         this.follow_saved_remote();
                         cx.notify();
                     }
-                    if changed {
-                        let problems = this.reload_config(cx);
-                        this.message = "Settings updated".into();
-                        this.report_config_problems(problems);
+                    if let Some((version, config)) = config {
+                        if version == this.config_version {
+                            let problems = this.apply_config(config, cx);
+                            this.message = "Settings updated".into();
+                            this.report_config_problems(problems);
+                        } else {
+                            // You changed something while this was reading. Look again.
+                            last.clear();
+                        }
                         // Several quick changes are sent together.
                         this.sync_soon(Duration::from_secs(2));
+                    }
+                    if std::mem::take(&mut this.config_outdated) {
+                        last.clear();
                     }
                     if this.sync.due.is_some_and(|due| due <= Instant::now()) {
                         this.sync_now(cx);
@@ -249,6 +354,12 @@ impl Workspace {
     }
 
     // ---- Sync ----
+
+    /// Whether changes to the settings matter to a sync, also to the very first one. That can have
+    /// sent something before it failed, and sync can also be turned on again.
+    pub(crate) fn is_synced(&self) -> bool {
+        self.sync.remote.is_some() || self.sync.running || engine().has_tried()
+    }
 
     pub(crate) fn start_sync(&mut self) {
         self.sync.remote = saved_remote();
@@ -332,10 +443,9 @@ impl Workspace {
                             this.sync.remote = Some(remote);
                         }
                         if report.received > 0 {
-                            let problems = this.reload_config(cx);
+                            // They're applied as soon as `watch_config` sees them.
                             let count = report.received;
                             this.message = format!("Synced {count} {} from another computer", if count == 1 { "change" } else { "changes" });
-                            this.report_config_problems(problems);
                         }
                         this.sync_soon(EVERY);
                     }

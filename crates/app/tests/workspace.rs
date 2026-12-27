@@ -2,10 +2,36 @@
 
 use editor::{keymap::{self, Command, Run}, workspace::Workspace};
 use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
-use std::{fs, path::{Path, PathBuf}, sync::OnceLock, time::{Duration, Instant}};
+use std::{cell::RefCell, fs, path::{Path, PathBuf}, sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard}, time::{Duration, Instant}};
 
-/// Tests that change the keybindings file take turns.
-static KEYBINDINGS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// All tests share one folder with settings. One that changes the shortcuts there runs `alone`, or
+/// the others would suddenly have no ⌘D.
+static SETTINGS: RwLock<()> = RwLock::new(());
+
+enum Turn { Shared(#[allow(dead_code)] RwLockReadGuard<'static, ()>), Alone(#[allow(dead_code)] RwLockWriteGuard<'static, ()>) }
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // Also if the test has failed, so the others don't fail with it.
+        if let Turn::Alone(_) = self { remove_settings(); }
+    }
+}
+
+fn remove_settings() {
+    config();
+    let data = editor::settings_screen::data_folder();
+    let _ = (fs::remove_dir_all(data.join("sync")), fs::remove_file(data.join("sync-with.json")));
+    for name in ["keybindings.json", "settings.json", "this-machine.json"] { let _ = fs::remove_file(config().join(name)); }
+}
+
+thread_local! { static TURN: RefCell<Option<Turn>> = const { RefCell::new(None) }; }
+
+/// Until the end of the test, which has a thread of its own. Before `start`.
+fn alone() {
+    TURN.take();
+    TURN.set(Some(Turn::Alone(SETTINGS.write().unwrap_or_else(|poisoned| poisoned.into_inner()))));
+    remove_settings();
+}
 /// Tests that solve problems take turns, because they share one list of what is solved.
 static PROGRESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -31,6 +57,10 @@ fn folder(name: &str) -> PathBuf {
 
 fn start<'a>(cx: &'a mut TestAppContext, files: &[&Path]) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     config();
+    if !TURN.with_borrow(|turn| matches!(turn, Some(Turn::Alone(_)))) {
+        TURN.take();
+        TURN.set(Some(Turn::Shared(SETTINGS.read().unwrap_or_else(|poisoned| poisoned.into_inner()))));
+    }
     cx.executor().allow_parking();
     cx.update(|cx| { keymap::load(cx); });
     let (workspace, cx) = cx.add_window_view(Workspace::new);
@@ -127,7 +157,7 @@ fn unsaved_work_is_protected(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn keybindings_reload_when_the_file_changes(cx: &mut TestAppContext) {
-    let _turn = KEYBINDINGS.lock().unwrap();
+    alone();
     let (w, cx) = start(cx, &[]);
     cx.simulate_input("abc");
     fs::write(config().join("keybindings.json"), r#"[
@@ -150,6 +180,17 @@ fn keybindings_reload_when_the_file_changes(cx: &mut TestAppContext) {
     assert_eq!(w.read_with(cx, |w, _| w.selected()), [""]);
     cx.simulate_keystrokes("cmd-k cmd-9");
     assert_eq!(w.read_with(cx, |w, _| w.selected()), ["abc"]);
+    // Keyboards report shift with a letter outside A to Z as its capital.
+    for keys in ["cmd-shift-Ö", "cmd-shift-ö", "cmd-Ö"] {
+        fs::write(config().join("keybindings.json"), format!("[{{ \"keys\": \"{keys}\", \"command\": \"edit.undo\" }}]")).unwrap();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("cmd-ö");
+        assert_eq!(text(&w, cx), "abc", "{keys}");
+        cx.simulate_keystrokes("cmd-Ö");
+        assert_eq!(text(&w, cx), "", "{keys}");
+        cx.simulate_input("abc");
+    }
 }
 
 const CODE: &str = "struct Point { int width; int height; };\nint area(Point p) { return p.width * p.height; }\nint main() {\n    Point q;\n    \n    return area(q);\n}\n";
@@ -454,8 +495,7 @@ fn running_tests_with_one_key(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn changing_shortcuts_on_the_screen(cx: &mut TestAppContext) {
-    let _turn = KEYBINDINGS.lock().unwrap();
-    let _ = fs::remove_file(config().join("keybindings.json"));
+    alone();
     let (w, cx) = start(cx, &[]);
     cx.simulate_input("abc");
     cx.simulate_keystrokes("cmd-k cmd-s");
@@ -466,6 +506,11 @@ fn changing_shortcuts_on_the_screen(cx: &mut TestAppContext) {
     // Keys being recorded must not do anything: cmd-z would undo and "q" would be typed.
     cx.simulate_keystrokes("down enter");
     assert!(w.read_with(cx, |w, _| w.is_recording_shortcut()));
+    // What a Turkish keyboard sends for ⌃⇧ı can't be written down. Saving it as ⌃I would be another one.
+    let odd = gpui::Keystroke { modifiers: gpui::Modifiers { control: true, ..Default::default() }, key: "I".into(), key_char: None };
+    cx.update(|window, cx| window.dispatch_keystroke(odd, cx));
+    cx.simulate_keystrokes("enter");
+    assert!(w.read_with(cx, |w, _| w.is_recording_shortcut()) && !config().join("keybindings.json").exists());
     cx.simulate_keystrokes("q cmd-z backspace cmd-shift-9 enter");
     assert_eq!(text(&w, cx), "abc");
     assert_eq!(lines(&w, cx)[1].1, "⌘(");
@@ -484,11 +529,10 @@ fn changing_shortcuts_on_the_screen(cx: &mut TestAppContext) {
 #[gpui::test]
 fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     use editor::{look::{self, Layer, look}, synced::SettingsFolder};
-    use editor_sync::{Remote, Store, Sync, Values};
+    use editor_sync::{Remote, Store, Sync, Unknown, Values};
     use serde_json::json;
-    let _turn = KEYBINDINGS.lock().unwrap();
+    alone();
     let (w, cx) = start(cx, &[]);
-    for name in ["keybindings.json", "settings.json", "this-machine.json"] { let _ = fs::remove_file(config().join(name)); }
     let tick = |cx: &mut VisualTestContext| { cx.executor().advance_clock(Duration::from_secs(1)); cx.run_until_parked(); };
 
     // Settings apply as soon as the file is saved, and this machine's own ones win.
@@ -502,6 +546,18 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     assert_eq!(look().font_size, 14.);
     fs::write(config().join("settings.json"), "{\n  \"font_size\": 20 // big\n}\n").unwrap();
 
+    // Zooming changes a file that's open here at once.
+    w.update_in(cx, |w, window, cx| w.open(config().join("this-machine.json"), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-=");
+    assert!(text(&w, cx).contains("\"font_size\": 15") && !w.read_with(cx, |w, _| w.is_modified()), "{}", text(&w, cx));
+    cx.simulate_input(" ");
+    tick(cx);
+    cx.simulate_keystrokes("cmd-s");
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt() && !w.read_with(cx, |w, _| w.is_modified()));
+    cx.simulate_keystrokes("cmd-0 cmd-w");
+
     // Another machine has settings of its own.
     let folder = folder("two-machines");
     let git = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(&folder).args(args).status().unwrap().success());
@@ -509,8 +565,8 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     let remote = Remote::new(folder.join("server").to_str().unwrap(), None, std::env::var_os("PATH").unwrap()).unwrap();
     struct Other(Values);
     impl Store for Other {
-        fn read(&mut self) -> Result<(Values, Vec<String>), editor_sync::Error> { Ok((self.0.clone(), vec![])) }
-        fn apply(&mut self, changes: &Values, _: &Values) -> Result<(), editor_sync::Error> {
+        fn read(&mut self) -> Result<(Values, Vec<Unknown>), editor_sync::Error> { Ok((self.0.clone(), vec![])) }
+        fn apply(&mut self, changes: &Values, _: &Values, _: &dyn Fn(&str) -> bool) -> Result<(), editor_sync::Error> {
             for (name, value) in changes { if value.is_null() { self.0.remove(name); } else { self.0.insert(name.clone(), value.clone()); } }
             Ok(())
         }
@@ -521,8 +577,12 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
         ("keys/mac//cmd-d", json!(false)), ("keys/mac//cmd-7", json!("no.such")), ("themes/../../evil", json!("{}")),
         ("themes/Evil", json!("{}")), ("themes/odd", json!({ "text": 1 })),
         ("themes/sea", json!("{ \"colors\": { \"background\": \"#001122\" } }")),
+        ("themes/sand", json!("{ \"colors\": { \"background\": \"#112233\" } }")),
     ].into_iter().map(|(name, value)| (name.to_string(), value)).collect());
     other.run(&remote, &mut values, &|| true).unwrap();
+    // This one has another theme with the same name.
+    fs::create_dir_all(config().join("themes")).unwrap();
+    for name in ["Sea.json", "Sand.json"] { fs::write(config().join("themes").join(name), "{ \"colors\": { \"background\": \"#334455\" } } // mine").unwrap(); }
 
     w.update(cx, |w, cx| w.sync_with(remote.address().to_string(), cx));
     wait("the first sync", &w, cx, |w| !w.is_syncing());
@@ -531,7 +591,11 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     assert!(settings.contains("\"font_size\": 20") && settings.contains("// big") && settings.contains("\"line_height\": 2"), "{settings}");
     assert!(!settings.contains("unknown"));
     assert!(config().join("themes/Sea.json").is_file() && !config().join("evil.json").exists() && !config().join("../evil.json").exists());
+    let theme = |name: &str| fs::read_to_string(config().join("themes").join(name)).unwrap();
+    assert!(theme("Sea.json").contains("#001122") && theme("Sand.json").contains("#112233") && theme("Sand 2.json").contains("#334455"));
+    assert!(!config().join("themes/Sea 2.json").exists(), "one copy of the same theme is enough");
     // The new shortcut works at once.
+    tick(cx);
     cx.simulate_input("abc");
     cx.simulate_keystrokes("cmd-u");
     assert_eq!(text(&w, cx), "");
@@ -546,6 +610,162 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     other.run(&remote, &mut values, &|| true).unwrap();
     assert_eq!((&values.0["settings/theme"], &values.0["settings/font_size"], &values.0["settings/unknown"]), (&json!("Sea"), &json!(20), &json!(1)));
     assert!(!values.0.contains_key("settings/tab_size"));
+    assert!(values.0["themes/sand 2"].as_str().unwrap().contains("// mine"));
+
+    // Without a connection, a change still counts from when you made it.
+    let font_size = || SettingsFolder::default().read().unwrap().0["settings/font_size"].clone();
+    look::change("font_size", Some(&json!(30)), Layer::Everywhere).unwrap();
+    fs::rename(folder.join("server"), folder.join("away")).unwrap();
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the offline sync", &w, cx, |w| !w.is_syncing());
+    assert_eq!(font_size(), 30);
+    std::thread::sleep(Duration::from_millis(20));
+    fs::rename(folder.join("away"), folder.join("server")).unwrap();
+    values.0.insert("settings/font_size".into(), json!(25));
+    other.run(&remote, &mut values, &|| true).unwrap();
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the sync after that", &w, cx, |w| !w.is_syncing());
+    assert_eq!(font_size(), 25);
+
+    // Taking a change back is a change too, even if it's only a moment later.
+    std::thread::sleep(Duration::from_millis(20));
+    values.0.insert("settings/font_size".into(), json!(35));
+    other.run(&remote, &mut values, &|| true).unwrap();
+    w.update_in(cx, |w, window, cx| w.open(config().join("settings.json"), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-f");
+    cx.simulate_input("25");
+    cx.simulate_keystrokes("escape");
+    cx.simulate_input("16");
+    cx.simulate_keystrokes("cmd-s");
+    cx.run_until_parked();
+    assert_eq!(font_size(), 16);
+    cx.simulate_keystrokes("cmd-z cmd-z cmd-s");
+    cx.run_until_parked();
+    assert_eq!(font_size(), 25);
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the sync after taking it back", &w, cx, |w| !w.is_syncing());
+    assert_eq!(font_size(), 25);
+    // Also while another file has a mistake in it, which stops syncing.
+    let keys = config().join("keybindings.json");
+    let good = fs::read_to_string(&keys).unwrap();
+    fs::write(&keys, "[ oops").unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    values.0.insert("settings/font_size".into(), json!(36));
+    other.run(&remote, &mut values, &|| true).unwrap();
+    for (keystrokes, text) in [("cmd-shift-z cmd-shift-z cmd-s", "16"), ("cmd-z cmd-z cmd-s", "25")] {
+        cx.simulate_keystrokes(keystrokes);
+        cx.run_until_parked();
+        assert!(fs::read_to_string(config().join("settings.json")).unwrap().contains(text));
+    }
+    fs::write(&keys, good).unwrap();
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the sync after the mistake", &w, cx, |w| !w.is_syncing());
+    assert_eq!(font_size(), 25);
+    cx.simulate_keystrokes("cmd-w");
+
+    // And a shortcut that you remove and add again on its screen.
+    let f9 = |other: &Other| other.0.get("keys/mac//f9").cloned().unwrap_or_default();
+    let set = |w: &Entity<Workspace>, cx: &mut VisualTestContext, change| {
+        w.update(cx, |w, cx| w.change_shortcut(change, cx));
+        cx.run_until_parked();
+    };
+    let save = Command::named("file.save").unwrap();
+    set(&w, cx, keymap::Change::Set { command: save, old: None, keys: "f9".into() });
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the sync of a shortcut", &w, cx, |w| !w.is_syncing());
+    other.run(&remote, &mut values, &|| true).unwrap();
+    assert_eq!(f9(&values), json!("file.save"));
+    values.0.remove("keys/mac//f9");
+    other.run(&remote, &mut values, &|| true).unwrap();
+    let good = fs::read_to_string(config().join("settings.json")).unwrap();
+    // A mistake in another file, or in another entry of the same one.
+    fs::write(config().join("settings.json"), "{ oops").unwrap();
+    let keys = config().join("keybindings.json");
+    let mistake = "{ \"keys\": \"f8\", \"command\": \"no.such\" },";
+    fs::write(&keys, fs::read_to_string(&keys).unwrap().replacen("[\n", &format!("[\n{mistake}\n"), 1)).unwrap();
+    assert!(fs::read_to_string(&keys).unwrap().contains(mistake));
+    std::thread::sleep(Duration::from_millis(20));
+    let mine = keymap::shortcuts().into_iter().find(|shortcut| shortcut.keys == "f9").unwrap();
+    set(&w, cx, keymap::Change::Remove(mine));
+    set(&w, cx, keymap::Change::Set { command: save, old: None, keys: "f9".into() });
+    fs::write(config().join("settings.json"), good).unwrap();
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the paused sync of a shortcut", &w, cx, |w| !w.is_syncing());
+    assert!(w.read_with(cx, |w, _| w.sync_summary().contains("paused until keybindings.json is fixed")));
+    fs::write(&keys, fs::read_to_string(&keys).unwrap().replace(mistake, "")).unwrap();
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the sync of a shortcut that's back", &w, cx, |w| !w.is_syncing());
+    other.run(&remote, &mut values, &|| true).unwrap();
+    assert_eq!(f9(&values), json!("file.save"));
+
+    // The same on the settings screen, where changes can be faster than reading the files.
+    let screen = |w: &Entity<Workspace>, cx: &mut VisualTestContext, sizes: &[i64]| w.update(cx, |w, cx| for size in sizes { w.set_shared_setting("font_size", json!(size), cx).unwrap(); });
+    std::thread::sleep(Duration::from_millis(20));
+    values.0.insert("settings/font_size".into(), json!(40));
+    other.run(&remote, &mut values, &|| true).unwrap();
+    screen(&w, cx, &[17, 25]);
+    cx.run_until_parked();
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the sync after the settings screen", &w, cx, |w| !w.is_syncing());
+    assert_eq!(font_size(), 25);
+
+    // Saving anything else has nothing to do with it, even while a sync is busy.
+    let lock = fs::File::create(PathBuf::from(std::env::var_os("EDITOR_DATA_DIR").unwrap()).join("sync/changes.lock")).unwrap();
+    lock.lock().unwrap();
+    let data = folder.join("data.json");
+    fs::write(&data, "[1]").unwrap();
+    w.update_in(cx, |w, window, cx| w.open(data.clone(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_input(" ");
+    cx.simulate_keystrokes("cmd-s");
+    cx.run_until_parked();
+    assert_eq!((fs::read_to_string(&data).unwrap().as_str(), w.read_with(cx, |w, _| w.is_modified())), (" [1]", false));
+    cx.simulate_keystrokes("cmd-w");
+    lock.unlock().unwrap();
+
+    // A sync leaves everything alone that you're changing at that moment.
+    let before = SettingsFolder::default().read().unwrap().0;
+    let theirs = before["themes/sea"].as_str().unwrap().replace("#001122", "#221100");
+    let incoming: Values = [("settings/font_size", json!(33)), ("keys/mac//f9", json!("edit.undo")), ("themes/sea", json!(theirs)), ("themes/sand 2", json!(null))]
+        .into_iter().map(|(name, value)| (name.to_string(), value)).collect();
+    SettingsFolder::default().apply(&incoming, &before, &|name| incoming.contains_key(name)).unwrap();
+    assert_eq!(SettingsFolder::default().read().unwrap().0, before);
+    SettingsFolder::default().apply(&incoming, &before, &|_| false).unwrap();
+    let after = SettingsFolder::default().read().unwrap().0;
+    assert!(incoming.iter().all(|(name, value)| after.get(name).unwrap_or(&json!(null)) == value), "{after:?}");
+    let back = incoming.keys().map(|name| (name.clone(), before[name].clone())).collect();
+    SettingsFolder::default().apply(&back, &after, &|_| false).unwrap();
+    assert_eq!(SettingsFolder::default().read().unwrap().0, before);
+
+    // When something was changed is about the text that was read, not about what's there now.
+    let mut read = SettingsFolder::default();
+    let settings_text = fs::read_to_string(config().join("settings.json")).unwrap();
+    let names = ["settings/font_size", "keys/mac//f9", "themes/sea", "themes/gone"];
+    read.read().unwrap();
+    let times = names.map(|name| read.changed_at(name).unwrap());
+    std::thread::sleep(Duration::from_millis(20));
+    for name in ["settings.json", "keybindings.json", "themes/Sea.json", "themes/Sand.json"] {
+        let path = config().join(name);
+        fs::write(path.with_extension("tmp"), fs::read(&path).unwrap()).unwrap();
+        fs::rename(path.with_extension("tmp"), &path).unwrap();
+    }
+    assert_eq!(names.map(|name| read.changed_at(name).unwrap()), times);
+    read.read().unwrap();
+    assert!(names.into_iter().zip(times).all(|(name, time)| read.changed_at(name).unwrap() > time));
+    assert_eq!(fs::read_to_string(config().join("settings.json")).unwrap(), settings_text);
+
+    // A change that couldn't be saved isn't one.
+    values.0.insert("settings/font_size".into(), json!(41));
+    other.run(&remote, &mut values, &|| true).unwrap();
+    let settings_file = config().join("settings.json");
+    let mode = |mode: u32| fs::set_permissions(&settings_file, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    mode(0o444);
+    w.update(cx, |w, cx| w.set_shared_setting("font_size", json!(18), cx)).unwrap_err();
+    mode(0o644);
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the sync after a failed change", &w, cx, |w| !w.is_syncing());
+    assert_eq!(font_size(), 41);
 
     // A mistake in a file pauses sync, and removes nothing anywhere.
     fs::write(config().join("settings.json"), "{ \"font_size\": 20, oops").unwrap();
@@ -553,25 +773,259 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     wait("the paused sync", &w, cx, |w| !w.is_syncing());
     assert!(w.read_with(cx, |w, _| w.sync_summary().contains("paused until settings.json is fixed")));
     // The whole folder disappearing brings everything back.
-    for name in ["keybindings.json", "settings.json", "themes/Sea.json"] { fs::remove_file(config().join(name)).unwrap(); }
+    for name in ["keybindings.json", "settings.json", "themes/Sea.json", "themes/Sand.json", "themes/Sand 2.json"] { fs::remove_file(config().join(name)).unwrap(); }
     fs::remove_dir(config().join("themes")).unwrap();
     w.update(cx, |w, cx| w.sync_now(cx));
     wait("the restoring sync", &w, cx, |w| !w.is_syncing());
-    let (values, _) = SettingsFolder.read().unwrap();
-    assert_eq!((&values["settings/font_size"], &values["settings/theme"], &values["keys/mac//cmd-d"]), (&json!(20), &json!("Sea"), &json!(false)));
+    let (values, _) = SettingsFolder::default().read().unwrap();
+    assert_eq!((&values["settings/font_size"], &values["settings/theme"], &values["keys/mac//cmd-d"]), (&json!(41), &json!("Sea"), &json!(false)));
     assert!(values["themes/sea"].as_str().unwrap().contains("#001122"));
     assert!(!config().join("themes/Evil.json").exists() && !config().join("themes/Odd.json").exists());
     // Not being able to look in the folder must not look like having no themes.
     use std::os::unix::fs::PermissionsExt;
     let themes = config().join("themes");
     fs::set_permissions(&themes, fs::Permissions::from_mode(0o111)).unwrap();
-    let unreadable = SettingsFolder.read().is_err();
+    let unreadable = SettingsFolder::default().read().is_err();
     fs::set_permissions(&themes, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(unreadable);
 
     w.update(cx, |w, _| w.stop_sync());
     assert_eq!(w.read_with(cx, |w, _| w.sync_summary()), "Sync is off");
-    for name in ["keybindings.json", "settings.json", "this-machine.json"] { let _ = fs::remove_file(config().join(name)); }
+
+    // Something that can't be read, such as a pipe that nobody writes to, doesn't stop the window.
+    let settings = config().join("settings.json");
+    fs::remove_file(&settings).unwrap();
+    assert!(std::process::Command::new("/usr/bin/mkfifo").arg(&settings).status().unwrap().success());
+    tick(cx);
+    assert!(w.read_with(cx, |w, _| w.message().contains("it isn't a file")), "{}", w.read_with(cx, |w, _| w.message().to_string()));
+    cx.simulate_input("still here");
+    assert_eq!(text(&w, cx), "still here");
+
+    // Closing the window right after a change, which is also how quitting begins, keeps a note of it.
+    fs::remove_file(&settings).unwrap();
+    w.update(cx, |w, cx| w.sync_with(remote.address().to_string(), cx));
+    wait("the last sync", &w, cx, |w| !w.is_syncing());
+    let notes = || fs::read_dir(PathBuf::from(std::env::var_os("EDITOR_DATA_DIR").unwrap()).join("sync")).unwrap()
+        .filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().starts_with("notes-")).count();
+    assert_eq!(notes(), 0);
+    w.update(cx, |w, cx| w.set_shared_setting("font_size", json!(17), cx)).unwrap();
+    cx.update(|window, _| window.remove_window());
+    drop(w);
+    cx.cx.update(|_| ());
+    assert_eq!(notes(), 1);
+}
+
+/// When it was removed is only known from the folder, so that has to be from after it.
+#[gpui::test]
+fn a_theme_removed_while_reading_has_the_right_time(_: &mut TestAppContext) {
+    use editor::synced::read_themes;
+    alone();
+    let themes = config().join("themes");
+    let _ = fs::remove_dir_all(&themes);
+    assert!(read_themes(&mut || ()).unwrap().is_none());
+    fs::create_dir_all(&themes).unwrap();
+    for name in ["One", "Two"] { fs::write(themes.join(format!("{name}.json")), "{}").unwrap(); }
+    std::thread::sleep(Duration::from_millis(20));
+    let before = std::time::SystemTime::now();
+    let mut looks = 0;
+    let editor::synced::Themes { values, times, .. } = read_themes(&mut || {
+        looks += 1;
+        if looks == 1 { fs::remove_file(themes.join("Two.json")).unwrap(); }
+    }).unwrap().unwrap();
+    assert_eq!(values.keys().collect::<Vec<_>>(), ["themes/one"]);
+    assert!(times["themes/"] > before - Duration::from_millis(5) && times["themes/one"] < before && !times.contains_key("themes/two"));
+    // It never waits forever.
+    let mut i = 0;
+    assert!(read_themes(&mut || { i += 1; fs::write(themes.join(format!("more-{i}.txt")), "").unwrap(); }).is_err());
+    fs::remove_dir_all(&themes).unwrap();
+}
+
+/// Sync waits until a mistake is fixed, but what else you did in that file counts from when you did it.
+#[gpui::test]
+fn a_mistake_doesnt_make_other_changes_newer(_: &mut TestAppContext) {
+    use editor::synced::SettingsFolder;
+    use editor_sync::{Remote, Store, Sync, Unknown, Values};
+    use serde_json::json;
+    struct Other(Values);
+    impl Store for Other {
+        fn read(&mut self) -> Result<(Values, Vec<Unknown>), editor_sync::Error> { Ok((self.0.clone(), vec![])) }
+        fn apply(&mut self, changes: &Values, _: &Values, _: &dyn Fn(&str) -> bool) -> Result<(), editor_sync::Error> {
+            for (name, value) in changes { if value.is_null() { self.0.remove(name); } else { self.0.insert(name.clone(), value.clone()); } }
+            Ok(())
+        }
+    }
+    alone();
+    let themes = config().join("themes");
+    let key = |keys: &str, command: &str| format!("{{ \"keys\": \"{keys}\", \"command\": \"{command}\" }}");
+    let good = [
+        ("settings.json", "{ \"font_size\": 14, \"tab_size\": 4 }".to_string()),
+        ("keybindings.json", format!("[{}, {}]", key("cmd-7", "edit.undo"), key("cmd-8", "edit.undo"))),
+        ("themes/One.json", "{}".to_string()),
+        ("themes/Two.json", "{}".to_string()),
+    ];
+    let one = "{ \"colors\": { \"background\": \"#000001\" } }";
+    // In each, one good change and one mistake.
+    let mistakes = [
+        ("settings.json", "{ \"font_size\": 16, \"tab_size\": 0 }".to_string(), "settings/font_size", json!(20)),
+        ("keybindings.json", format!("[{}, {}]", key("cmd-7", "edit.redo"), key("cmd-8", "no such")), "keys/mac//cmd-7", json!("edit.copy")),
+        // The mistake is in F1, and F10 was removed.
+        ("keybindings.json", format!("[{}, {}]", key("cmd-7", "edit.undo"), key("f1", "no such")), "keys/mac//f10", json!("edit.copy")),
+        // The same with one that ends like the start of a name.
+        ("keybindings.json", format!("[{}, {}]", key("cmd-7", "edit.undo"), key("cmd-/", "no such")), "keys/mac//cmd-/ cmd-s", json!("edit.copy")),
+        ("themes/Two.json", "{ oops".to_string(), "themes/one", json!("{ \"colors\": { \"background\": \"#000002\" } }")),
+    ];
+    for (i, (file, broken, name, theirs)) in mistakes.into_iter().enumerate() {
+        for theirs_later in [true, false] {
+            let _ = fs::remove_dir_all(&themes);
+            fs::create_dir_all(&themes).unwrap();
+            for (file, text) in &good { fs::write(config().join(file), text).unwrap(); }
+            let removed = i == 2 || i == 3;
+            let (wrong, gone) = if i == 2 { ("f1", "f10") } else { ("cmd-/", "cmd-/ cmd-s") };
+            if removed { fs::write(config().join(file), format!("[{}, {}, {}]", key("cmd-7", "edit.undo"), key(wrong, "edit.undo"), key(gone, "edit.undo"))).unwrap(); }
+            let folder = folder(&format!("mistake-{i}-{theirs_later}"));
+            assert!(std::process::Command::new("git").current_dir(&folder).args(["init", "--quiet", "--bare", "server"]).status().unwrap().success());
+            let remote = Remote::new(folder.join("server").to_str().unwrap(), None, std::env::var_os("PATH").unwrap()).unwrap();
+            let (here, there) = (Sync::new(folder.join("here"), "here"), Sync::new(folder.join("there"), "there"));
+            let mut other = Other(Values::new());
+            here.run(&remote, &mut SettingsFolder::default(), &|| true).unwrap();
+            there.run(&remote, &mut other, &|| true).unwrap();
+            let pause = || std::thread::sleep(Duration::from_millis(30));
+            let mut change_there = || {
+                pause();
+                other.0.insert(name.into(), theirs.clone());
+                there.run(&remote, &mut other, &|| true).unwrap();
+                pause();
+            };
+            if !theirs_later { change_there(); }
+            if i == 4 { fs::write(themes.join("One.json"), one).unwrap(); }
+            fs::write(config().join(file), &broken).unwrap();
+            let problem = here.notice(&mut SettingsFolder::default()).unwrap_err();
+            assert!(problem.0.contains("paused until"), "{}", problem.0);
+            if theirs_later { change_there(); }
+            // Only the mistake is fixed.
+            let fixed = if i == 0 { broken.replace("0 }", "4 }") } else if i <= 3 { broken.replace("no such", "edit.undo") } else { "{}".into() };
+            fs::write(config().join(file), &fixed).unwrap();
+            let mine = SettingsFolder::default().read().unwrap().0;
+            here.run(&remote, &mut SettingsFolder::default(), &|| true).unwrap();
+            let after = SettingsFolder::default().read().unwrap().0;
+            assert_ne!(mine.get(name), Some(&theirs));
+            assert_eq!(after.get(name), if theirs_later { Some(&theirs) } else { mine.get(name) }, "{name} {theirs_later}");
+            // And nothing else was taken for removed.
+            assert_eq!(after.len(), if removed && theirs_later { 7 } else { 6 }, "{name} {theirs_later}: {after:?}");
+        }
+    }
+    fs::remove_dir_all(&themes).unwrap();
+}
+
+/// A slow drive or a busy computer can delay everything after that.
+#[gpui::test]
+fn a_change_counts_from_the_key_press(cx: &mut TestAppContext) {
+    use editor::keymap::{Change, Shortcut};
+    use gpui::EntityInputHandler;
+    alone();
+    fs::write(config().join("settings.json"), "{ \"font_size\": 14 }").unwrap();
+    fs::write(config().join("keybindings.json"), "[]").unwrap();
+    let (w, cx) = start(cx, &[]);
+    let tick = |cx: &mut VisualTestContext| { cx.executor().advance_clock(Duration::from_secs(1)); cx.run_until_parked(); };
+    let folder = folder("key-press");
+    assert!(std::process::Command::new("git").current_dir(&folder).args(["init", "--quiet", "--bare", "server"]).status().unwrap().success());
+    w.update(cx, |w, cx| w.sync_with(folder.join("server").to_str().unwrap().into(), cx));
+    wait("the first sync", &w, cx, |w| !w.is_syncing());
+    let journal = || -> serde_json::Value { serde_json::from_str(&fs::read_to_string(editor::settings_screen::data_folder().join("sync/changes.json")).unwrap()).unwrap() };
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+
+    w.update_in(cx, |w, window, cx| w.open(config().join("settings.json"), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input("{ \"font_size\": 16 }");
+    // Everything in the background waits until the test does.
+    w.update_in(cx, |w, window, cx| w.run(&Run(Command::Save), window, cx));
+    let pressed = now();
+    std::thread::sleep(Duration::from_millis(50));
+    tick(cx);
+    assert_eq!(journal()["values"]["settings/font_size"], 16);
+    assert!(journal()["times"]["settings/font_size"][0].as_u64().unwrap() <= pressed);
+
+    // One that has to wait for another save, and then one with something typed after it.
+    for (size, typed_after) in [(17, false), (18, true)] {
+        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_input(&format!("{{ \"font_size\": {}, \"tab_size\": 4 }}", size + 10));
+        w.update_in(cx, |w, window, cx| w.run(&Run(Command::Save), window, cx));
+        let typed = w.update_in(cx, |w, window, cx| {
+            w.run(&Run(Command::SelectAll), window, cx);
+            w.replace_text_in_range(None, &format!("{{ \"font_size\": {size}, \"tab_size\": 4 }}"), window, cx);
+            w.run(&Run(Command::Save), window, cx);
+            now()
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        if typed_after { w.update_in(cx, |w, window, cx| w.replace_text_in_range(None, " ", window, cx)); }
+        let later = now();
+        tick(cx);
+        tick(cx);
+        assert_eq!(journal()["values"]["settings/font_size"], size);
+        let time = journal()["times"]["settings/font_size"][0].as_u64().unwrap();
+        assert!(if typed_after { time >= later } else { time <= typed }, "{size}: {time} {typed} {later}");
+    }
+
+    w.update(cx, |w, cx| w.change_shortcut(Change::Set { command: Command::Undo, old: None::<Shortcut>, keys: "cmd-7".into() }, cx));
+    let pressed = now();
+    std::thread::sleep(Duration::from_millis(50));
+    tick(cx);
+    assert_eq!(journal()["values"]["keys/mac//cmd-7"], "edit.undo");
+    assert!(journal()["times"]["keys/mac//cmd-7"][0].as_u64().unwrap() <= pressed);
+}
+
+/// The answer to the first sync gets lost, so this computer doesn't know that it has worked.
+#[gpui::test]
+fn changes_count_after_a_first_sync_that_failed(cx: &mut TestAppContext) {
+    use editor_sync::{Remote, Store, Sync, Unknown, Values};
+    use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
+    struct Other(Values);
+    impl Store for Other {
+        fn read(&mut self) -> Result<(Values, Vec<Unknown>), editor_sync::Error> { Ok((self.0.clone(), vec![])) }
+        fn apply(&mut self, changes: &Values, _: &Values, _: &dyn Fn(&str) -> bool) -> Result<(), editor_sync::Error> {
+            self.0.extend(changes.clone());
+            Ok(())
+        }
+    }
+    alone();
+    for in_file in [false, true] {
+        remove_settings();
+        let folder = folder("first-sync-failed").join(in_file.to_string());
+        fs::create_dir_all(&folder).unwrap();
+        let (w, cx) = start(cx, &[]);
+        let tick = |cx: &mut VisualTestContext| { cx.executor().advance_clock(Duration::from_secs(1)); cx.run_until_parked(); };
+        let set = |size: i32, w: &Entity<Workspace>, cx: &mut VisualTestContext| {
+            if in_file { fs::write(config().join("settings.json"), format!("{{ \"font_size\": {size} }}")).unwrap(); } else { w.update(cx, |w, cx| w.set_shared_setting("font_size", json!(size), cx)).unwrap(); }
+            tick(cx);
+        };
+        set(14, &w, cx);
+        assert!(std::process::Command::new("git").current_dir(&folder).args(["init", "--quiet", "--bare", "server"]).status().unwrap().success());
+        let hook = folder.join("server/hooks/post-receive");
+        fs::write(&hook, "#!/bin/sh\nkill -9 $PPID\n").unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        let address = folder.join("server").to_str().unwrap().to_string();
+        w.update(cx, |w, cx| w.sync_with(address.clone(), cx));
+        wait("the first sync", &w, cx, |w| !w.is_syncing());
+        assert!(w.read_with(cx, |w, _| w.sync_summary().starts_with("Sync problem")));
+        fs::remove_file(&hook).unwrap();
+
+        let remote = Remote::new(&address, None, std::env::var_os("PATH").unwrap()).unwrap();
+        let (other, mut values) = (Sync::new(folder.join("other"), "other"), Other(Values::new()));
+        other.run(&remote, &mut values, &|| true).unwrap();
+        assert_eq!(values.0["settings/font_size"], 14);
+        values.0.insert("settings/font_size".into(), json!(20));
+        other.run(&remote, &mut values, &|| true).unwrap();
+        // Later than that, this computer changes it and changes it back.
+        for size in [16, 14] { set(size, &w, cx); }
+        w.update(cx, |w, cx| w.sync_with(address.clone(), cx));
+        wait("the second sync", &w, cx, |w| !w.is_syncing());
+        assert!(w.read_with(cx, |w, _| w.sync_summary().starts_with("Synced")), "{}", w.read_with(cx, |w, _| w.sync_summary()));
+        other.run(&remote, &mut values, &|| true).unwrap();
+        assert_eq!(values.0["settings/font_size"], 14, "in the file: {in_file}");
+        cx.update(|window, _| window.remove_window());
+    }
 }
 
 #[gpui::test]
@@ -697,8 +1151,7 @@ fn goto_anything_finds_files_lines_and_functions(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_shortcuts_you_expect(cx: &mut TestAppContext) {
     use editor::look::look;
-    let _turn = KEYBINDINGS.lock().unwrap();
-    for name in ["keybindings.json", "settings.json", "this-machine.json"] { let _ = fs::remove_file(config().join(name)); }
+    alone();
     let folder = folder("expected");
     let (one, two) = (folder.join("one/a.txt"), folder.join("two/b.txt"));
     for file in [&one, &two] {

@@ -31,7 +31,7 @@ type During = Box<dyn FnMut(&mut Values) + Send>;
 struct Machine {
     sync: Sync,
     values: Values,
-    missing: Vec<String>,
+    missing: Vec<Unknown>,
     broken: bool,
     /// Settings this machine's version doesn't know.
     unknown: BTreeSet<String>,
@@ -55,13 +55,13 @@ impl Machine {
 }
 
 impl Store for Machine {
-    fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
+    fn read(&mut self) -> Result<(Values, Vec<Unknown>), Error> {
         if self.broken { return Err(Error("broken".into())); }
         let now = self.values.clone();
         if let Some(mut during) = self.during.take() { during(&mut self.values); }
         Ok((now, self.missing.clone()))
     }
-    fn apply(&mut self, changes: &Values, before: &Values) -> Result<(), Error> {
+    fn apply(&mut self, changes: &Values, before: &Values, _: &dyn Fn(&str) -> bool) -> Result<(), Error> {
         for (i, (key, value)) in changes.iter().enumerate() {
             if self.fails_after == Some(i) { return Err(Error("disk full".into())); }
             if self.unknown.contains(key) || self.values.get(key) != before.get(key) { continue; }
@@ -104,7 +104,7 @@ fn mistakes_and_missing_files_delete_nothing() {
     assert!(b.sync(&remote).is_err());
     b.broken = false;
     // The whole keys file is gone: it comes back, but a removed setting stays removed.
-    b.values.clear(); b.missing = vec!["keys/".into()];
+    b.values.clear(); b.missing = vec![Unknown::Part("keys/".into())];
     b.sync(&remote).unwrap(); a.sync(&remote).unwrap();
     assert_eq!((b.values.get("keys/x"), b.values.get("settings/y")), (Some(&json!(1)), None));
     assert_eq!(a.values, b.values);
@@ -251,7 +251,8 @@ fn too_much_data_is_refused_before_it_breaks_anything() {
     a.set("big", json!("x".repeat(6_000_000)));
     assert!(a.sync(&remote).unwrap_err().0.contains("too big"));
     a.values.remove("big"); a.set("x", json!(2));
-    assert_eq!(a.sync(&remote).unwrap().sent, 1);
+    // Also that it's gone, because it was noticed and could have been sent.
+    assert_eq!(a.sync(&remote).unwrap().sent, 2);
 }
 
 #[test]
