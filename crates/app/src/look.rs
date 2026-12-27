@@ -334,6 +334,7 @@ pub fn change(name: &str, value: Option<&Value>, layer: Layer) -> Result<(String
     jsonc::object(&text).map_err(|problem| format!("Your settings file has a mistake, so it can't be changed here: {problem}"))?;
     std::fs::create_dir_all(keymap::folder()).map_err(explain)?;
     let text = jsonc::set(&text, name, value);
+    jsonc::object(&text).map_err(|_| "That didn't work, so your settings file wasn't changed")?;
     let stamp = crate::files::write(&path, before, std::iter::once(text.as_str())).map_err(explain)?;
     Ok((text, stamp))
 }

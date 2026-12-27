@@ -94,6 +94,16 @@ pub fn object(text: &str) -> Result<serde_json::Map<String, Value>, String> {
 /// Changes, adds or removes one entry of an object, leaving everything else as it is.
 /// The text must be a valid object.
 pub fn set(text: &str, key: &str, value: Option<&Value>) -> String {
+    let (mut text, mut left) = set_one(text, key, value);
+    // The same name can be there more than once. Removing one moves the others.
+    while left > 0 {
+        (text, left) = set_one(&text, key, value);
+    }
+    text
+}
+
+/// Also returns how many entries are still to be removed.
+fn set_one(text: &str, key: &str, value: Option<&Value>) -> (String, usize) {
     let blanked = blank_comments(text);
     let items = structure(&blanked);
     let end_of = |at: usize| {
@@ -155,29 +165,29 @@ pub fn set(text: &str, key: &str, value: Option<&Value>) -> String {
                 text.insert(value.end, ',');
             }
         }
-        (_, None) => {
-            for i in found.into_iter().rev() {
-                let (from, value, comma) = &entries[i];
-                let (mut from, mut to) = (*from, value.end);
-                match comma {
-                    Some(at) if text[to..*at].trim().is_empty() => to = at + 1,
-                    Some(at) => text.replace_range(*at..at + 1, " "),
-                    None => {
-                        if let Some((_, _, Some(at))) = i.checked_sub(1).map(|before| &entries[before]) {
-                            text.replace_range(*at..at + 1, " ");
-                        }
+        (Some(i), None) => {
+            let (from, value, comma) = &entries[*i];
+            let (mut from, mut to) = (*from, value.end);
+            match comma {
+                Some(at) if text[to..*at].trim().is_empty() => to = at + 1,
+                Some(at) => text.replace_range(*at..at + 1, " "),
+                None => {
+                    if let Some((_, _, Some(at))) = i.checked_sub(1).map(|before| &entries[before]) {
+                        text.replace_range(*at..at + 1, " ");
                     }
                 }
-                let line = text[..from].rfind('\n').map_or(0, |at| at + 1);
-                let next = text[to..].find('\n').map_or(text.len(), |at| to + at + 1);
-                if text[line..from].trim().is_empty() && text[to..next].trim().is_empty() {
-                    (from, to) = (line, next);
-                }
-                text.replace_range(from..to, "");
             }
+            let line = text[..from].rfind('\n').map_or(0, |at| at + 1);
+            let next = text[to..].find('\n').map_or(text.len(), |at| to + at + 1);
+            if text[line..from].trim().is_empty() && text[to..next].trim().is_empty() {
+                (from, to) = (line, next);
+            }
+            text.replace_range(from..to, "");
+            return (text, found.len() - 1);
         }
+        (None, None) => {}
     }
-    text
+    (text, 0)
 }
 
 #[cfg(test)]
@@ -199,6 +209,8 @@ mod tests {
         assert_eq!(object(&set("{}", "a", Some(&json!([1])))).unwrap()["a"], json!([1]));
         assert_eq!(object(&set("{ \"a\":1, \"a\":2 }", "a", Some(&json!(3)))).unwrap()["a"], 3);
         assert!(object(&set("{ \"a\":1, \"a\":2, }", "a", None)).unwrap().is_empty());
+        // The same name twice, with the comma on the next line.
+        assert!(object(&set("{\n  \"a\": 1\n  , \"a\": 2\n}", "a", None)).unwrap().is_empty());
         assert!(object("[1]").is_err() && object("{").is_err());
     }
 
@@ -215,6 +227,20 @@ mod tests {
             text = set(&text, &key, value.as_ref());
             match value { Some(value) => { expected.insert(key, value); } None => { expected.remove(&key); } }
             assert_eq!(object(&text).as_ref(), Ok(&expected), "{text}");
+        }
+        // Names that are there several times, in any layout.
+        for _ in 0..3000 {
+            let gap = |n: usize| ["", " ", "\n", " // x\n", "\n  /* , */ "][n];
+            let mut text = format!("{{{}", gap(below(5)));
+            for i in 0..4 {
+                let comma = if i > 0 { "," } else { "" };
+                text += &format!("{}{comma}{}\"k{}\":{}{i}", gap(below(5)), gap(below(5)), below(2), gap(below(5)));
+            }
+            text += &format!("{}}}", gap(below(5)));
+            let mut expected = object(&text).unwrap();
+            expected.remove("k0");
+            let changed = set(&text, "k0", None);
+            assert_eq!(object(&changed), Ok(expected), "{text}\nbecame\n{changed}");
         }
     }
 }
