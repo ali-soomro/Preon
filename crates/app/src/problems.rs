@@ -140,11 +140,17 @@ pub fn practice_folder() -> PathBuf {
     })
 }
 
-/// Whether an open file is this one. Open files have their real path, without links. This also
-/// works for a file that was deleted meanwhile.
+/// The path without links. This also works for a file that was deleted, but is still open.
+fn real(path: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(path).or_else(|error| {
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else { return Err(error) };
+        Ok(real(folder)?.join(name))
+    })
+}
+
+/// Whether an open file is this one. Open files have their real path.
 fn is_same(open: &Path, path: &Path) -> bool {
-    let real = || std::fs::canonicalize(path).or_else(|_| Ok::<_, std::io::Error>(std::fs::canonicalize(path.parent().unwrap_or(path))?.join(path.file_name().unwrap_or_default())));
-    open.file_name() == path.file_name() && real().is_ok_and(|path| path == open)
+    open.file_name() == path.file_name() && real(path).is_ok_and(|path| path == open)
 }
 
 /// What you last chose here, such as a list or a language.
@@ -477,6 +483,7 @@ impl Workspace {
         };
         let new_tests = version.renewed_tests(&old_tests);
 
+        std::fs::create_dir_all(tests_path.parent().unwrap())?;
         // The new tests first, before the old ones go.
         if new_tests != old_tests {
             match tests {
@@ -485,7 +492,6 @@ impl Workspace {
                 }
                 _ => {}
             }
-            std::fs::create_dir_all(tests_path.parent().unwrap())?;
             let disk = files::write(&tests_path, found_tests, std::iter::once(new_tests.as_str()))?;
             if let Some(index) = tests {
                 self.show_new_contents(index, &new_tests, disk);
@@ -548,7 +554,7 @@ impl Workspace {
     pub(crate) fn prepare_tests(&mut self, file: &Path, cx: &mut Context<Self>) -> std::io::Result<Option<PathBuf>> {
         let Some(version) = version_of(file) else { return Ok(None) };
         self.renew_problem(version, cx)?;
-        std::fs::canonicalize(version.tests_path()).map(Some)
+        real(&version.tests_path()).map(Some)
     }
 
     /// Ticks off a problem once its tests pass.

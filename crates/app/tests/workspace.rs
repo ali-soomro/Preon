@@ -892,6 +892,16 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     run(&w, cx);
     assert_eq!((ran(&w, "test_mine", cx), fs::read_to_string(&tests).unwrap(), text(&w, cx)), (0, now_tests.clone(), now_tests.clone()));
     assert!(!w.read_with(cx, |w, _| w.is_modified()));
+    // Unless you were still writing: then saving asks first, as always. Also if the folder is gone.
+    cx.simulate_keystrokes("cmd-down");
+    cx.simulate_input("def test_mine(): pass\n");
+    fs::remove_dir_all(tests.parent().unwrap()).unwrap();
+    cx.simulate_keystrokes("cmd-b");
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Replace");
+    wait("the tests", &w, cx, |w| !w.tests_running());
+    assert_eq!((ran(&w, "test_mine", cx), fs::read_to_string(&tests).unwrap()), (1, format!("{now_tests}def test_mine(): pass\n")));
+    fs::write(&tests, &now_tests).unwrap();
     cx.simulate_keystrokes("cmd-w cmd-w");
     cx.run_until_parked();
     // While it's closed, when it's opened from the list.
