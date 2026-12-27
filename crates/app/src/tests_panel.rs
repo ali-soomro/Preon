@@ -35,6 +35,17 @@ pub(crate) struct Tests {
     pub(crate) after_saving: Option<PathBuf>,
 }
 
+impl Tests {
+    fn add(&mut self, result: TestResult) {
+        let failed = result.status == Status::Failed;
+        let failures = self.results.iter().filter(|result| result.status == Status::Failed).count();
+        let at = if failed { failures } else { self.results.len() };
+        self.results.insert(at, result);
+        // It moves down with the others.
+        self.selected = self.selected.map(|selected| selected + usize::from(selected >= at));
+    }
+}
+
 fn tools(file: &Path) -> Tools {
     // A project's own Python comes first, because it has the project's packages.
     let own = file.ancestors().skip(1).flat_map(|folder| {
@@ -131,11 +142,7 @@ impl Workspace {
                 tests.file = file;
             }
             Event::Progress(what) => tests.progress = what,
-            Event::Result(result) => {
-                let failed = result.status == Status::Failed;
-                let failures = tests.results.iter().filter(|result| result.status == Status::Failed).count();
-                tests.results.insert(if failed { failures } else { tests.results.len() }, result);
-            }
+            Event::Result(result) => tests.add(result),
             Event::Finished(note) => {
                 tests.run = None;
                 tests.note = note;
@@ -318,4 +325,26 @@ const MAX_LINES: usize = 30;
 /// Very long lines would be slow to draw and impossible to read.
 fn clip(line: &str) -> String {
     if line.chars().count() > 300 { line.chars().take(300).chain(['…']).collect() } else { line.replace('\n', "⏎") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_selected_result_stays_selected() {
+        let mut tests = Tests::default();
+        let add = |tests: &mut Tests, name: &str, status| {
+            tests.add(TestResult { name: name.into(), status, millis: 0., message: String::new(), sides: None, place: None, code: String::new(), output: String::new() });
+            tests.selected.map(|index| tests.results[index].name.clone())
+        };
+        add(&mut tests, "a", Status::Passed);
+        assert_eq!(add(&mut tests, "b", Status::Failed), None);
+        for selected in ["a", "b"] {
+            tests.selected = tests.results.iter().position(|result| result.name == selected);
+            for status in [Status::Failed, Status::Passed, Status::Skipped, Status::Failed] {
+                assert_eq!(add(&mut tests, "c", status).as_deref(), Some(selected));
+            }
+        }
+    }
 }
