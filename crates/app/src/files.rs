@@ -129,13 +129,7 @@ pub fn write<'a>(path: &Path, expected: Option<Stamp>, parts: impl Iterator<Item
             file.write_all(part.as_bytes())?;
         }
         if let Some(existing) = &existing {
-            let mut permissions = existing.permissions();
-            // Its rights are for the old group. If that can't be kept, no other group gets them.
-            if file.metadata()?.gid() != existing.gid() && fchown(&file, None, Some(existing.gid())).is_err() {
-                permissions.set_mode(permissions.mode() & !0o070);
-            }
-            file.set_permissions(permissions)?;
-            keep_extras(&target, &file);
+            give_access(&file, &target, existing, |_| ())?;
         }
         file.sync_all()?;
         // Taken before the swap, so a later change by another program can't be mistaken for ours.
@@ -154,6 +148,23 @@ pub fn write<'a>(path: &Path, expected: Option<Stamp>, parts: impl Iterator<Item
         let _ = File::open(folder).and_then(|folder| folder.sync_all());
     }
     clean_up(&temporary, ours, result)
+}
+
+/// Gives a new file, which only you can read so far, what the old one had. `step` is for tests.
+fn give_access(file: &File, old: &Path, existing: &fs::Metadata, mut step: impl FnMut(&'static str)) -> io::Result<()> {
+    let mut permissions = existing.permissions();
+    // Its rights are for the old group. If that can't be kept, no other group gets them.
+    if file.metadata()?.gid() != existing.gid() && fchown(file, None, Some(existing.gid())).is_err() {
+        permissions.set_mode(permissions.mode() & !0o070);
+    }
+    // The access list comes first, because it can keep out someone whom the rest lets in.
+    if !keep_extras(old, file) {
+        permissions.set_mode(permissions.mode() & !0o077);
+    }
+    step("list");
+    file.set_permissions(permissions)?;
+    step("mode");
+    Ok(())
 }
 
 /// Deletes a file, but only if it's still the expected version.
@@ -222,9 +233,9 @@ fn put_back(held: &Path, target: &Path, mut placed: Option<Stamp>) -> io::Result
 }
 
 /// Copies what else belongs to a file, such as its tags in the Finder and who may use it. Not
-/// every drive has these, and the text matters more.
+/// every drive has these, and the text matters more. Returns whether the same people are kept out.
 #[cfg(target_os = "macos")]
-fn keep_extras(from: &Path, to: &File) {
+fn keep_extras(from: &Path, to: &File) -> bool {
     use std::{ffi::{c_int, c_void}, os::fd::AsRawFd};
     const ATTRIBUTES: u32 = 4;
     unsafe extern "C" {
@@ -233,22 +244,26 @@ fn keep_extras(from: &Path, to: &File) {
         fn acl_set_fd(file: c_int, list: *mut c_void) -> c_int;
         fn acl_free(list: *mut c_void) -> c_int;
     }
-    let Ok(from) = open(from) else { return };
+    let Ok(from) = open(from) else { return false };
     // SAFETY: both files stay open during the calls, copying needs no state, and the list is
     // freed here.
     unsafe {
         fcopyfile(from.as_raw_fd(), to.as_raw_fd(), std::ptr::null_mut(), ATTRIBUTES);
         // `fcopyfile` would leave out what the old file got from its folder.
         let list = acl_get_fd(from.as_raw_fd());
-        if !list.is_null() {
-            acl_set_fd(to.as_raw_fd(), list);
-            acl_free(list);
+        if list.is_null() {
+            return true;
         }
+        let kept = acl_set_fd(to.as_raw_fd(), list) == 0;
+        acl_free(list);
+        kept
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn keep_extras(_: &Path, _: &File) {}
+fn keep_extras(_: &Path, _: &File) -> bool {
+    true
+}
 
 /// Takes the access list off a file of our own.
 #[cfg(target_os = "macos")]
@@ -364,6 +379,20 @@ mod tests {
         });
         write(&path, stamp(&path), looked).unwrap();
         assert_eq!((fs::read_to_string(&path).unwrap().as_str(), access(&path).len()), ("keymore", 0));
+        // Nor if only its access list keeps someone out, while everyone else may read it.
+        let list = "0: group:everyone deny execute";
+        let shared = folder.join("shared.txt");
+        fs::write(&shared, "old").unwrap();
+        run("/bin/chmod", &["-N"], &shared);
+        run("/bin/chmod", &["+a", "everyone deny execute"], &shared);
+        let mut seen = vec![];
+        give_access(&File::options().write(true).create_new(true).mode(0o600).open(folder.join("new")).unwrap(), &shared, &fs::metadata(&shared).unwrap(), |step| {
+            let file = folder.join("new");
+            seen.push((step, access(&file), fs::metadata(&file).unwrap().permissions().mode() & 0o077));
+        }).unwrap();
+        assert_eq!(seen, [("list", vec![list.to_string()], 0), ("mode", vec![list.to_string()], 0o044)]);
+        run("/bin/chmod", &["-N"], &shared);
+        for name in ["new", "shared.txt"] { fs::remove_file(folder.join(name)).unwrap(); }
         // What the file got from its folder stays, and so does its group.
         let path = folder.join("b.txt");
         fs::write(&path, "old").unwrap();
