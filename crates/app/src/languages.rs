@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 pub struct Language {
@@ -64,9 +66,10 @@ pub fn find(program: &str) -> Option<PathBuf> {
 
 pub type Files = HashMap<PathBuf, Stamp>;
 
-/// The files of a language in a folder, and what has changed since `before`. The folders in `open`
-/// are never skipped.
-pub fn look_at_files(name: &str, root: &Path, open: Vec<PathBuf>, before: Option<Files>) -> (Files, Vec<(PathBuf, FileChange)>) {
+/// The files of a language in a folder, and what has changed since `before`. The first time, that's
+/// what's new since the server `started`, because it may have looked before that was there. The
+/// folders in `open` are never skipped.
+pub fn look_at_files(name: &str, root: &Path, open: Vec<PathBuf>, before: Option<Files>, started: SystemTime) -> (Files, Vec<(PathBuf, FileChange)>) {
     let mut paths: HashSet<PathBuf> = goto::list(root, open, |path| for_path(path).is_some_and(|language| language.name == name)).into_iter().collect();
     // What isn't on the list may still be there.
     paths.extend(before.iter().flat_map(|before| before.keys().cloned()));
@@ -78,6 +81,11 @@ pub fn look_at_files(name: &str, root: &Path, open: Vec<PathBuf>, before: Option
             Some(old) => (old != stamp).then(|| (path.clone(), FileChange::Changed)),
         }));
         changes.extend(before.into_keys().filter(|path| !now.contains_key(path)).map(|path| (path, FileChange::Removed)));
+    } else {
+        // Not the time of its text, which can be older, such as for a file that was moved there.
+        let started = started.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
+        let is_new = |path: &PathBuf| std::fs::metadata(path).is_ok_and(|found| found.ctime() >= started);
+        changes.extend(now.keys().filter(|path| is_new(path)).map(|path| (path.clone(), FileChange::Added)));
     }
     (now, changes)
 }
@@ -138,10 +146,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("app")).unwrap();
         (0..20_001).for_each(|i| drop(std::fs::File::create(root.join(format!("{i}.txt"))).unwrap()));
-        let (before, _) = look_at_files("Python", &root, vec![], None);
+        // This one was there before the server, and its text is new.
+        std::fs::write(root.join("old.py"), "").unwrap();
+        let later = SystemTime::now() + std::time::Duration::from_secs(2);
+        let (before, changes) = look_at_files("Python", &root, vec![], None, later);
+        assert_eq!(changes, []);
+        // And this one appeared while it was looked at for the first time, though it's an old file.
+        let moved = root.join("app/moved.py");
+        std::fs::File::create(&moved).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        let (_, changes) = look_at_files("Python", &root.join("app"), vec![], None, SystemTime::now());
+        assert_eq!(changes, [(moved.clone(), FileChange::Added)]);
+        std::fs::remove_file(moved).unwrap();
         let new = root.join("app/helper.py");
         std::fs::write(&new, "").unwrap();
-        assert_eq!(look_at_files("Python", &root, vec![], Some(before)).1, [(new, FileChange::Added)]);
+        assert_eq!(look_at_files("Python", &root, vec![], Some(before), later).1, [(new, FileChange::Added)]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

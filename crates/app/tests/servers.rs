@@ -228,7 +228,7 @@ fn a_server_that_starts_later_gets_every_open_file(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn formatting_runs_once_for_the_same_text(cx: &mut TestAppContext) {
-    let (_turn, folder) = project("format", json!({}), &[("a.py", "a\n")]);
+    let (_turn, folder) = project("format", json!({}), &[("a.py", "a\n"), ("b.py", "b\n")]);
     let (w, cx) = start(cx, &[folder.join("a.py")]);
     let runs = || fs::read_to_string(folder.join("ruff.log")).unwrap_or_default().lines().count();
     w.update_in(cx, |w, window, cx| for _ in 0..3 { w.run(&Run(Command::Format), window, cx) });
@@ -236,6 +236,11 @@ fn formatting_runs_once_for_the_same_text(cx: &mut TestAppContext) {
     assert_eq!(runs(), 1);
     run(&w, cx, Command::Format);
     assert_eq!(runs(), 2);
+    // Also if you go to another file meanwhile.
+    open(&w, cx, &folder.join("b.py"));
+    w.update_in(cx, |w, window, cx| for command in [Command::Format, Command::NextTab].repeat(3) { w.run(&Run(command), window, cx) });
+    cx.run_until_parked();
+    assert_eq!(runs(), 4);
 }
 
 /// Pyright counts such a line ending, and the editor doesn't.

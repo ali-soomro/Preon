@@ -240,6 +240,7 @@ type ServerKey = (&'static str, PathBuf);
 struct Server {
     /// Tells apart events from this server and one it replaced.
     generation: u64,
+    started: SystemTime,
     client: Option<Client>,
     /// Its files as they were on disk when last looked at, once that's done.
     files: Option<languages::Files>,
@@ -250,7 +251,7 @@ struct Server {
 
 impl Server {
     fn new(generation: u64, client: Option<Client>) -> Self {
-        Server { generation, client, files: None, outdated: true, looking: false }
+        Server { generation, started: SystemTime::now(), client, files: None, outdated: true, looking: false }
     }
 }
 
@@ -376,8 +377,8 @@ pub struct Workspace {
     /// about a file you closed is taken for what's in it when you open it again.
     sent: u64,
     pending: HashMap<(u64, u64), Pending>,
-    /// The tab that a formatter runs for, and the version of its text.
-    formatting: Option<(u64, u64)>,
+    /// The tabs that a formatter runs for, and the versions of their text.
+    formatting: Vec<(u64, u64)>,
     events: mpsc::UnboundedSender<(ServerKey, u64, Event)>,
     closing: bool,
     /// The question whether to close without saving is on screen.
@@ -517,7 +518,7 @@ impl Workspace {
             generation: 0,
             sent: 0,
             pending: HashMap::new(),
-            formatting: None,
+            formatting: vec![],
             events,
             closing: false,
             asking_to_close: false,
@@ -1736,11 +1737,12 @@ impl Workspace {
             }
             (server.outdated, server.looking) = (false, true);
             let (key, generation, before) = (key.clone(), server.generation, server.files.take());
+            let started = server.started;
             let folders = self.tabs.iter().filter_map(|tab| tab.path.as_deref()).filter(|path| concerns(&key, path)).filter_map(Path::parent);
             let open = folders.map(Path::to_path_buf).collect();
             let looking = cx.background_spawn({
                 let (name, root) = key.clone();
-                async move { languages::look_at_files(name, &root, open, before) }
+                async move { languages::look_at_files(name, &root, open, before, started) }
             });
             cx.spawn(async move |this, cx| {
                 let (files, changes) = looking.await;
@@ -2283,10 +2285,10 @@ impl Workspace {
             return;
         };
         let (id, version, text) = (tab.id, tab.document.version(), tab.document.snapshot());
-        if self.formatting == Some((id, version)) {
+        if self.formatting.contains(&(id, version)) {
             return;
         }
-        self.formatting = Some((id, version));
+        self.formatting.push((id, version));
         let running = cx.background_spawn(async move {
             let text = text.to_string();
             let formatted = pipe(&program, args, &path, &text, Duration::from_secs(10))?;
@@ -2295,7 +2297,7 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let result = running.await;
             this.update(cx, |this, cx| {
-                this.formatting.take_if(|running| *running == (id, version));
+                this.formatting.retain(|running| *running != (id, version));
                 match (result, this.index_of(id)) {
                     (Ok(Some(edit)), Some(index)) if this.tabs[index].document.version() == version => {
                         this.tabs[index].document.edit(vec![edit]);
