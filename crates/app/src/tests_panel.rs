@@ -72,20 +72,25 @@ impl Workspace {
             self.message = "Only Python, C and C++ files can be run so far".into();
             return;
         }
-        let tests = match self.prepare_tests(&path, cx) {
-            Ok(tests) => tests,
-            Err(error) => {
-                self.message = format!("Couldn't prepare the tests: {error}");
-                return;
-            }
-        };
-        self.tests.after_saving = Some(tests.unwrap_or(path));
+        let Some(file) = self.prepared(path, cx) else { return };
+        self.tests.after_saving = Some(file);
         for index in 0..self.tabs.len() {
             if self.tabs[index].path.is_some() && self.tabs[index].document.is_modified() {
                 self.save(index, window, cx);
             }
         }
         self.run_if_saved(cx);
+    }
+
+    /// The file whose tests to run for this one, with its problem's latest tests if it has one.
+    fn prepared(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Option<PathBuf> {
+        match self.prepare_tests(&path, cx) {
+            Ok(tests) => Some(tests.unwrap_or(path)),
+            Err(error) => {
+                self.message = format!("Couldn't prepare the tests: {error}");
+                None
+            }
+        }
     }
 
     /// Called whenever a save has finished.
@@ -252,11 +257,7 @@ impl Workspace {
             .child(if running {
                 action("Stop".into(), cx, |this, _, _| this.stop_tests())
             } else {
-                action("Run again".into(), cx, |this, _, cx| {
-                    // The same file, even if you've since moved to another one.
-                    this.tests.after_saving = Some(this.tests.file.clone());
-                    this.save_all_then_run(cx);
-                })
+                action("Run again".into(), cx, |this, _, cx| this.run_tests_again(cx))
             })
             .child(action("Hide  `".into(), cx, |this, _, _| this.tests.open = false));
 
@@ -310,7 +311,10 @@ impl Workspace {
         Some(div().flex().flex_col().h(px(230.)).bg(rgb(look().theme.panel)).border_t_1().border_color(rgb(look().theme.selected)).child(header).child(list))
     }
 
-    fn save_all_then_run(&mut self, cx: &mut Context<Self>) {
+    /// The same file, even if you've since moved to another one.
+    pub fn run_tests_again(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.prepared(self.tests.file.clone(), cx) else { return };
+        self.tests.after_saving = Some(file);
         if self.tabs.iter().any(|tab| tab.path.is_some() && tab.document.is_modified()) {
             self.tests.after_saving = None;
             self.message = "Save your changes first, or use the shortcut to do both".into();

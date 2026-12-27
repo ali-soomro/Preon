@@ -1379,6 +1379,11 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     run(&w, cx);
     assert_eq!((ran(&w, "test_mine", cx), fs::read_to_string(&tests).unwrap(), text(&w, cx)), (0, now_tests.clone(), now_tests.clone()));
     assert!(!w.read_with(cx, |w, _| w.is_modified()));
+    // Also with Run again.
+    fs::remove_file(&tests).unwrap();
+    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    wait("the tests", &w, cx, |w| !w.tests_running());
+    assert_eq!((w.read_with(cx, |w, _| w.test_summary().ends_with(" passed")), fs::read_to_string(&tests).unwrap()), (true, now_tests.clone()));
     // Unless you were still writing: then saving asks first, as always. Also if the folder is gone.
     cx.simulate_keystrokes("cmd-down");
     cx.simulate_input("def test_mine(): pass\n");
