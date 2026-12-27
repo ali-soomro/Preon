@@ -4,7 +4,7 @@
 // only need to be bigger than their one neighbour. Neighbours are never equal. Return
 // the position of a peak. If there are several, any one is fine. Don't look at every
 // number. Copying a part counts as looking at everything in it. Numbers can be as
-// small and as big as their type allows.
+// small and as big as their type allows, so mind overflow.
 //
 // [1, 2, 3, 1] -> 2
 //

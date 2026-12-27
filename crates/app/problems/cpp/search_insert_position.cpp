@@ -4,7 +4,7 @@
 // position where it would have to go to keep them in order. Halve what's left to
 // search each time, instead of looking at every number. Copying a part counts as
 // looking at everything in it. Numbers can be as small and as big as their type
-// allows.
+// allows, so mind overflow.
 //
 // [1, 3, 5, 6] and 2 -> 1
 //

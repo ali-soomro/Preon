@@ -2,7 +2,8 @@
 //
 // Return x to the power of n, without ** or pow. n is a whole number, and can be
 // negative. It must be quick even when n is in the billions, so multiplying n times
-// isn't enough. Numbers can be as small and as big as their type allows.
+// isn't enough. Numbers can be as small and as big as their type allows, so mind
+// overflow.
 //
 // 2 and 10 -> 1024, and 2 and -2 -> 0.25
 //

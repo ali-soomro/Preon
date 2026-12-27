@@ -622,7 +622,7 @@ impl Workspace {
         let cell = |width: f32| div().w(px(width)).flex_none().overflow_hidden().whitespace_nowrap();
         // The titles need the space most.
         let width = window.viewport_size().width;
-        let (with_topic, with_actions) = (width > px(760.), width > px(560.));
+        let (with_topic, narrow) = (width > px(760.), width <= px(560.));
         let rows: Vec<_> = shown
             .into_iter()
             .enumerate()
@@ -643,10 +643,7 @@ impl Workspace {
                 let actions = div()
                     .flex()
                     .flex_none()
-                    .justify_end()
                     .gap_1()
-                    .w(px(172.))
-                    .when(row != selected, |it| it.invisible().group_hover("problem", |it| it.visible()))
                     .when(screen.written[index], |it| {
                         it.child(link("Start over").on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
@@ -658,13 +655,19 @@ impl Workspace {
                         cx.stop_propagation();
                         cx.open_url(&PROBLEMS[index].url);
                     })));
-                div()
-                    .group("problem")
+                let line = div()
                     .flex()
-                    .flex_none()
                     .gap_3()
                     .items_center()
                     .h(px(36.))
+                    .child(mark)
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(14.)).text_color(rgb(theme.text)).child(problem.title.clone()));
+                let rest = |it: gpui::Div| it.when(with_topic, |it| it.child(cell(150.).child(topic))).child(cell(52.).text_color(rgb(level)).child(problem.difficulty.clone()));
+                let whole = div()
+                    .group("problem")
+                    .flex()
+                    .flex_col()
+                    .flex_none()
                     .px_3()
                     .rounded(px(6.))
                     .cursor_pointer()
@@ -675,12 +678,15 @@ impl Workspace {
                         }
                         this.open_problem(index, window, cx);
                         cx.notify();
-                    }))
-                    .child(mark)
-                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(14.)).text_color(rgb(theme.text)).child(problem.title.clone()))
-                    .when(with_actions, |it| it.child(actions))
-                    .when(with_topic, |it| it.child(cell(150.).child(topic)))
-                    .child(cell(52.).text_color(rgb(level)).child(problem.difficulty.clone()))
+                    }));
+                if narrow {
+                    // Below the selected one, because there's no room beside it.
+                    whole.child(rest(line)).when(row == selected, |it| it.child(actions.pl(px(20.)).pb_2()))
+                } else {
+                    let actions = actions.justify_end().w(px(172.));
+                    let actions = actions.when(row != selected, |it| it.invisible().group_hover("problem", |it| it.visible()));
+                    whole.child(rest(line.child(actions)))
+                }
             })
             .collect();
         let folder = practice_folder();

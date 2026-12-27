@@ -3,7 +3,7 @@
 // Combine all the numbers from left to right, both included, with & (bitwise and): a
 // binary digit of the answer is only 1 if it's 1 in every one of them. Return the
 // result. There can be billions of numbers. Numbers can be as small and as big as
-// their type allows.
+// their type allows, so mind overflow.
 //
 // 5 and 7 -> 4, because 101 & 110 & 111 is 100
 //

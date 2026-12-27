@@ -2,7 +2,8 @@
 //
 // Go from the top left to the bottom right of the grid, moving only right or down. A
 // cell with 1 is blocked, and one with 0 is free. Return the number of different ways,
-// which is 0 if the first or last cell is blocked.
+// which is 0 if the first or last cell is blocked. The number always fits in a long
+// long.
 //
 // https://leetcode.com/problems/unique-paths-ii
 // Press Cmd+B to run the tests, which are in tests/test_unique_paths_ii.cpp.

@@ -2,7 +2,7 @@
 //
 // Move every node k places to the right. Nodes that fall off the end come back at the
 // start. Return the first node. k can be much more than the length of the list.
-// Numbers can be as small and as big as their type allows.
+// Numbers can be as small and as big as their type allows, so mind overflow.
 //
 // 1 -> 2 -> 3 -> 4 -> 5 and 2 gives 4 -> 5 -> 1 -> 2 -> 3
 //

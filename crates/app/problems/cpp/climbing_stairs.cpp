@@ -1,7 +1,8 @@
 // Climbing Stairs
 //
 // You climb a staircase, taking 1 or 2 steps at a time. Return how many different ways
-// there are to get exactly to the top. It must be quick for many steps too.
+// there are to get exactly to the top. It must be quick for many steps too. Numbers
+// can be as small and as big as their type allows, so mind overflow.
 //
 // 3 steps -> 3 ways: 1+1+1, 1+2 and 2+1
 //

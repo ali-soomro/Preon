@@ -2,7 +2,8 @@
 //
 // In a binary search tree, everything on a node's left is smaller and everything on
 // its right is bigger. Return the smallest difference between any two values. There
-// are at least two nodes.
+// are at least two nodes. Numbers can be as small and as big as their type allows, so
+// mind overflow.
 //
 // https://leetcode.com/problems/minimum-absolute-difference-in-bst
 // Press Cmd+B to run the tests, which are in tests/test_minimum_absolute_difference_in_bst.cpp.

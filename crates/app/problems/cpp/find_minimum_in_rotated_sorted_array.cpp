@@ -3,7 +3,8 @@
 // A list of different numbers was in order, and then some of them were moved from the
 // start to the end, or none. Return the smallest number. Halve what's left to search
 // each time, instead of looking at every number. Copying a part counts as looking at
-// everything in it. Numbers can be as small and as big as their type allows.
+// everything in it. Numbers can be as small and as big as their type allows, so mind
+// overflow.
 //
 // [3, 4, 5, 1, 2] -> 1
 //

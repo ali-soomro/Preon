@@ -1,6 +1,7 @@
 // Majority Element
 //
-// One number appears more often than all the others put together. Return it.
+// One number appears more often than all the others put together. Return it. Numbers
+// can be as small and as big as their type allows, so mind overflow.
 //
 // [3, 2, 3] -> 3
 //

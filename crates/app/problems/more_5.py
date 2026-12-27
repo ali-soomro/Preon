@@ -1076,7 +1076,7 @@ long long count_paths(vector<vector<int>>& grid) {
         }
     return ways.back();
 }
-""", make, slow="""
+""", make, note="The number always fits in a long long.", slow="""
 long long count_from(vector<vector<int>>& grid, int r, int c) {
     if (r == grid.size() || c == grid[0].size() || grid[r][c]) return 0;
     if (r == grid.size() - 1 && c == grid[0].size() - 1) return 1;

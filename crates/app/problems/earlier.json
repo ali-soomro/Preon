@@ -365,6 +365,9 @@
   "63e7b552da23fd79",
   "614575577101a78b"
  ],
+ "longest_substring_without_repeating_characters.cpp": [
+  "7ee3da52643d97f1"
+ ],
  "longest_substring_without_repeating_characters.py": [
   "12a6345ef8bb57ca",
   "cae60eba56c07b8a",
@@ -744,6 +747,9 @@
   "465669def4364cea",
   "ffdfa3e8007e2de5"
  ],
+ "unique_paths_ii.cpp": [
+  "75bbdc6b74521a06"
+ ],
  "unique_paths_ii.py": [
   "25616ac7e932d14e",
   "b4320cdaab06fd45"
@@ -764,6 +770,9 @@
   "0373287fcc8e34f3",
   "cf0a1ab8ab0be9a3",
   "bc67074f72342e6c"
+ ],
+ "valid_sudoku.cpp": [
+  "79b8755bf3f8deca"
  ],
  "valid_sudoku.py": [
   "11e4eda1e3943793",

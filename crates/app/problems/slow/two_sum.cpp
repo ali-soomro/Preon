@@ -2,7 +2,8 @@
 //
 // Find the two numbers in the list that add up to the target. Return their positions,
 // in any order. There's always exactly one answer, and one position can't be used
-// twice. It must be quick for long lists too.
+// twice. It must be quick for long lists too. Numbers can be as small and as big as
+// their type allows, so mind overflow.
 //
 // [2, 7, 11, 15] and 9 -> [0, 1], because 2 + 7 = 9
 //

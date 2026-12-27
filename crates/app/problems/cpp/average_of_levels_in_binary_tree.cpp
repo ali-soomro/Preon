@@ -1,7 +1,7 @@
 // Average of Levels in Binary Tree
 //
 // Return the average value of each level of the tree, from top to bottom. Numbers can
-// be as small and as big as their type allows.
+// be as small and as big as their type allows, so mind overflow.
 //
 // https://leetcode.com/problems/average-of-levels-in-binary-tree
 // Press Cmd+B to run the tests, which are in tests/test_average_of_levels_in_binary_tree.cpp.

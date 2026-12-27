@@ -3,7 +3,7 @@
 // The numbers are in order. Return the first and the last position of the target, or
 // [-1, -1] if it isn't there. Halve what's left to search each time, instead of
 // looking at every number. Copying a part counts as looking at everything in it.
-// Numbers can be as small and as big as their type allows.
+// Numbers can be as small and as big as their type allows, so mind overflow.
 //
 // [5, 7, 7, 8, 8, 10] and 8 -> [3, 4]
 //

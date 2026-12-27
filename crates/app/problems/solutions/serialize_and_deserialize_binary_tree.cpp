@@ -2,7 +2,7 @@
 //
 // Turn a tree into text, and turn that text back into the same tree. How the text
 // looks is up to you. An empty tree is nullptr. The values are whole numbers. Numbers
-// can be as small and as big as their type allows.
+// can be as small and as big as their type allows, so mind overflow.
 //
 // https://leetcode.com/problems/serialize-and-deserialize-binary-tree
 // Press Cmd+B to run the tests, which are in tests/test_serialize_and_deserialize_binary_tree.cpp.

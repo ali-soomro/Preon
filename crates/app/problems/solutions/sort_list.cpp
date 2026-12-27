@@ -4,7 +4,7 @@
 // node. It must be quick for long lists too, so moving one node at a time to its place
 // isn't enough. Lists can have 40,000 nodes, so join sorted parts with a loop:
 // recursion would go too deep. Numbers can be as small and as big as their type
-// allows.
+// allows, so mind overflow.
 //
 // 4 -> 2 -> 1 -> 3 gives 1 -> 2 -> 3 -> 4
 //

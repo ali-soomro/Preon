@@ -322,9 +322,11 @@ def cpp_file(p, info, answer):
     info = dict(info, about=re.sub("|".join(rf"\b{word}\b" for word in words), lambda found: words[found[0]], info["about"]))
     more = MORE[p["slug"]]
     notes = [more["note"]] if more["note"] else []
-    # In Python, no number is too big.
-    if not notes and re.search(r"2[_']?147[_']?483[_']?64[78]", p["tests"] + more["tests"] + more["cpp_tests"]) and not re.search(r"32 bits|2147483648", info["about"]):
-        notes.append("Numbers can be as small and as big as their type allows.")
+    # In Python, no number is too big. From 100 million, products and even sums can be, in C++.
+    without_text = re.sub(r'"[^"\n]*"', "", p["tests"] + more["tests"] + more["cpp_tests"])
+    used = re.findall(r"\d+", re.sub(r"(?<=\d)[_'](?=\d)", "", without_text))
+    if not notes and any(int(number) >= 10 ** 8 for number in used) and not re.search(r"32 bits|2147483648", info["about"]):
+        notes.append("Numbers can be as small and as big as their type allows, so mind overflow.")
     first, *rest = info["about"].split("\n")
     info["about"] = "\n".join([" ".join([first, *notes]), *rest])
     parts = [description(info, "//", info["stem"], "cpp"), cpp.INCLUDES, cpp.STRUCTS.get(p["uses"], "").strip("\n"), MORE[p["slug"]]["before"], answer]

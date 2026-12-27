@@ -1,7 +1,8 @@
 // Contains Duplicate
 //
 // Return true if any number is in the list more than once. It must be quick for long
-// lists too.
+// lists too. Numbers can be as small and as big as their type allows, so mind
+// overflow.
 //
 // [1, 2, 3, 1] -> true
 //

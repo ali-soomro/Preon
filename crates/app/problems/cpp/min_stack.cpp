@@ -2,7 +2,7 @@
 //
 // Build a stack that also knows its smallest value. Every method must be quick,
 // however much is on the stack, so don't search it for the smallest. Numbers can be as
-// small and as big as their type allows.
+// small and as big as their type allows, so mind overflow.
 //
 // https://leetcode.com/problems/min-stack
 // Press Cmd+B to run the tests, which are in tests/test_min_stack.cpp.

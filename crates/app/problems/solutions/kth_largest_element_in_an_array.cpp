@@ -2,7 +2,7 @@
 //
 // Return the k-th biggest number, where 1 means the biggest. Equal numbers each count.
 // Try it without putting the whole list in order. Numbers can be as small and as big
-// as their type allows.
+// as their type allows, so mind overflow.
 //
 // [3, 2, 1, 5, 6, 4] and 2 -> 5
 //

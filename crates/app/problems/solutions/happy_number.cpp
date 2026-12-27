@@ -2,7 +2,7 @@
 //
 // Square each digit of the number and add up the squares. Do the same with the result,
 // again and again. Return true if you reach 1, and false if it goes round in circles
-// forever. Numbers can be as small and as big as their type allows.
+// forever. Numbers can be as small and as big as their type allows, so mind overflow.
 //
 // 19 -> true: 1 + 81 = 82, 64 + 4 = 68, 36 + 64 = 100, 1
 //
