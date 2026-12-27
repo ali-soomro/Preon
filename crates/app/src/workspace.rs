@@ -1215,8 +1215,9 @@ impl Workspace {
 
     /// The same, but doesn't wait for a save. The drive may never answer.
     pub(crate) fn may_end(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // During a save, it isn't known yet which text the file will have.
         let unsaved: Vec<String> =
-            self.tabs.iter().filter(|tab| tab.document.is_modified()).map(Tab::name).collect();
+            self.tabs.iter().filter(|tab| tab.document.is_modified() || tab.saving.is_some()).map(Tab::name).collect();
         // Unsaved text comes back next time, so there's nothing to ask.
         if self.closing || self.save_session() || unsaved.is_empty() {
             return true;
@@ -1883,7 +1884,12 @@ impl Workspace {
     pub(crate) fn mouse_drag(&mut self, at: usize, cx: &mut Context<Self>) {
         if let Some(anchor) = self.drag_from {
             let anchor = anchor.min(self.tab().document.len());
-            self.tab_mut().document.set_selections(vec![Selection { anchor, head: at }]);
+            let selection = Selection { anchor, head: at };
+            // The hand can shake a little during a click.
+            if self.tab().document.selections() != [selection] {
+                self.acts += 1;
+            }
+            self.tab_mut().document.set_selections(vec![selection]);
             cx.notify();
         }
     }
@@ -3548,10 +3554,17 @@ mod tests {
         // If the session can't have the text either, it asks, and doesn't wait for the save.
         let allow = |mode: u32| std::fs::set_permissions(&store, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
         allow(0o500);
-        workspace.update_in(cx, |w, _, _| w.typed("more "));
-        assert!(!cx.cx.update(crate::quit::may_quit) && cx.has_pending_prompt());
+        for back in [false, true] {
+            workspace.update_in(cx, |w, window, cx| {
+                w.typed("more ");
+                // The text is as it was before the save, but that may still be written.
+                if back { while w.tab().document.is_modified() { w.run(&Run(Command::Undo), window, cx); } }
+            });
+            assert!(!cx.cx.update(crate::quit::may_quit) && cx.has_pending_prompt(), "{back}");
+            if !back { workspace.update(cx, |w, _| w.asking_to_close = false); }
+        }
         allow(0o700);
-        cx.simulate_prompt_answer("Go Back");
+        for _ in 0..2 { cx.simulate_prompt_answer("Go Back"); }
         cx.run_until_parked();
         close(&workspace, cx);
         assert_eq!(Store::take(&store).unwrap().unwrap().read().0.tabs[0].unsaved, Some("mineold\n".into()));
@@ -3669,6 +3682,21 @@ mod tests {
                     w.run(&Run(Command::Cancel), window, cx);
                 });
             }
+        }
+        // ⌘-click asks when the button goes down. Dragging on from there selects text.
+        for (to, goes) in [(0, true), (2, false)] {
+            workspace.update_in(cx, |w, window, cx| {
+                w.activate(1, cx);
+                w.mouse_down(0, 1, false, false, cx);
+                let pending = Pending { ask: Ask::Definition, tab: w.tab().id, edits: w.edits, acts: w.acts, cursor: w.cursor() };
+                w.pending.insert((9, 1), pending);
+                w.mouse_drag(to, cx);
+                let at = json!({ "line": 1, "character": 0 });
+                let place = json!({ "uri": format!("file://{}", files[0].display()), "range": { "start": at, "end": at } });
+                w.server_event(key.clone(), 9, Event::Response { id: 1, result: Ok(place) }, window, cx);
+                w.mouse_up();
+                assert_eq!((w.active == 0, w.selected()), (goes, vec![if goes { "" } else { "ol" }.to_string()]));
+            });
         }
     }
 

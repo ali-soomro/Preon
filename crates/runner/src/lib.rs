@@ -975,6 +975,35 @@ impl Job {
         Some((assertion.to_string(), line.map(|line| (self.file.clone(), line))))
     }
 
+    /// Whether it worked, and what the compiler said. `None` if it was stopped.
+    fn compile(&self, compiler: &Path, extension: &str, scratch: &Path, source: &Path, program: &Path) -> io::Result<Option<(bool, String)>> {
+        (self.send)(Event::Progress("Compiling".into()));
+        let mut command = self.command(compiler);
+        command
+            .arg(if extension == "cpp" { "-std=c++20" } else { "-std=c17" })
+            .args(["-g", "-O1", "-w", "-fno-omit-frame-pointer", "-fno-color-diagnostics"])
+            .args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"])
+            .args(self.project_flags())
+            .arg("-I")
+            .arg(scratch)
+            .arg("-iquote")
+            .arg(self.file.parent().unwrap_or(Path::new("/")))
+            // Room for deep recursion, which is often a good answer. Without it, there's 8 MB.
+            .args(cfg!(target_os = "macos").then_some("-Wl,-stack_size,0x10000000"))
+            .arg(source)
+            .arg("-o")
+            .arg(program);
+        let mut log = String::new();
+        let ended = self.watch(&mut command, None, |line, _| {
+            keep(&mut log, &line);
+            false
+        })?;
+        Ok(match ended {
+            Ended::Exited(status) => Some((status.success(), log)),
+            _ => None,
+        })
+    }
+
     fn compiled(&self, compiler: &Path, extension: &str, tests: bool) -> io::Result<String> {
         let (scratch, marker) = (self.scratch()?, marker());
         let (source, program) = (scratch.0.join(format!("run.{extension}")), scratch.0.join("run"));
@@ -995,39 +1024,33 @@ impl Job {
             found.unclear.extend(more.unclear);
             found.main |= more.main;
         }
-        // A program can have a function that only looks like a test.
-        let is_program = !tests || found.names.is_empty() && found.main;
-        fs::write(&source, wrapper(&path, if is_program { &[] } else { &found.names }, extension == "cpp"))?;
-
-        (self.send)(Event::Progress("Compiling".into()));
-        let mut command = self.command(compiler);
-        command
-            .arg(if extension == "cpp" { "-std=c++20" } else { "-std=c17" })
-            .args(["-g", "-O1", "-w", "-fno-omit-frame-pointer", "-fno-color-diagnostics"])
-            .args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"])
-            .args(self.project_flags())
-            .arg("-I")
-            .arg(&scratch.0)
-            .arg("-iquote")
-            .arg(self.file.parent().unwrap_or(Path::new("/")))
-            // Room for deep recursion, which is often a good answer. Without it, there's 8 MB.
-            .args(cfg!(target_os = "macos").then_some("-Wl,-stack_size,0x10000000"))
-            .arg(&source)
-            .arg("-o")
-            .arg(&program);
-        let mut log = String::new();
-        let ended = self.watch(&mut command, None, |line, _| {
-            keep(&mut log, &line);
-            false
-        })?;
-        match ended {
-            Ended::Exited(status) if status.success() => {}
-            Ended::Exited(_) => {
+        let mut left_out = vec![];
+        let is_program = loop {
+            // A program can have a function that only looks like a test.
+            let is_program = !tests || found.names.is_empty() && found.main;
+            let code = wrapper(&path, if is_program { &[] } else { &found.names }, extension == "cpp");
+            fs::write(&source, &code)?;
+            let Some((built, log)) = self.compile(compiler, extension, &scratch.0, &source, &program)? else { return Ok(String::new()) };
+            if built {
+                break is_program;
+            }
+            // Only the compiler knows for sure which part of an #if is there.
+            let is_there = |name: &String| {
+                let line = code.lines().position(|line| line.contains(&format!("\"{name}\""))).map_or(0, |line| line + 1);
+                let place = format!("{}:{line}:", source.display());
+                !log.lines().any(|line| line.contains(&place) && (line.contains("undeclared") || line.contains("no member named")))
+            };
+            let (names, gone): (Vec<_>, Vec<_>) = found.names.drain(..).zip(origins.drain(..)).partition(|(name, _)| is_there(name));
+            if is_program || gone.is_empty() {
                 self.compile_errors(&log);
                 return Ok("It doesn't compile yet".into());
             }
-            _ => return Ok(String::new()),
-        }
+            left_out.extend(gone.into_iter().map(|(name, _)| name));
+            (found.names, origins) = names.into_iter().unzip();
+            if found.names.is_empty() && !found.main {
+                break false;
+            }
+        };
         if is_program {
             self.program_marked(&mut self.command(&program), &marker)?;
             found.names.clear();
@@ -1043,9 +1066,10 @@ impl Job {
             let Some(result) = result else { break };
             self.report(result.0, Some(origin), result.1);
         }
+        let left_out = left_out.into_iter().map(|name| ("Not run, because an #if leaves it out".to_string(), name));
         let unusable = found.unusable.into_iter().map(|name| (format!("Not run, because only tests written as void {name}() can be"), name));
         let unclear = found.unclear.into_iter().map(|name| ("Not run, because the braces before it don't match up. If one is in an #if or a macro, put its partner there too".to_string(), name));
-        for (message, name) in unusable.chain(unclear) {
+        for (message, name) in left_out.chain(unusable).chain(unclear) {
             self.report(TestResult { status: Status::Skipped, ..failed(name, message, Duration::ZERO, String::new()) }, None, None);
         }
         Ok(note.into())
