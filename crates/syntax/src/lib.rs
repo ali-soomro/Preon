@@ -170,6 +170,35 @@ impl Grammar {
         names
     }
 
+    /// The names that Python code uses from outside of it. Not those of attributes and arguments,
+    /// which mean nothing outside of what they belong to.
+    pub fn python_uses(text: &str) -> HashSet<String> {
+        fn uses(node: tree_sitter::Node, text: &Rope) -> HashSet<String> {
+            let read = |node: tree_sitter::Node| text.get_byte_slice(node.byte_range()).map(|name| name.to_string()).unwrap_or_default();
+            if node.kind() == "identifier" {
+                return HashSet::from([read(node)]);
+            }
+            let skipped = match node.kind() {
+                "attribute" => node.child_by_field_name("attribute"),
+                "keyword_argument" | "function_definition" | "class_definition" => node.child_by_field_name("name"),
+                _ => None,
+            };
+            let parts = (0..node.child_count()).filter_map(|i| node.child(i as _)).filter(|part| Some(part.id()) != skipped.map(|part| part.id()));
+            let mut found: HashSet<String> = parts.flat_map(|part| uses(part, text)).collect();
+            if let Some(parameters) = node.child_by_field_name("parameters") {
+                for parameter in (0..parameters.child_count()).filter_map(|i| parameters.child(i as _)) {
+                    // With a default or a type, the name comes first.
+                    let name = parameter.child_by_field_name("name").or_else(|| parameter.named_child(0)).unwrap_or(parameter);
+                    found.remove(&read(name));
+                }
+            }
+            found
+        }
+        let text = Rope::from_str(text);
+        let tree = Grammar::for_path(Path::new("a.py")).unwrap().parse(&text, None);
+        tree.map(|tree| uses(tree.root_node(), &text)).unwrap_or_default()
+    }
+
     /// Styles for part of the text, in order and without overlaps.
     pub fn styles(&self, tree: &Tree, text: &Rope, range: Range<usize>) -> Vec<(Range<usize>, Style)> {
         let mut cursor = QueryCursor::new();
@@ -261,6 +290,13 @@ mod tests {
 
     fn has(styles: &[(String, Style)], text: &str, style: Style) {
         assert!(styles.contains(&(text.into(), style)), "{text} should be {style:?} in {styles:?}");
+    }
+
+    #[test]
+    fn uses_in_python() {
+        let mut found: Vec<_> = Grammar::python_uses("\"\"\"list\"\"\"\n# set\ndef f(a, next, d=1, *e, g: int = 2):\n    assert all(x.sum(max=len(a)) for x in b), f'min {any(c)}', next, d, e, g\nh = lambda i: i\n").into_iter().collect();
+        found.sort();
+        assert_eq!(found, ["all", "any", "b", "c", "h", "int", "len", "x"]);
     }
 
     #[test]

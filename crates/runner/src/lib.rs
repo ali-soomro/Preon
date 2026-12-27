@@ -172,10 +172,16 @@ struct CTests {
 
 /// The rest of a // comment, which goes on in the next line after a backslash.
 fn skip_line(chars: &mut std::iter::Peekable<std::str::Chars>) {
-    let mut last = ' ';
-    while let Some(c) = chars.next_if(|c| *c != '\n' || last == '\\') {
-        last = if c == '\r' { last } else { c };
+    let mut joined = false;
+    while let Some(c) = chars.next_if(|c| *c != '\n' || joined) {
+        joined = joins_next(joined, c);
     }
+}
+
+/// Whether the next line belongs to this one after another character. That's so after a
+/// backslash, and spaces after that don't matter.
+fn joins_next(joined: bool, c: char) -> bool {
+    c == '\\' || joined && matches!(c, ' ' | '\t' | '\r')
 }
 
 /// Finds test functions in C or C++ by following its braces.
@@ -233,8 +239,14 @@ fn c_tests(text: &str) -> CTests {
             }
             // Preprocessor lines, including those continued with a backslash.
             '#' if first => {
-                let (mut last, mut text, mut quoted) = (' ', String::new(), false);
-                while let Some(c) = chars.next_if(|c| *c != '\n' || last == '\\') {
+                let (mut last, mut text, mut quoted, mut joined) = (' ', String::new(), false, false);
+                while let Some(c) = chars.next_if(|c| *c != '\n' || joined) {
+                    joined = joins_next(joined, c);
+                    if c == '\n' {
+                        text.truncate(text.trim_end().trim_end_matches('\\').len());
+                        (last, _) = (' ', text.push(' '));
+                        continue;
+                    }
                     if c == '/' && last == '/' && !quoted {
                         text.pop();
                         skip_line(&mut chars);
@@ -251,10 +263,9 @@ fn c_tests(text: &str) -> CTests {
                         continue;
                     }
                     quoted ^= c == '"' && last != '\\';
-                    last = if c == '\r' { last } else { c };
+                    last = c;
                     text.push(c);
                 }
-                let text = text.replace("\\\r\n", " ").replace("\\\n", " ");
                 let (word, condition) = text.trim().split_at(text.trim().find(|c: char| !c.is_alphabetic()).unwrap_or(text.trim().len()));
                 let part = |done: bool| match condition.trim().trim_matches(['(', ')']).trim() {
                     "0" | "false" if word.ends_with("if") => (false, done),
@@ -1136,8 +1147,8 @@ mod tests {
         let parts = "#if 0\nvoid test_a() {}\n#elif 0\nvoid test_b() {}\n#elif X\nvoid test_c() {}\n#else\nvoid test_d() {}\n#endif\n#if (1)\nvoid test_e() {}\n#elif X\nvoid test_f() {}\n#else\nvoid test_g() {}\n#endif\n#ifdef X\n#if 0\n#else\nvoid test_h() {}\n#endif\n#else\nvoid test_i() {}\n#endif\n#else\n#endif\n#if 10\nvoid test_j() {}\n#endif\n";
         let comments = "#if 0 /* x */ || 1\nvoid test_a() {}\n#endif\n#if /* 1 */ 0 // 1\nvoid test_b() {}\n#endif /* over\nvoid test_c() {}\ntwo lines */\n#define ALL \"/*\"\nvoid test_d() {}\n#if \\\n 0\nvoid test_e() {}\n#endif\n";
         assert_eq!(c_tests(comments).names, ["test_a", "test_d"]);
-        let skipped = "#if 0\n/*\n#if 0\n*/\n// #if 0 /*\ndon't /* \n\"/*\" '\\'' '\"' /* \" */\n#endif\nvoid test_a() {}\n/*\n*/ #if 0\nvoid test_b() {}\n/* */ #else\nvoid test_c() {}\n#endif\n// a \\\r\n#if 0\nvoid test_d() {}\n#define A \"/*\" // b /* c\nvoid test_e() {}\n#if 0\nauto a = R\"(\n/*\n#endif\n)\";\n#endif\nvoid test_f() {}\n";
-        assert_eq!(c_tests(skipped).names, ["test_a", "test_c", "test_d", "test_e", "test_f"]);
+        let skipped = "#if 0\n/*\n#if 0\n*/\n// #if 0 /*\ndon't /* \n\"/*\" '\\'' '\"' /* \" */\n#endif\nvoid test_a() {}\n/*\n*/ #if 0\nvoid test_b() {}\n/* */ #else\nvoid test_c() {}\n#endif\n// a \\\r\n#if 0\nvoid test_d() {}\n#define A \"/*\" // b /* c\nvoid test_e() {}\n#if 0\nauto a = R\"(\n/*\n#endif\n)\";\n#endif\nvoid test_f() {}\n// \\ \t\n#if 0\n#if 1 \\  \n - 1 \\ \r\n\nvoid test_g() {}\n#endif\n#if \\ \n0\nvoid test_h() {}\n#endif\n";
+        assert_eq!(c_tests(skipped).names, ["test_a", "test_c", "test_d", "test_e", "test_f", "test_g"]);
         assert_eq!(c_tests(parts).names, ["test_c", "test_d", "test_e", "test_h", "test_i", "test_j"]);
         let long: String = (1..=50).map(|i| format!("    x({i})\n")).collect();
         let shown = |at| code_of(&long, (1, 50), at);

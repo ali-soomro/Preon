@@ -324,8 +324,10 @@ impl Version {
         let names = Grammar::python_names;
         let mut theirs = if self.language == Language::Python { names(self.tests) } else { HashSet::new() };
         // Such as `all` and `sorted`.
-        let used = self.tests.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| !theirs.is_empty() && BUILT_IN.contains(word));
-        theirs.extend(used.map(|word| (word.to_string(), String::new())).collect::<Vec<_>>());
+        if !theirs.is_empty() {
+            let used = Grammar::python_uses(self.tests).into_iter().filter(|name| BUILT_IN.contains(&name.as_str()));
+            theirs.extend(used.map(|name| (name, String::new())));
+        }
         // Importing the same thing again changes nothing.
         let replaces = |(name, what): &(String, String)| name == "*" || theirs.iter().any(|(other, from)| name == other && (what.is_empty() || what != from));
         theirs.is_empty() || [before, after].iter().flat_map(|own| names(own)).all(|name| !replaces(&name))
@@ -914,6 +916,10 @@ mod tests {
         let peak = PROBLEMS.iter().find(|problem| problem.title == "Find Peak Element").unwrap().version(Language::Python);
         assert!(!peak.has_its_tests(&format!("{}\n\nfrom numpy import all\n", peak.tests)));
         assert!(peak.has_its_tests(&format!("{}\n\nfrom numpy import array\n", peak.tests)));
+        // It's only mentioned in the text.
+        let rotate = PROBLEMS.iter().find(|problem| problem.title == "Rotate List").unwrap().version(Language::Python);
+        assert!(rotate.tests.contains("list"));
+        assert!(rotate.has_its_tests(&format!("{}\n\nlist = linked(1, 2, 3)\n", rotate.tests)));
         assert!(!version.has_its_tests(&format!("def invert(x): pass\n{}", version.tests)));
     }
 
