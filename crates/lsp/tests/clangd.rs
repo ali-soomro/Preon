@@ -104,6 +104,27 @@ fn a_server_that_dies_is_reported() {
 }
 
 #[test]
+fn a_server_that_leaves_something_running_is_reported_too() {
+    let (send, events) = channel();
+    let args = ["-c".to_string(), "sleep 60 & echo $! >&2; exit 3".to_string()];
+    let _client = Client::start("/bin/sh", &args, &path_var(), &std::env::temp_dir(), json!({}), move |e| { let _ = send.send(e); }).unwrap();
+    let Event::Exited(log) = events.recv_timeout(WAIT).unwrap() else { panic!() };
+    // And what it left is gone.
+    let running = std::process::Command::new("/bin/ps").args(["-o", "stat=", "-p", log.trim()]).output().unwrap().stdout;
+    assert!(running.is_empty() || running.starts_with(b"Z"), "{log}: {}", String::from_utf8_lossy(&running));
+}
+
+#[test]
+fn a_server_that_refuses_to_start_is_reported() {
+    let (send, events) = channel();
+    let answer = r#"{"jsonrpc":"2.0","id":0,"error":{"code":-32603,"message":"startup failed"}}"#;
+    let script = format!("echo reading settings >&2; printf 'Content-Length: {}\\r\\n\\r\\n%s' '{answer}'; sleep 60", answer.len());
+    let _client = Client::start("/bin/sh", &["-c".into(), script], &path_var(), &std::env::temp_dir(), json!({}), move |e| { let _ = send.send(e); }).unwrap();
+    // The reason comes last, because that's what is shown.
+    match events.recv_timeout(WAIT).unwrap() { Event::Exited(log) => assert_eq!(log, "reading settings\nstartup failed"), other => panic!("{other:?}") }
+}
+
+#[test]
 fn closing_the_client_stops_the_server() {
     let s = open("closing", "int main() {}\n");
     s.diagnostics(0);

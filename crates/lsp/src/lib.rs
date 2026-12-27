@@ -8,8 +8,9 @@ use std::{
     ffi::OsStr,
     io::{self, BufRead, BufReader, Read, Write},
     ops::Range,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -82,7 +83,9 @@ enum Outgoing {
 pub struct Client {
     outgoing: Sender<Outgoing>,
     next_id: AtomicU64,
-    child: Arc<Mutex<Child>>,
+    /// The server and what it started. `None` once it's gone, because then the number could mean
+    /// something else.
+    group: Arc<Mutex<Option<i32>>>,
 }
 
 const INITIALIZE: u64 = 0;
@@ -104,12 +107,24 @@ impl Client {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .process_group(0)
             .spawn()?;
         let mut stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
-        let child = Arc::new(Mutex::new(child));
+        let group = Arc::new(Mutex::new(Some(child.id() as i32)));
         let (outgoing, messages) = channel();
+
+        // What the server started can outlive it. Then its output would never end.
+        thread::spawn({
+            let group = group.clone();
+            move || {
+                let _ = child.wait();
+                // Also if it was stopped, because what it was just starting can be missed then.
+                end(&group);
+                *group.lock().unwrap() = None;
+            }
+        });
 
         // Keeping the log drained matters: a server blocks once its log pipe fills up.
         let log = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -191,28 +206,31 @@ impl Client {
         });
 
         thread::spawn({
-            let (outgoing, child) = (outgoing.clone(), child.clone());
+            let (outgoing, group) = (outgoing.clone(), group.clone());
             move || {
                 let mut stdout = BufReader::new(stdout);
-                let mut problem = String::new();
-                loop {
+                let problem = loop {
                     match read_message(&mut stdout) {
-                        Ok(Some(message)) => receive(message, &settings, &outgoing, &on_event),
-                        Ok(None) => break,
-                        Err(error) => {
-                            problem = format!("{error}\n");
-                            break;
+                        Ok(Some(message)) => {
+                            if let Err(error) = receive(message, &settings, &outgoing, &on_event) {
+                                break Some(error);
+                            }
                         }
+                        Ok(None) => break None,
+                        Err(error) => break Some(error.to_string()),
                     }
-                }
-                let _ = child.lock().unwrap().kill();
-                let _ = child.lock().unwrap().wait();
+                };
+                end(&group);
                 let _ = logger.join();
-                on_event(Event::Exited(problem + &log.lock().unwrap().join("\n")));
+                // Also lets go of what was held back.
+                let _ = outgoing.send(Outgoing::Quit);
+                let mut log = log.lock().unwrap();
+                log.extend(problem);
+                on_event(Event::Exited(log.join("\n")));
             }
         });
 
-        Ok(Client { outgoing, next_id: AtomicU64::new(INITIALIZE + 1), child })
+        Ok(Client { outgoing, next_id: AtomicU64::new(INITIALIZE + 1), group })
     }
 
     fn notify(&self, method: &str, params: Value) {
@@ -274,22 +292,34 @@ impl Client {
 impl Drop for Client {
     fn drop(&mut self) {
         let _ = self.outgoing.send(Outgoing::Quit);
-        let child = self.child.clone();
+        let group = self.group.clone();
         // Give it a moment to leave politely, without holding up the editor.
         thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(2);
             while Instant::now() < deadline {
-                if !matches!(child.lock().unwrap().try_wait(), Ok(None)) {
+                if group.lock().unwrap().is_none() {
                     return;
                 }
                 thread::sleep(Duration::from_millis(20));
             }
-            let _ = child.lock().unwrap().kill();
+            end(&group);
         });
     }
 }
 
-fn receive(message: Value, settings: &Value, outgoing: &Sender<Outgoing>, on_event: &impl Fn(Event)) {
+/// Stops a server and everything it started.
+fn end(group: &Mutex<Option<i32>>) {
+    unsafe extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+    if let Some(group) = *group.lock().unwrap() {
+        // SAFETY: a plain system call.
+        unsafe { kill(-group, 9) };
+    }
+}
+
+/// Fails if the server says it can't start.
+fn receive(message: Value, settings: &Value, outgoing: &Sender<Outgoing>, on_event: &impl Fn(Event)) -> Result<(), String> {
     let method = message["method"].as_str();
     match (method, message.get("id")) {
         // The server asks us something. It must always get an answer.
@@ -312,7 +342,7 @@ fn receive(message: Value, settings: &Value, outgoing: &Sender<Outgoing>, on_eve
         }
         (Some("textDocument/publishDiagnostics"), None) => {
             let params = &message["params"];
-            let Some(path) = params["uri"].as_str().and_then(path) else { return };
+            let Some(path) = params["uri"].as_str().and_then(path) else { return Ok(()) };
             let items = params["diagnostics"].as_array().into_iter().flatten().filter_map(diagnostic).collect();
             on_event(Event::Diagnostics { path, version: params["version"].as_u64(), items });
         }
@@ -323,7 +353,8 @@ fn receive(message: Value, settings: &Value, outgoing: &Sender<Outgoing>, on_eve
                 None => Ok(message["result"].clone()),
             };
             match message["id"].as_u64() {
-                Some(INITIALIZE) if result.is_ok() => {
+                Some(INITIALIZE) => {
+                    result?;
                     let _ = outgoing.send(Outgoing::Initialized);
                     on_event(Event::Ready);
                 }
@@ -332,6 +363,7 @@ fn receive(message: Value, settings: &Value, outgoing: &Sender<Outgoing>, on_eve
             }
         }
     }
+    Ok(())
 }
 
 fn write_message(out: &mut impl Write, message: &Value) -> io::Result<()> {
