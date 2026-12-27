@@ -917,6 +917,64 @@ fn a_mistake_doesnt_make_other_changes_newer(_: &mut TestAppContext) {
     fs::remove_dir_all(&themes).unwrap();
 }
 
+/// A slow drive or a busy computer can delay everything after that.
+#[gpui::test]
+fn a_change_counts_from_the_key_press(cx: &mut TestAppContext) {
+    use editor::keymap::{Change, Shortcut};
+    use gpui::EntityInputHandler;
+    alone();
+    fs::write(config().join("settings.json"), "{ \"font_size\": 14 }").unwrap();
+    fs::write(config().join("keybindings.json"), "[]").unwrap();
+    let (w, cx) = start(cx, &[]);
+    let tick = |cx: &mut VisualTestContext| { cx.executor().advance_clock(Duration::from_secs(1)); cx.run_until_parked(); };
+    let folder = folder("key-press");
+    assert!(std::process::Command::new("git").current_dir(&folder).args(["init", "--quiet", "--bare", "server"]).status().unwrap().success());
+    w.update(cx, |w, cx| w.sync_with(folder.join("server").to_str().unwrap().into(), cx));
+    wait("the first sync", &w, cx, |w| !w.is_syncing());
+    let journal = || -> serde_json::Value { serde_json::from_str(&fs::read_to_string(editor::settings_screen::data_folder().join("sync/changes.json")).unwrap()).unwrap() };
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+
+    w.update_in(cx, |w, window, cx| w.open(config().join("settings.json"), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input("{ \"font_size\": 16 }");
+    // Everything in the background waits until the test does.
+    w.update_in(cx, |w, window, cx| w.run(&Run(Command::Save), window, cx));
+    let pressed = now();
+    std::thread::sleep(Duration::from_millis(50));
+    tick(cx);
+    assert_eq!(journal()["values"]["settings/font_size"], 16);
+    assert!(journal()["times"]["settings/font_size"][0].as_u64().unwrap() <= pressed);
+
+    // One that has to wait for another save, and then one with something typed after it.
+    for (size, typed_after) in [(17, false), (18, true)] {
+        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_input(&format!("{{ \"font_size\": {}, \"tab_size\": 4 }}", size + 10));
+        w.update_in(cx, |w, window, cx| w.run(&Run(Command::Save), window, cx));
+        let typed = w.update_in(cx, |w, window, cx| {
+            w.run(&Run(Command::SelectAll), window, cx);
+            w.replace_text_in_range(None, &format!("{{ \"font_size\": {size}, \"tab_size\": 4 }}"), window, cx);
+            w.run(&Run(Command::Save), window, cx);
+            now()
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        if typed_after { w.update_in(cx, |w, window, cx| w.replace_text_in_range(None, " ", window, cx)); }
+        let later = now();
+        tick(cx);
+        tick(cx);
+        assert_eq!(journal()["values"]["settings/font_size"], size);
+        let time = journal()["times"]["settings/font_size"][0].as_u64().unwrap();
+        assert!(if typed_after { time >= later } else { time <= typed }, "{size}: {time} {typed} {later}");
+    }
+
+    w.update(cx, |w, cx| w.change_shortcut(Change::Set { command: Command::Undo, old: None::<Shortcut>, keys: "cmd-7".into() }, cx));
+    let pressed = now();
+    std::thread::sleep(Duration::from_millis(50));
+    tick(cx);
+    assert_eq!(journal()["values"]["keys/mac//cmd-7"], "edit.undo");
+    assert!(journal()["times"]["keys/mac//cmd-7"][0].as_u64().unwrap() <= pressed);
+}
+
 /// The answer to the first sync gets lost, so this computer doesn't know that it has worked.
 #[gpui::test]
 fn changes_count_after_a_first_sync_that_failed(cx: &mut TestAppContext) {

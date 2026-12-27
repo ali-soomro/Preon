@@ -136,10 +136,10 @@ pub(crate) fn keep_notes() {
     engine().keep_notes();
 }
 
-/// Notes for what saving one of these files is about to change. It never waits.
-pub(crate) fn note_save(shared: &Shared, before: &str, after: &str) -> Vec<Change> {
-    let now = SystemTime::now();
-    shared.changes(before, after).into_iter().map(|(name, value)| engine().note(&name, value, now)).collect()
+/// Notes for what saving one of these files is about to change. It never waits. `asked` is when
+/// you asked for it, before anything was read.
+pub(crate) fn note_save(shared: &Shared, asked: SystemTime, before: &str, after: &str) -> Vec<Change> {
+    shared.changes(before, after).into_iter().map(|(name, value)| engine().note(&name, value, asked)).collect()
 }
 
 /// `new` is for a repository you've just chosen, which isn't remembered until it works.
@@ -210,6 +210,7 @@ impl Workspace {
     }
 
     fn change_setting(&mut self, name: &str, value: Option<Value>, layer: Layer, cx: &mut Context<Self>) -> Result<(), String> {
+        let asked = SystemTime::now();
         let file = look::settings_file(layer);
         let file = std::fs::canonicalize(&file).unwrap_or(file);
         if self.tabs.iter().any(|tab| tab.path.as_ref() == Some(&file) && (tab.document.is_modified() || tab.saving.is_some())) {
@@ -217,7 +218,7 @@ impl Workspace {
         }
         let synced = self.is_synced() && layer == Layer::Everywhere;
         // Before the change, so that a sync can't see that without this.
-        let note = synced.then(|| engine().note(&setting_key(name), value.clone().unwrap_or_default(), SystemTime::now()));
+        let note = synced.then(|| engine().note(&setting_key(name), value.clone().unwrap_or_default(), asked));
         let (text, stamp) = look::change(name, value.as_ref(), layer)?;
         // It has nothing unsaved, or this wouldn't have got here.
         if let Some(index) = self.tabs.iter().position(|tab| tab.path.as_ref() == Some(&file)) {

@@ -11,7 +11,7 @@ use crate::{
 };
 use editor_core::Document;
 use gpui::{Context, Keystroke, MouseButton, ScrollHandle, Window, div, prelude::*, px, rgb};
-use std::{path::Path, time::{Duration, Instant}};
+use std::{path::Path, time::{Duration, Instant, SystemTime}};
 
 pub(crate) struct Shortcuts {
     pub(crate) search: Document,
@@ -217,6 +217,7 @@ impl Workspace {
     }
 
     pub fn change_shortcut(&mut self, change: Change, cx: &mut Context<Self>) {
+        let asked = SystemTime::now();
         let file = std::fs::canonicalize(keymap::user_file()).unwrap_or(keymap::user_file());
         let open = self.tabs.iter().position(|tab| tab.path.as_ref() == Some(&file));
         let unsaved = open.is_some_and(|index| self.tabs[index].document.is_modified() || self.tabs[index].saving.is_some());
@@ -238,7 +239,7 @@ impl Workspace {
         self.changing_shortcut = true;
         let synced = self.is_synced();
         let saving = cx.background_spawn(async move {
-            let notes = |before: &str, text: &str| if synced { note_save(&Shared::Shortcuts, before, text) } else { vec![] };
+            let notes = |before: &str, text: &str| if synced { note_save(&Shared::Shortcuts, asked, before, text) } else { vec![] };
             let (text, stamp, notes) = keymap::save_change(&change, notes)?;
             notes.into_iter().for_each(editor_sync::Change::made);
             Ok((text, stamp))

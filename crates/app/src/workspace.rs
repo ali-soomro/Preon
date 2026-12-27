@@ -129,8 +129,9 @@ pub struct Tab {
     close_when_saved: bool,
     /// You made this empty file or typed in it, so it's more than a stand-in for no files.
     wanted: bool,
-    /// Asked to save while a save was running. Only one runs at a time.
-    save_again: bool,
+    /// When you asked to save while a save was running, and the version of the text then. Only one
+    /// runs at a time.
+    save_again: Option<(SystemTime, u64)>,
 }
 
 impl Tab {
@@ -756,7 +757,7 @@ impl Workspace {
             saving: None,
             close_when_saved: false,
             wanted: false,
-            save_again: false,
+            save_again: None,
         };
         // A file replaces the empty tab the window started with.
         if self.is_blank() && tab.path.is_some() {
@@ -894,17 +895,22 @@ impl Workspace {
     }
 
     pub(crate) fn save(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_from(index, SystemTime::now(), window, cx);
+    }
+
+    /// `asked` is when you asked for it. Everything from here on can take a while.
+    fn save_from(&mut self, index: usize, asked: SystemTime, window: &mut Window, cx: &mut Context<Self>) {
         let tab = &self.tabs[index];
         let Some(path) = tab.path.clone() else {
             return self.save_as(index, window, cx);
         };
         if tab.saving.is_some() {
-            self.tabs[index].save_again = true;
+            self.tabs[index].save_again = Some((asked, tab.document.version()));
             return;
         }
         let found = files::stamp(&path);
         if found == tab.disk {
-            return self.write(index, path, found, window, cx);
+            return self.write(index, path, found, asked, window, cx);
         }
         let id = tab.id;
         let answer = window.prompt(
@@ -916,6 +922,7 @@ impl Workspace {
         );
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
+            let asked = SystemTime::now();
             if answer != Ok(0) {
                 this.update(cx, |this, _| this.tests.after_saving = None).ok();
             }
@@ -923,7 +930,7 @@ impl Workspace {
                 this.update_in(cx, |this, window, cx| {
                     if let Some(index) = this.index_of(id) {
                         // `found` is the version you agreed to replace.
-                        this.write(index, path, found, window, cx);
+                        this.write(index, path, found, asked, window, cx);
                     }
                 })
                 .ok();
@@ -941,10 +948,11 @@ impl Workspace {
         let choice = cx.prompt_for_new_path(&folder, Some(&tab.name()));
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(path))) = choice.await {
+                let asked = SystemTime::now();
                 this.update_in(cx, |this, window, cx| {
                     if let Some(index) = this.index_of(id) {
                         let found = files::stamp(&path);
-                        this.write(index, path, found, window, cx);
+                        this.write(index, path, found, asked, window, cx);
                     }
                 })
                 .ok();
@@ -953,7 +961,7 @@ impl Workspace {
         .detach();
     }
 
-    fn write(&mut self, index: usize, path: PathBuf, replaces: Option<Stamp>, window: &mut Window, cx: &mut Context<Self>) {
+    fn write(&mut self, index: usize, path: PathBuf, replaces: Option<Stamp>, asked: SystemTime, window: &mut Window, cx: &mut Context<Self>) {
         // The file itself may not exist yet, but its folder does. This also sees through links.
         let path = std::fs::canonicalize(&path).unwrap_or_else(|_| {
             let folder = path.parent().and_then(|folder| std::fs::canonicalize(folder).ok());
@@ -978,7 +986,7 @@ impl Workspace {
             let path = path.clone();
             let shared = shared.clone();
             async move {
-                let notes = shared.map(|shared| note_save(&shared, &files::read_config(&path).unwrap_or_default(), &text.to_string()));
+                let notes = shared.map(|shared| note_save(&shared, asked, &files::read_config(&path).unwrap_or_default(), &text.to_string()));
                 let saved = files::write(&path, replaces, text.chunks())?;
                 notes.into_iter().flatten().for_each(editor_sync::Change::made);
                 Ok::<_, std::io::Error>(saved)
@@ -1009,12 +1017,14 @@ impl Workspace {
                             client.did_save(path);
                         }
                         this.message = format!("Saved {}", this.tabs[index].name());
-                        if std::mem::take(&mut this.tabs[index].save_again) && this.tabs[index].document.is_modified() {
-                            this.save(index, window, cx);
+                        if let Some((asked, version)) = this.tabs[index].save_again.take().filter(|_| this.tabs[index].document.is_modified()) {
+                            // What you've typed since is saved too.
+                            let asked = if this.tabs[index].document.version() == version { asked } else { SystemTime::now() };
+                            this.save_from(index, asked, window, cx);
                         }
                     }
                     Err(error) => {
-                        this.tabs[index].save_again = false;
+                        this.tabs[index].save_again = None;
                         this.tests.after_saving = None;
                         this.message = format!("Couldn't save: {error}");
                     }
