@@ -312,15 +312,19 @@ impl Drop for Client {
     }
 }
 
-/// Stops a server and everything it started.
 fn end(group: &Mutex<Option<i32>>) {
+    if let Some(group) = *group.lock().unwrap() {
+        kill_group(group);
+    }
+}
+
+/// Stops a program that has a process group of its own, and everything it started.
+pub fn kill_group(group: i32) {
     unsafe extern "C" {
         fn kill(pid: i32, signal: i32) -> i32;
     }
-    if let Some(group) = *group.lock().unwrap() {
-        // SAFETY: a plain system call.
-        unsafe { kill(-group, 9) };
-    }
+    // SAFETY: a plain system call.
+    unsafe { kill(-group, 9) };
 }
 
 /// Fails if the server says it can't start.

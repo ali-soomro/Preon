@@ -219,3 +219,15 @@ fn a_server_that_starts_later_gets_every_open_file(cx: &mut TestAppContext) {
     run(&w, cx, Command::RestartServer);
     assert_eq!(opened(&each[2], 1), each);
 }
+
+#[gpui::test]
+fn formatting_runs_once_for_the_same_text(cx: &mut TestAppContext) {
+    let (_turn, folder) = project("format", json!({}), &[("a.py", "a\n")]);
+    let (w, cx) = start(cx, &[folder.join("a.py")]);
+    let runs = || fs::read_to_string(folder.join("ruff.log")).unwrap_or_default().lines().count();
+    w.update_in(cx, |w, window, cx| for _ in 0..3 { w.run(&Run(Command::Format), window, cx) });
+    cx.run_until_parked();
+    assert_eq!(runs(), 1);
+    run(&w, cx, Command::Format);
+    assert_eq!(runs(), 2);
+}

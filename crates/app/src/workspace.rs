@@ -292,6 +292,8 @@ pub struct Workspace {
     /// about a file you closed is taken for what's in it when you open it again.
     sent: u64,
     pending: HashMap<(u64, u64), Pending>,
+    /// The tab that a formatter runs for, and the version of its text.
+    formatting: Option<(u64, u64)>,
     events: mpsc::UnboundedSender<(ServerKey, u64, Event)>,
     closing: bool,
     /// Where the session is kept. `None` if another running editor has it.
@@ -417,6 +419,7 @@ impl Workspace {
             generation: 0,
             sent: 0,
             pending: HashMap::new(),
+            formatting: None,
             events,
             closing: false,
             session: None,
@@ -2027,14 +2030,19 @@ impl Workspace {
             return;
         };
         let (id, version, text) = (tab.id, tab.document.version(), tab.document.snapshot());
+        if self.formatting == Some((id, version)) {
+            return;
+        }
+        self.formatting = Some((id, version));
         let running = cx.background_spawn(async move {
             let text = text.to_string();
-            let formatted = pipe(&program, args, &path, &text)?;
+            let formatted = pipe(&program, args, &path, &text, Duration::from_secs(10))?;
             Ok::<_, String>(smallest_edit(&text, &formatted))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = running.await;
             this.update(cx, |this, cx| {
+                this.formatting.take_if(|running| *running == (id, version));
                 match (result, this.index_of(id)) {
                     (Ok(Some(edit)), Some(index)) if this.tabs[index].document.version() == version => {
                         this.tabs[index].document.edit(vec![edit]);
@@ -2279,9 +2287,9 @@ impl Workspace {
     }
 }
 
-/// Runs a formatter: text in, formatted text out.
-fn pipe(program: &Path, args: &[&str], path: &Path, text: &str) -> Result<String, String> {
-    use std::process::{Command, Stdio};
+/// Runs a formatter: text in, formatted text out. It's stopped if it takes longer than `limit`.
+fn pipe(program: &Path, args: &[&str], path: &Path, text: &str, limit: Duration) -> Result<String, String> {
+    use std::{os::unix::process::CommandExt, process::{Command, Stdio}, sync::mpsc::{RecvTimeoutError, channel}};
     let mut child = Command::new(program)
         .args(args)
         .arg(path)
@@ -2290,14 +2298,29 @@ fn pipe(program: &Path, args: &[&str], path: &Path, text: &str) -> Result<String
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .process_group(0)
         .spawn()
         .map_err(|error| error.to_string())?;
     let mut stdin = child.stdin.take().unwrap();
+    let group = child.id() as i32;
+    let (done, finished) = channel::<()>();
     // Write while reading, or both sides can end up waiting for each other.
-    let output = std::thread::scope(|scope| {
+    let (output, late) = std::thread::scope(|scope| {
         scope.spawn(move || std::io::Write::write_all(&mut stdin, text.as_bytes()));
-        child.wait_with_output()
+        let late = scope.spawn(move || {
+            let late = finished.recv_timeout(limit) == Err(RecvTimeoutError::Timeout);
+            if late {
+                lsp::kill_group(group);
+            }
+            late
+        });
+        let output = child.wait_with_output();
+        drop(done);
+        (output, late.join().unwrap())
     });
+    if late {
+        return Err(format!("{} didn't answer", program.file_name().unwrap_or_default().display()));
+    }
     let output = output.map_err(|error| error.to_string())?;
     if !output.status.success() {
         let log = String::from_utf8_lossy(&output.stderr);
@@ -2842,6 +2865,16 @@ mod tests {
             w.accept_completion();
             assert_eq!((w.text().as_str(), w.tab().document.selections()), ("al\nal", &both[..]));
         });
+    }
+
+    #[test]
+    fn a_formatter_that_hangs_is_stopped() {
+        let start = std::time::Instant::now();
+        // What it starts itself would keep its output open.
+        let result = pipe(Path::new("/bin/sh"), &["-c", "sleep 60; true"], Path::new("/tmp/a.py"), "x", Duration::from_millis(200));
+        assert_eq!(result, Err("sh didn't answer".into()));
+        assert!(start.elapsed() < Duration::from_secs(50));
+        assert_eq!(pipe(Path::new("/bin/sh"), &["-c", "cat"], Path::new("/tmp/a.py"), "x", Duration::from_secs(60)), Ok("x".into()));
     }
 
     #[gpui::test]
