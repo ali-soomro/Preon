@@ -125,6 +125,13 @@ def call(function):
     result = function()
     if inspect.iscoroutine(result):
         asyncio.run(result)
+    elif asyncio.isfuture(result):
+        # Such as from asyncio.gather. It belongs to a loop already.
+        result.get_loop().run_until_complete(result)
+    elif inspect.isawaitable(result):
+        async def rest():
+            await result
+        asyncio.run(rest())
     elif inspect.isgenerator(result) or inspect.isasyncgen(result):
         # Its body hasn't run at all, so it mustn't count as passed.
         raise TypeError("this test uses yield, which isn't supported. Use a loop with assert instead")

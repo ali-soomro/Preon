@@ -196,6 +196,8 @@ fn c_tests(text: &str) -> CTests {
     let mut test: Option<(usize, usize)> = None;
     let mut chars = text.chars().peekable();
     let (mut line_start, mut previous) = (true, ' ');
+    // Whether the word that's being read is a number.
+    let mut number: Option<bool> = None;
     // For each open #if: whether this part of it may be compiled, and whether an earlier part
     // or this one surely is. Only 0 and 1 are understood.
     let mut ifs: Vec<(bool, bool)> = vec![];
@@ -203,6 +205,12 @@ fn c_tests(text: &str) -> CTests {
         let first = line_start;
         line_start = c == '\n' || (line_start && c.is_whitespace());
         let before = std::mem::replace(&mut previous, c);
+        // An apostrophe can also separate digits: 1'000.
+        if c == '\'' && number == Some(true) && chars.peek().is_some_and(char::is_ascii_alphanumeric) {
+            continue;
+        }
+        let in_word = c.is_ascii_alphanumeric() || c == '_';
+        number = in_word.then(|| number.unwrap_or(c.is_ascii_digit()));
         let skipped = ifs.iter().any(|(on, _)| !on);
         match c {
             '/' if chars.peek() == Some(&'/') => drop(skip_line(&mut chars)),
@@ -286,8 +294,6 @@ fn c_tests(text: &str) -> CTests {
                     _ => {}
                 }
             }
-            // An apostrophe can also separate digits: 1'000.
-            '\'' if head.ends_with(|c: char| c.is_ascii_hexdigit()) => {}
             '"' | '\'' => {
                 while let Some(next) = chars.next() {
                     match next {
@@ -1152,8 +1158,8 @@ mod tests {
         let parts = "#if 0\nvoid test_a() {}\n#elif 0\nvoid test_b() {}\n#elif X\nvoid test_c() {}\n#else\nvoid test_d() {}\n#endif\n#if (1)\nvoid test_e() {}\n#elif X\nvoid test_f() {}\n#else\nvoid test_g() {}\n#endif\n#ifdef X\n#if 0\n#else\nvoid test_h() {}\n#endif\n#else\nvoid test_i() {}\n#endif\n#else\n#endif\n#if 10\nvoid test_j() {}\n#endif\n";
         let comments = "#if 0 /* x */ || 1\nvoid test_a() {}\n#endif\n#if /* 1 */ 0 // 1\nvoid test_b() {}\n#endif /* over\nvoid test_c() {}\ntwo lines */\n#define ALL \"/*\"\nvoid test_d() {}\n#if \\\n 0\nvoid test_e() {}\n#endif\n";
         assert_eq!(c_tests(comments).names, ["test_a", "test_d"]);
-        let skipped = "#if 0\n/*\n#if 0\n*/\n// #if 0 /*\ndon't /* \n\"/*\" '\\'' '\"' /* \" */\n#endif\nvoid test_a() {}\n/*\n*/ #if 0\nvoid test_b() {}\n/* */ #else\nvoid test_c() {}\n#endif\n// a \\\r\n#if 0\nvoid test_d() {}\n#define A \"/*\" // b /* c\nvoid test_e() {}\n#if 0\nauto a = R\"(\n/*\n#endif\n)\";\n#endif\nvoid test_f() {}\n// \\ \t\n#if 0\n#if 1 \\  \n - 1 \\ \r\n\nvoid test_g() {}\n#endif\n#if \\ \n0\nvoid test_h() {}\n#endif\n";
-        assert_eq!(c_tests(skipped).names, ["test_a", "test_c", "test_d", "test_e", "test_f", "test_g"]);
+        let skipped = "#if 0\n/*\n#if 0\n*/\n// #if 0 /*\ndon't /* \n\"/*\" '\\'' '\"' /* \" */\n#endif\nvoid test_a() {}\n/*\n*/ #if 0\nvoid test_b() {}\n/* */ #else\nvoid test_c() {}\n#endif\n// a \\\r\n#if 0\nvoid test_d() {}\n#define A \"/*\" // b /* c\nvoid test_e() {}\n#if 0\nauto a = R\"(\n/*\n#endif\n)\";\n#endif\nvoid test_f() {}\n// \\ \t\n#if 0\n#if 1 \\  \n - 1 \\ \r\n\nvoid test_g() {}\n#endif\n#if \\ \n0\nvoid test_h() {}\n#endif\n#if 0\nint a = 0xf'f00; /* b\n#if 0\n*/\n#endif\nvoid test_i() {}\n";
+        assert_eq!(c_tests(skipped).names, ["test_a", "test_c", "test_d", "test_e", "test_f", "test_g", "test_i"]);
         assert_eq!(c_tests(parts).names, ["test_c", "test_d", "test_e", "test_h", "test_i", "test_j"]);
         let long: String = (1..=50).map(|i| format!("    x({i})\n")).collect();
         let shown = |at| code_of(&long, (1, 50), at);

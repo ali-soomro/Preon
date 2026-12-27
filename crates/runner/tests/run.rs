@@ -517,10 +517,21 @@ class T(unittest.IsolatedAsyncioTestCase):
     async def test_wrapped(self): await self.check(False)
     def test_own_loop(self): asyncio.run(asyncio.sleep(0))
     def test_yield(self): yield
+class Plain(unittest.TestCase):
+    def test_future(self):
+        asyncio.set_event_loop(asyncio.new_event_loop())
+        async def check(): assert False
+        return asyncio.gather(check())
+    def test_awaitable(self):
+        class Later:
+            def __await__(self):
+                assert False
+                yield
+        return Later()
 "#));
     let status = |name| get(&results, name).status;
-    assert_eq!([status("T.test_bad"), status("T.test_good"), status("T.test_wrapped"), status("T.test_own_loop"), status("T.test_yield")],
-        [Status::Failed, Status::Passed, Status::Failed, Status::Passed, Status::Failed], "{results:#?}");
+    assert_eq!([status("T.test_bad"), status("T.test_good"), status("T.test_wrapped"), status("T.test_own_loop"), status("T.test_yield"), status("Plain.test_future"), status("Plain.test_awaitable")],
+        [Status::Failed, Status::Passed, Status::Failed, Status::Passed, Status::Failed, Status::Failed, Status::Failed], "{results:#?}");
 }
 
 #[test]
