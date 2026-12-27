@@ -283,6 +283,8 @@ pub struct Workspace {
     pending: HashMap<(u64, u64), Pending>,
     events: mpsc::UnboundedSender<(ServerKey, u64, Event)>,
     closing: bool,
+    /// The question whether to close without saving is on screen.
+    asking_to_close: bool,
     /// Where the session is kept. `None` if another running editor has it.
     session: Option<Arc<Mutex<Store>>>,
     /// Until the last session is back, it must not be written over.
@@ -408,6 +410,7 @@ impl Workspace {
             pending: HashMap::new(),
             events,
             closing: false,
+            asking_to_close: false,
             session: None,
             restoring: false,
             snapshots: 0,
@@ -515,7 +518,7 @@ impl Workspace {
         self.session = Some(store.clone());
         self.restoring = true;
         let acts = self.acts;
-        // The Dock, logging out and shutting down don't ask first. This still runs.
+        // Whatever ends the editor, this still runs.
         cx.on_app_quit(|this, _| {
             this.save_session();
             async {}
@@ -1104,7 +1107,7 @@ impl Workspace {
     }
 
     /// Whether the window can close now. If not, asks what to do with unsaved files.
-    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.closing && self.tabs.iter().any(|tab| tab.saving.is_some()) {
             self.message = "Still saving. Try again in a moment.".into();
             cx.notify();
@@ -1116,6 +1119,13 @@ impl Workspace {
         if self.closing || self.save_session() || unsaved.is_empty() {
             return true;
         }
+        // The Dock can ask again meanwhile.
+        if std::mem::replace(&mut self.asking_to_close, true) {
+            return false;
+        }
+        // It can be minimised or behind another program.
+        window.activate_window();
+        cx.activate(true);
         let answer = window.prompt(
             PromptLevel::Warning,
             "Close without saving?",
@@ -1124,13 +1134,15 @@ impl Workspace {
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
-            if answer.await == Ok(1) {
-                this.update_in(cx, |this, window, _| {
+            let answer = answer.await;
+            this.update_in(cx, |this, window, _| {
+                this.asking_to_close = false;
+                if answer == Ok(1) {
                     this.closing = true;
                     window.remove_window();
-                })
-                .ok();
-            }
+                }
+            })
+            .ok();
         })
         .detach();
         false

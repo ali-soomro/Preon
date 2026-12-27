@@ -1,7 +1,7 @@
 //! Draws the window. Only the visible lines are read and laid out, whatever the file's size.
 
 use crate::{
-    keymap::{self, Command, Run},
+    keymap::{self, Command, QuitEditor, Run},
     look::look,
     workspace::{Page, Workspace},
 };
@@ -695,6 +695,7 @@ impl Render for Workspace {
             .track_focus(&self.focus)
             .key_context(if self.find.focus.is_some() && self.rename.is_none() && self.goto.is_none() { "Workspace find" } else { "Workspace" })
             .on_action(cx.listener(|this, run: &Run, window, cx| this.run(run, window, cx)))
+            .on_action(cx.listener(|this, _: &QuitEditor, window, cx| this.run(&Run(Command::Quit), window, cx)))
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.acts += 1))
             .child(self.render_tabs(window, cx))
             .children(self.render_shortcuts(window, cx))

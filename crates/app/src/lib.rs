@@ -6,6 +6,7 @@ mod languages;
 pub mod look;
 mod paint;
 pub mod problems;
+pub mod quit;
 mod search;
 pub mod session;
 pub mod settings_screen;

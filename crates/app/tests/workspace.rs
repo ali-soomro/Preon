@@ -1,6 +1,6 @@
 //! Drives the whole window with key presses, using real files and the real clangd.
 
-use editor::{keymap::{self, Command, Run}, workspace::Workspace};
+use editor::{keymap::{self, Command, QuitEditor, Run}, quit, workspace::Workspace};
 use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
 use std::{cell::RefCell, fs, path::{Path, PathBuf}, sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard}, time::{Duration, Instant}};
 
@@ -380,6 +380,46 @@ fn quitting_from_the_dock_keeps_unsaved_text(cx: &mut TestAppContext) {
     let (session, problem) = editor::session::Store::open(&store).unwrap().read();
     let text: Vec<String> = session.tabs.iter().filter_map(|tab| Some(tab.unsaved.as_ref()?.to_string())).collect();
     assert_eq!((text, problem), (vec!["typed in the second editor".into()], None));
+}
+
+#[gpui::test]
+fn quitting_from_the_dock_asks_before_text_is_lost(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let store = folder("dock-full").join("store");
+    let (w, cx) = start(cx, &[]);
+    let may_quit = |cx: &mut VisualTestContext| cx.cx.update(quit::may_quit);
+    cx.simulate_input("typed while it starts");
+    w.update_in(cx, |w, window, cx| w.restore(&store, vec![], window, cx));
+    assert!(!may_quit(cx) && cx.has_pending_prompt(), "nothing can be kept yet");
+    cx.simulate_prompt_answer("Go Back");
+    cx.run_until_parked();
+    assert!(may_quit(cx) && !cx.has_pending_prompt(), "it comes back, so there's nothing to ask");
+    fs::set_permissions(&store, fs::Permissions::from_mode(0o500)).unwrap();
+    cx.simulate_input("more");
+    // Minimised. Nobody would see the question there.
+    cx.deactivate_window();
+    for _ in 0..2 { assert!(!may_quit(cx)); }
+    assert!(cx.cx.update(|cx| cx.active_window().is_some()));
+    cx.simulate_prompt_answer("Go Back");
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt(), "it asks once at a time");
+    assert!(!may_quit(cx));
+    cx.simulate_prompt_answer("Discard Changes");
+    cx.run_until_parked();
+    assert!(cx.cx.update(|cx| cx.windows().is_empty()) && may_quit(cx));
+    fs::set_permissions(&store, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[gpui::test]
+fn quit_works_while_the_window_is_minimised(cx: &mut TestAppContext) {
+    let (_w, cx) = start(cx, &[]);
+    cx.cx.update(quit::watch);
+    cx.update(|window, _| window.activate_window());
+    let works = |cx: &mut VisualTestContext| cx.cx.update(|cx| (cx.is_action_available(&QuitEditor), cx.is_action_available(&Run(Command::Paste))));
+    assert_eq!(works(cx), (true, true));
+    cx.deactivate_window();
+    // Pasting would go to the file behind the system's save dialog, which looks the same from here.
+    assert_eq!(works(cx), (true, false));
 }
 
 /// Lets background searches and parsing finish.

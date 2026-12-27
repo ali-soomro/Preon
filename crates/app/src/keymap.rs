@@ -87,10 +87,16 @@ pub struct Binding {
     when: Option<String>,
 }
 
-/// Runs a command. This is the only GPUI action, so keys, menus and later plugins all agree.
+/// Runs a command. Keys, menus and later plugins all use this, so they agree.
 #[derive(Clone, PartialEq, Debug, Action)]
 #[action(namespace = editor, no_json)]
 pub struct Run(pub Command);
+
+/// Runs `Command::Quit`. It's apart from the others because it has to work without a window in
+/// front. They must not: in the system's save dialog, ⌘V would go to the file behind it.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = editor, no_json)]
+pub struct QuitEditor;
 
 pub const DEFAULTS: &str = include_str!("default_keybindings.json");
 
@@ -336,7 +342,7 @@ fn set_menus(cx: &App) {
             item("Keyboard Shortcuts…", Keybindings),
             item("Sync Now", SyncNow),
             line(),
-            item("Quit", Quit),
+            MenuItem::action("Quit", QuitEditor),
         ]),
         Menu::new("File").items([
             item("New", New),
@@ -624,6 +630,7 @@ pub fn apply(user: Vec<Binding>, cx: &mut App) {
             let when = when.and_then(|when| KeyBindingContextPredicate::parse(&when).ok()).map(Rc::new);
             // Turning a shortcut off must also hide one that applies everywhere.
             let action: Box<dyn Action> = match command {
+                Some(Command::Quit) => Box::new(QuitEditor),
                 Some(command) => Box::new(Run(command)),
                 None => Box::new(NoAction {}),
             };
