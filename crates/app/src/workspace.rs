@@ -1655,7 +1655,10 @@ impl Workspace {
         let index = popup.shown[popup.selected];
         // Taking what's there already would change nothing.
         let same = popup.items[index].text == typed && popup.extra[index].is_empty() && popup.replaces[index].is_none_or(|(_, after)| after == 0);
-        (popup.moved || popup.asked || !typed.is_empty()) && !same
+        // Of a list that opened by itself, only something that goes on from what you've typed.
+        let (name, begun) = (popup.items[index].filter.to_lowercase(), typed.to_lowercase());
+        let begins = !typed.is_empty() && name.starts_with(&begun) && name != begun;
+        (popup.moved || popup.asked || begins) && !same
     }
 
     /// How this file is indented: the language's rules, and one step.
@@ -2025,7 +2028,8 @@ impl Workspace {
 
     fn filter_popup(&mut self) {
         let word = self.typed_word();
-        let typed = self.tab().document.slice(word.clone()).to_lowercase();
+        let exact = self.tab().document.slice(word.clone());
+        let typed = exact.to_lowercase();
         let after_member_sign = self.is_after_member_sign();
         let Some(popup) = &mut self.popup else { return };
         popup.begun |= !typed.is_empty();
@@ -2039,13 +2043,17 @@ impl Workspace {
             return;
         }
         let rank = |item: &Completion| {
+            // The exact name comes first, or Enter would turn `node` into `Node`.
+            if item.filter.starts_with(&exact) {
+                return Some(if item.filter == exact { 0 } else { 1 });
+            }
             let name = item.filter.to_lowercase();
             if name.starts_with(&typed) {
-                return Some(0);
+                return Some(2);
             }
             // Otherwise the letters must at least appear in order.
             let mut letters = name.chars();
-            typed.chars().all(|c| letters.any(|l| l == c)).then_some(1)
+            typed.chars().all(|c| letters.any(|l| l == c)).then_some(3)
         };
         let mut shown: Vec<(i32, usize)> =
             popup.items.iter().enumerate().filter_map(|(i, item)| Some((rank(item)?, i))).collect();
@@ -2053,7 +2061,7 @@ impl Workspace {
         popup.shown = shown.into_iter().map(|(_, i)| i).collect();
         popup.selected = 0;
         // Nothing to offer, or the word is already complete.
-        let done = popup.shown.len() == 1 && popup.item(0).text.to_lowercase() == typed;
+        let done = popup.shown.len() == 1 && popup.item(0).text == exact;
         if popup.shown.is_empty() || done {
             self.popup = None;
         }
@@ -2771,6 +2779,38 @@ mod tests {
         });
         assert_eq!(["f7", "f8", "f9"].map(|keys| undo(cx, keys)), [false, false, true]);
         std::fs::remove_file(file).unwrap();
+    }
+
+    /// What you typed in full is meant, even if the server puts something else first.
+    #[gpui::test]
+    fn enter_never_changes_a_name_you_typed_in_full(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "");
+        workspace.update_in(cx, |w, window, cx| {
+            w.tab_mut().path = Some("a.py".into());
+            for (offered, typed, expected) in [
+                (&["Node", "node"][..], "node", "node\n"),
+                (&["Counter", "counter", "counters"], "counter", "counter\n"),
+                (&["NodeList", "nodes", "node_count"], "node", "node_count"),
+                (&["False"], "false", "false\n"),
+                // Only has the same letters somewhere, so it's not what you've begun to type.
+                (&["bad_optional_access"], "optional", "optional\n"),
+            ] {
+                w.tab_mut().document = Document::new("");
+                w.typed(typed);
+                let items: Vec<_> = offered.iter().map(|label| json!({ "label": label })).collect();
+                w.answered(Ask::Completion, json!(items), window, cx);
+                w.run(&Run(Command::Newline), window, cx);
+                assert_eq!(w.text(), expected, "{typed} from {offered:?}");
+            }
+            // They're still on the list, for the arrow keys and Tab.
+            for (offered, typed) in [("bad_optional_access", "optional"), ("False", "false")] {
+                w.tab_mut().document = Document::new("");
+                w.typed(typed);
+                w.answered(Ask::Completion, json!([{ "label": offered }]), window, cx);
+                w.run(&Run(Command::Indent), window, cx);
+                assert_eq!(w.text(), offered);
+            }
+        });
     }
 
     #[gpui::test]
