@@ -29,8 +29,8 @@ impl Search {
     fn compile(&self) -> Result<Regex, String> {
         let mut pattern = if self.regex { self.query.clone() } else { regex::escape(&self.query) };
         if self.word {
-            // Only what's outside counts, because it can begin or end with a symbol, as in C++.
-            pattern = format!(r"\b{{start-half}}(?:{pattern})\b{{end-half}}");
+            // An end is only wrong inside a word. It can also be at a symbol, as in C++ or sum(.
+            pattern = format!(r"(?:\b|\b{{start-half}})(?:{pattern})(?:\b|\b{{end-half}})");
         }
         let built = RegexBuilder::new(&pattern).case_insensitive(!self.case).multi_line(true).crlf(true).build();
         built.map_err(|error| match error {
@@ -151,10 +151,21 @@ mod tests {
         assert_eq!(found(search("foo"), text), ["Foo", "foo", "foo"]);
         assert_eq!(found(Search { case: true, ..search("foo") }, text), ["foo", "foo"]);
         assert_eq!(found(Search { word: true, ..search("foo") }, text), ["Foo", "foo"]);
-        for (query, count) in [("c++", 3), ("foo()", 2), ("$x", 1), ("->", 1), ("é", 1)] {
+        for (query, count) in [("c++", 4), ("foo()", 3), ("$x", 1), ("->", 2), ("é", 1)] {
             let text = "I like C++ a lot, c++. (c++) c++x; y = foo(); foo() foo()x echo $x $xy, a -> b a->b é été";
             assert_eq!(found(Search { word: true, ..search(query) }, text).len(), count, "{query}");
             assert_eq!(found(Search { word: true, regex: true, ..search(&regex::escape(query)) }, text).len(), count, "{query}");
+        }
+        // Only a word that goes on past an end is another one.
+        for (query, text) in [
+            ("sum(", "sum(nums) checksum(nums)"),
+            ("std::", "std::vector<int> mystd::x"),
+            ("self.", "self.x = myself.x"),
+            ("nums[", "nums[i] + subnums[i]"),
+            (".size", "v.size() v.sizes"),
+        ] {
+            assert_eq!(found(Search { word: true, ..search(query) }, text).len(), 1, "{query}");
+            assert_eq!(found(Search { word: true, regex: true, ..search(&regex::escape(query)) }, text).len(), 1, "{query}");
         }
         assert_eq!(found(search("été"), text), ["Été", "été"]);
         assert_eq!(found(search("a.b"), text), ["a.b"]);
