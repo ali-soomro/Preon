@@ -591,8 +591,8 @@ impl Document {
             Motion::LineStart => {
                 // First to the indentation, then to the very start.
                 let start = self.line_start(line);
-                let text = self.slice(start..self.line_end(line));
-                let indent = start + text.len() - text.trim_start_matches([' ', '\t']).len();
+                let blank = self.text.byte_slice(start..).bytes().take_while(|byte| matches!(byte, b' ' | b'\t'));
+                let indent = start + blank.count();
                 if at == indent { start } else { indent }
             }
             Motion::LineEnd => self.line_end(line),

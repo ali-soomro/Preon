@@ -328,6 +328,29 @@ fn moving() {
 }
 
 #[test]
+fn line_start_with_many_cursors_in_a_line() {
+    for (before, after) in [(" \t é|", " \t |é"), ("a\n  |\r\nb", "a\n|  \r\nb"), ("a\n | \r\n  b", "a\n  |\r\n  b"), ("|", "|")] {
+        let mut document = doc(before);
+        document.move_all(Motion::LineStart, false);
+        assert_eq!(show(&document), after, "{before:?}");
+    }
+    // Copying the line for each of them would take minutes.
+    let (item, count) = ("{\"name\": \"some value here\", \"n\": 12345},", 100_000);
+    let mut document = Document::new(&format!("  {}", item.repeat(count)));
+    let cursors: Vec<_> = (1..=count).map(|i| Selection::cursor(2 + i * item.len())).collect();
+    document.set_selections(cursors.clone());
+    let started = std::time::Instant::now();
+    document.move_all(Motion::LineStart, false);
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    assert_eq!(document.selections(), [Selection::cursor(2)]);
+    document.set_selections(cursors);
+    let started = std::time::Instant::now();
+    document.delete(Motion::LineStart);
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    assert_eq!(show(&document), "  |");
+}
+
+#[test]
 fn words_keep_their_accents() {
     // An accent, vowel signs and joiners of their own, which belong to the letter before them.
     for word in ["cafe\u{301}s", "re\u{301}sume\u{301}", "नमस्ते", "می\u{200c}خواهم"] {
