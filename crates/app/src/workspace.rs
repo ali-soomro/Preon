@@ -152,6 +152,8 @@ pub(crate) struct Popup {
     /// Indices into `items` that match what's typed.
     pub(crate) shown: Vec<usize>,
     pub(crate) selected: usize,
+    /// Part of a word was typed since it opened, or before.
+    begun: bool,
     /// You moved in it. Otherwise it only offers something, and must not get in the way of
     /// starting a new line.
     moved: bool,
@@ -771,8 +773,12 @@ impl Workspace {
                 let there = |edit: &TextEdit| {
                     let (start, end) = (document.offset(edit.range.start), document.offset(edit.range.end));
                     // The whole name, and not part of a longer one.
-                    let at = document.slice(start..end.max(start)).find(&name).map(|at| start + at);
-                    at.is_some_and(|at| document.slice(document.word_at(at)) == name)
+                    let found = document.slice(start..end.max(start)).find(&name).map_or(start, |at| start + at);
+                    let word = document.word_at(found);
+                    let text = document.slice(word.clone());
+                    // Python also takes other ways to write the same letters, such as an e with a
+                    // separate accent. The server knows those.
+                    text == name || (word == (start..end) && !word.is_empty() && !(text.is_ascii() && name.is_ascii()))
                 };
                 if edits.iter().all(there) {
                     self.apply(index, edits);
@@ -1789,7 +1795,7 @@ impl Workspace {
                 });
                 let (replaces, extra) = (replaces.collect(), extra.collect());
                 let asked = self.list_wanted && self.typed_word().is_empty();
-                self.popup = Some(Popup { items, replaces, extra, shown: vec![], selected: 0, moved: false, asked });
+                self.popup = Some(Popup { items, replaces, extra, shown: vec![], selected: 0, begun: false, moved: false, asked });
                 self.filter_popup();
             }
             Ask::Hover => {
@@ -1892,13 +1898,15 @@ impl Workspace {
     fn filter_popup(&mut self) {
         let word = self.typed_word();
         let typed = self.tab().document.slice(word.clone()).to_lowercase();
-        let offers = !typed.is_empty() || self.is_after_member_sign();
+        let after_member_sign = self.is_after_member_sign();
         let Some(popup) = &mut self.popup else { return };
+        popup.begun |= !typed.is_empty();
+        let offers = popup.asked || !typed.is_empty() || (after_member_sign && !popup.begun);
         // After deleting everything that was typed, there's nothing to complete. And after
         // deleting more than that, the list no longer knows what to replace.
         let starts = popup.replaces.iter().flatten().map(|(start, _)| *start);
         let changes = popup.extra.iter().flatten().filter(|(after, _)| !after).map(|(_, edit)| edit.range.end);
-        if !(offers || popup.asked) || starts.chain(changes).any(|at| at > word.end) {
+        if !offers || starts.chain(changes).any(|at| at > word.end) {
             self.popup = None;
             return;
         }
@@ -2464,6 +2472,10 @@ mod tests {
             w.run(&Run(Command::Down), window, cx);
             delete(w, window, cx);
         }), "\n");
+        assert_eq!(enter_after(cx, "/a.py", "x.val", "value", |w, window, cx| {
+            w.run(&Run(Command::Down), window, cx);
+            delete(w, window, cx);
+        }), "x.\n");
     }
 
     #[gpui::test]
@@ -2535,6 +2547,24 @@ mod tests {
             assert_eq!(texts, ["int data;\n", "int g;\n", "int ff;\n"]);
             assert!(w.message().contains(".h changed meanwhile"), "{}", w.message());
         });
+        // Two ways to write é, which are one name in Python. The last é is part of another.
+        for (name, text, after) in [("caf\u{e9}", "caf\u{e9}=1;cafe\u{301}", Some("x=1;x")), ("cafe\u{301}", "caf\u{e9}=1;cafe\u{301}", Some("x=1;x")), ("cafe", "cafe=1;cafe\u{301}", None), ("x", "x=1;xx\u{302}", None)] {
+            let second = text.find(';').unwrap() + 1;
+            let part = |from: usize, to: usize| {
+                let place = |at: usize| json!({ "line": 0, "character": text[..at].encode_utf16().count() });
+                json!({ "range": { "start": place(from), "end": place(to) }, "newText": "x" })
+            };
+            // For the names that don't match, as if it had only found part of the second one.
+            let end = if after.is_some() { text.len() } else { second + name.len() };
+            workspace.update_in(cx, |w, window, cx| {
+                w.tab_mut().document = Document::new(text);
+                w.tab_mut().path = Some(files[0].with_extension("py"));
+                let edits = lsp::text_edits(&json!([part(0, second - 3), part(second, end)]));
+                w.opened(w.active, Then::Apply(edits, name.into()), cx);
+                assert_eq!(w.text(), after.unwrap_or(text), "{name:?}");
+                let _ = window;
+            });
+        }
     }
 
     #[gpui::test]

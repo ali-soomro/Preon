@@ -621,7 +621,8 @@ impl Document {
     fn class(c: char) -> u8 {
         if c.is_whitespace() {
             0
-        } else if c.is_alphanumeric() || c == '_' {
+        } else if c.is_alphanumeric() || c == '_' || matches!(c, '\u{300}'..='\u{36f}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}' | '\u{20d0}'..='\u{20ff}' | '\u{fe20}'..='\u{fe2f}') {
+            // The last ones are accents that belong to the letter before them.
             1
         } else {
             2
