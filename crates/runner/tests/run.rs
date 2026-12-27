@@ -351,6 +351,32 @@ extern "C" void test_f() { assert(sum(3) == 7); }
     assert!(results[1].message.contains("don't match up"), "{results:#?}");
 }
 
+/// Even if something in it is called test.
+#[test]
+fn cpp_programs_are_run() {
+    let main = "int main() {\n    printf(\"ran\\n\");\n}\n";
+    let branches = "#ifdef A\n    for (int i = 0; i < 2; i++) {\n#endif\n#ifndef A\n    for (int i = 2; i > 0; i--) {\n#endif\n    }\n";
+    for (number, code) in [
+        "template <typename T> void test() { printf(\"%zu\\n\", sizeof(T)); }\ntemplate <class T> requires true void testSize() {}\n".to_string() + main,
+        "struct App { void test() {} };\n".to_string() + &main.replace("{\n", &format!("{{\n{branches}")),
+        "#include <functional>\nstruct Task : std::function<void()> { void testRun() {} };\n".to_string() + main,
+    ].into_iter().enumerate() {
+        let (results, note) = run(&write(&format!("program{number}.cpp"), &format!("#include <cstdio>\n{code}")));
+        assert_eq!((results.len(), results[0].status, results[0].output.as_str()), (1, Status::Passed, "ran"), "{results:#?}");
+        assert_eq!(note, "This file has no tests, so it was run as a program");
+    }
+    // Tests that can't be called are still mentioned.
+    for code in ["bool test_a() { return false; }\n".to_string(), format!("void half() {{\n{branches}}}\nvoid test_a() {{}}\n")] {
+        let (results, note) = run(&write("program.cpp", &format!("#include <cstdio>\n{code}{main}")));
+        let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status, result.output.as_str())).collect();
+        assert_eq!(status, [("program.cpp", Status::Passed, "ran"), ("test_a", Status::Skipped, "")], "{results:#?}");
+        assert_eq!(note, "None of this file's tests can be called, so it was run as a program");
+    }
+    // With a test, main isn't needed.
+    let (results, note) = run(&write("both.cpp", &format!("#include <cstdio>\nvoid test_a() {{}}\ntemplate <class T> void testSize() {{}}\n{main}")));
+    assert_eq!((results.len(), results[0].name.as_str(), note.as_str()), (1, "test_a", ""), "{results:#?}");
+}
+
 /// Tests in a folder of their own, for a file next to that folder.
 #[test]
 fn tests_apart_from_the_answer() {

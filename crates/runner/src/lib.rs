@@ -160,12 +160,18 @@ static C_TESTS: LazyLock<Regex> =
 static C_TEST_LIKE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(test_\w+)\s*\([^()]*\)[^()=]*$").unwrap());
 static C_VOID_TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bvoid\s+(test\w*)\s*\(\s*(?:void\s*)?\)").unwrap());
 static C_NAMESPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:inline\s+)?namespace\b\s*((?:\w+\s*(?:::\s*(?:inline\s+)?\w+\s*)*)?)$").unwrap());
-static C_CLASS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:class|struct|union)\b[^()]*$").unwrap());
+/// After the name, and in <>, there can be parentheses: `struct S : function<void()>`.
+static C_CLASS: LazyLock<Regex> = LazyLock::new(|| {
+    let any = r"(?:[^()]|\((?:[^()]|\([^()]*\))*\))*";
+    Regex::new(&format!(r"\b(?:class|struct|union)\b(?:[^()<:]|::|<{any}>)*(?::{any})?$")).unwrap()
+});
+static C_TEMPLATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\btemplate\s*<").unwrap());
+static C_MAIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[^:\w])main\s*\([^()]*\)[^()=]*$").unwrap());
 /// Says nothing about what something is.
 static C_ATTRIBUTE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\[[^\]]*\]\]|\b(?:__attribute__|alignas)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)").unwrap());
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Default)]
 struct CTests {
     /// With their namespaces, such as `math::test_add`.
     names: Vec<String>,
@@ -175,6 +181,14 @@ struct CTests {
     unusable: Vec<String>,
     /// Would be tests, but it isn't clear what they're inside of.
     unclear: Vec<String>,
+    /// Whether there's a main function.
+    main: bool,
+}
+
+impl CTests {
+    fn is_empty(&self) -> bool {
+        self.names.is_empty() && self.unusable.is_empty() && self.unclear.is_empty()
+    }
 }
 
 /// The rest of a raw string, such as R"(a)", from after its first quote.
@@ -265,8 +279,9 @@ fn c_tests(text: &str) -> CTests {
     let mut open: Vec<Brace> = vec![];
     // Which test is being read, how deep it is, and where its brace is.
     let mut test: Option<(usize, usize, usize)> = None;
-    // Functions in a class aren't tests. But that's only certain if every brace has a partner.
-    let (mut members, mut uneven) = (vec![], false);
+    // Functions in a class aren't tests, and main can't be inside anything. But what's inside of
+    // something is only certain if every brace has a partner.
+    let (mut members, mut inner_main, mut uneven) = (vec![], false, false);
     let mut chars = text.chars().peekable();
     let (mut line_start, mut previous) = (true, ' ');
     // Whether the word that's being read is a number.
@@ -394,17 +409,24 @@ fn c_tests(text: &str) -> CTests {
                         // Unless it isn't finished yet, this is filled in later.
                         tests.bodies.push((0, 0));
                     }
-                } else if let Some(test) = C_TEST_LIKE.captures(start).or_else(|| C_VOID_TEST.captures(start)).filter(|_| reachable) {
+                } else if C_MAIN.is_match(start) {
+                    let outside = open.iter().all(|brace| *brace == Brace::Space(String::new()));
+                    *if outside { &mut tests.main } else { &mut inner_main } = true;
+                } else if let Some(test) = C_TEST_LIKE.captures(start).filter(|_| reachable) {
                     tests.unusable.push(test[1].to_string());
-                } else if let Some(test) = C_VOID_TEST.captures(start) {
+                } else if let Some(test) = C_VOID_TEST.captures(start).filter(|test| test[1].starts_with("test_") || !C_TEMPLATE.is_match(start)) {
                     // There are no functions directly inside functions.
-                    if open.last() == Some(&Brace::Class) { &mut members } else { &mut tests.unclear }.push(test[1].to_string());
+                    let list = if reachable { &mut tests.unusable } else if open.last() == Some(&Brace::Class) { &mut members } else { &mut tests.unclear };
+                    list.push(test[1].to_string());
                 }
                 open.push(inside);
                 head.clear();
             }
             '}' => {
                 uneven |= open.pop().is_none();
+                if open.is_empty() {
+                    members.clear();
+                }
                 head.clear();
                 if let Some((number, _, start)) = test.filter(|(_, depth, _)| open.len() <= *depth) {
                     let end = text.len() - chars.clone().map(char::len_utf8).sum::<usize>() - 1;
@@ -422,13 +444,14 @@ fn c_tests(text: &str) -> CTests {
     }
     if uneven || !open.is_empty() {
         tests.unclear.extend(members);
+        tests.main |= inner_main;
     }
     tests
 }
 
 fn has_tests(file: &Path) -> bool {
     let Ok(text) = fs::read_to_string(file) else { return false };
-    if kind(file) == Some(Kind::Python) { PYTHON_TESTS.is_match(&text) } else { c_tests(&text) != CTests::default() }
+    if kind(file) == Some(Kind::Python) { PYTHON_TESTS.is_match(&text) } else { !c_tests(&text).is_empty() }
 }
 
 /// The file whose tests to run: this one, or if it has none, a test file named after it.
@@ -970,8 +993,11 @@ impl Job {
             found.names.extend(more.names);
             found.unusable.extend(more.unusable);
             found.unclear.extend(more.unclear);
+            found.main |= more.main;
         }
-        fs::write(&source, wrapper(&path, if tests { &found.names } else { &[] }, extension == "cpp"))?;
+        // A program can have a function that only looks like a test.
+        let is_program = !tests || found.names.is_empty() && found.main;
+        fs::write(&source, wrapper(&path, if is_program { &[] } else { &found.names }, extension == "cpp"))?;
 
         (self.send)(Event::Progress("Compiling".into()));
         let mut command = self.command(compiler);
@@ -1002,10 +1028,15 @@ impl Job {
             }
             _ => return Ok(String::new()),
         }
-        if !tests {
+        if is_program {
             self.program_marked(&mut self.command(&program), &marker)?;
-            return Ok("This file has no tests, so it was run as a program".into());
+            found.names.clear();
         }
+        let note = match (is_program, tests) {
+            (false, _) => "",
+            (true, false) => "This file has no tests, so it was run as a program",
+            (true, true) => "None of this file's tests can be called, so it was run as a program",
+        };
         // One process per test, so a crash in one doesn't hide the others.
         for (name, origin) in found.names.into_iter().zip(origins) {
             let result = self.one(name.clone(), self.command(&program).arg(&name), Some(self.tools.limit), &marker, Some(&origin))?;
@@ -1017,7 +1048,7 @@ impl Job {
         for (message, name) in unusable.chain(unclear) {
             self.report(TestResult { status: Status::Skipped, ..failed(name, message, Duration::ZERO, String::new()) }, None, None);
         }
-        Ok(String::new())
+        Ok(note.into())
     }
 
     /// Options from the nearest `compile_flags.txt`, which clangd uses too.
@@ -1228,6 +1259,23 @@ mod tests {
             assert_eq!(unclear(&format!("namespace {space} {{\nvoid testA() {{}}\n}}\n")), ["testA"]);
         }
         assert_eq!(c_tests("void testA() requires true {}\nconstexpr void testB() {}\n").unusable, ["testA", "testB"]);
+        // What's in a class is certain once everything around the class is closed.
+        for class in ["struct S", "struct S : function<void()>, T<int(function<void()>)>", "template <class R, class... A> struct S<R(A...)>", "class a::S final : b::T"] {
+            assert_eq!(names(&format!("{class} {{ void test() {{}} }};\nvoid f() {{ {{\n")), found(&[]), "{class}");
+        }
+        assert_eq!(unclear("void f(struct S s) { void test() {} }"), ["test"]);
+        let templates = c_tests("template <class T> void test() {}\ntemplate <class T>\nrequires A<T> void testSize() {}\ntemplate <class T> void test_a() {}\nvoid f() { template <class T> void test() {} }\n");
+        assert_eq!((templates.unusable, templates.unclear), (vec!["test_a".to_string()], vec![]));
+    }
+
+    #[test]
+    fn finds_main_in_c() {
+        for text in ["int main() {}", "main(argc, argv) {}", "extern \"C\" int main(void) {}", "auto main(int argc, char* argv[]) -> int {}", "int main() try {} catch (...) {}", "extern \"C\" { int main() {} }", "void f() { {\n}\nint main() {}"] {
+            assert!(c_tests(text).main, "{text}");
+        }
+        for text in ["int main();", "int App::main() {}", "struct App { int main() {} };", "namespace a { int main() {} }", "int my_main() {}", "void f() { if (main()) {} }", "#if 0\nint main() {}\n#endif"] {
+            assert!(!c_tests(text).main, "{text}");
+        }
     }
 
     #[test]
