@@ -35,9 +35,9 @@ enum Within {
     Comment,
     /// A // comment that a backslash continues in the next line.
     LineComment,
-    /// An ordinary string that a backslash continues in the next line, and whether it's one of
-    /// Python's with { } for values.
-    Continued(char, bool, Around),
+    /// An ordinary string that a backslash continues in the next line, whether it's one of
+    /// Python's with { } for values, and whether another backslash comes just before that.
+    Continued(char, bool, bool, Around),
     /// A value in one of Python's strings with { }, which can go on in the next line.
     Value(Around),
     /// C++'s R"name( )name", with the name and its length. It has 16 characters at most.
@@ -54,7 +54,7 @@ const NOTHING: Around = ([(' ', 0); MAX_AROUND], 0);
 impl Within {
     fn around(&mut self) -> Option<&mut Around> {
         match self {
-            Within::Quotes(_, around) | Within::Continued(_, _, around) | Within::Value(around) => Some(around),
+            Within::Quotes(_, around) | Within::Continued(.., around) | Within::Value(around) => Some(around),
             _ => None,
         }
     }
@@ -94,20 +94,29 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
     }
     // How many values go on from the lines above.
     let above = around.len();
-    if let Within::Continued(q, values, _) = *within {
-        (quote, has_values, *within) = (Some(q), values, Within::Code);
+    // C++ takes out a backslash at the end of a line before anything else, even in the middle of
+    // an escape such as \n.
+    let joined = language == Indent::Braces && joins_next(line);
+    let line = if joined { line.trim_end_matches([' ', '\t']).strip_suffix('\\').unwrap_or(line) } else { line };
+    // Whether what comes next is part of an escape.
+    let mut escaped = false;
+    if let Within::Continued(q, values, escape, _) = *within {
+        (quote, has_values, escaped, *within) = (Some(q), values, escape, Within::Code);
+        if let Some(c) = line.chars().next().filter(|_| escaped) {
+            (next, escaped) = (c.len_utf8(), false);
+        }
     }
     if let Within::Value(_) = *within {
         *within = Within::Code;
     }
     if *within == Within::LineComment {
-        if !joins_next(line) {
+        if !joined {
             *within = Within::Code;
         }
         found.in_comment = true;
         return found;
     }
-    let mut continued = false;
+    let mut continued = joined;
     for (at, c) in line.char_indices() {
         // Part of something that was already read.
         if at < next {
@@ -152,7 +161,10 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
             // A backslash can't stop a value from starting.
             (Some(_), '\\') if has_values && rest[1..].starts_with('{') => {}
             (Some(_), '\\') => {
-                continued = rest.len() == 1 || language == Indent::Braces && rest[1..].trim_matches([' ', '\t']).is_empty();
+                if rest.len() == 1 {
+                    // In Python, this is what continues it.
+                    (continued, escaped) = (true, joined);
+                }
                 next += rest.chars().nth(1).map_or(0, char::len_utf8);
             }
             (Some(q), c) if c == q => {
@@ -202,7 +214,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
             }
             (None, '/') if language == Indent::Braces && rest.starts_with("//") => {
                 found.in_comment = true;
-                if joins_next(rest) {
+                if joined {
                     *within = Within::LineComment;
                 }
                 break;
@@ -224,7 +236,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
     }
     found.in_string = quote.is_some() || !around.is_empty();
     if let Some(q) = quote.filter(|_| continued) {
-        *within = Within::Continued(q, has_values, NOTHING);
+        *within = Within::Continued(q, has_values, escaped, NOTHING);
     }
     if (1..=MAX_AROUND).contains(&around.len()) {
         if quote.is_none() && *within == Within::Code {
