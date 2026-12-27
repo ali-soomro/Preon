@@ -4,7 +4,7 @@
 use crate::{keymap::{self, Command, Run}, look::look, paint::*, workspace::*};
 use editor_core::{Document, Position, Selection};
 use gpui::{Context, MouseButton, Window, div, prelude::*, px, rgb};
-use std::path::{Path, PathBuf};
+use std::{collections::HashSet, path::{Path, PathBuf}};
 
 pub(crate) struct Goto {
     pub(crate) input: Document,
@@ -37,6 +37,8 @@ enum Target {
 }
 
 const MAX_FILES: usize = 20_000;
+/// Also of the ones that aren't wanted, because looking at them takes time too.
+const MAX_LOOKED_AT: usize = 200_000;
 const MAX_ROWS: usize = 12;
 /// Folders full of files that nobody opens by hand.
 const SKIP: &[&str] = &["node_modules", "target", "build", "dist", "venv", "__pycache__"];
@@ -49,13 +51,18 @@ fn project(file: &Path) -> Option<PathBuf> {
     Some(top.unwrap_or(folder).to_path_buf())
 }
 
-/// The files in a folder and the folders in it.
-pub(crate) fn list(root: &Path) -> Vec<PathBuf> {
+/// The wanted files in a folder and the folders in it. Some folders are skipped, but never those in
+/// `also`, which come first.
+pub(crate) fn list(root: &Path, also: Vec<PathBuf>, wanted: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     // Everything you own would take very long, and isn't a folder of code.
     let deep = root.parent().is_some() && home.as_deref() != Some(root);
-    let (mut files, mut waiting) = (vec![], vec![(root.to_path_buf(), 0)]);
+    let (mut files, mut looked_at, mut seen) = (vec![], 0, HashSet::new());
+    let mut waiting: Vec<_> = std::iter::once(root.to_path_buf()).chain(also).map(|folder| (folder, 0)).collect();
     while let Some((folder, depth)) = waiting.pop() {
+        if !seen.insert(folder.clone()) {
+            continue;
+        }
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let Ok(kind) = entry.file_type() else { continue };
@@ -67,8 +74,9 @@ pub(crate) fn list(root: &Path) -> Vec<PathBuf> {
                 if deep && depth < 8 && !SKIP.contains(&name.as_str()) {
                     waiting.push((entry.path(), depth + 1));
                 }
-            } else if files.len() < MAX_FILES {
-                files.push(entry.path());
+            } else if files.len() < MAX_FILES && looked_at < MAX_LOOKED_AT {
+                looked_at += 1;
+                files.extend(Some(entry.path()).filter(|path| wanted(path)));
             } else {
                 return files;
             }
@@ -135,7 +143,7 @@ impl Workspace {
         self.goto = Some(Goto { input, folders: None, commands, root: root.clone(), files: self.recent.clone(), rows: vec![], selected: 0, before });
         self.update_goto();
         let Some(root) = root else { return };
-        let listing = cx.background_spawn(async move { (list(&root), root) });
+        let listing = cx.background_spawn(async move { (list(&root, vec![], |_| true), root) });
         cx.spawn(async move |this, cx| {
             let (files, root) = listing.await;
             this.update(cx, |this, cx| {

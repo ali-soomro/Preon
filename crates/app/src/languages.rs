@@ -4,7 +4,7 @@ use crate::{files::{self, Stamp}, goto};
 use editor_lsp::FileChange;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsString,
     path::{Path, PathBuf},
 };
@@ -64,10 +64,13 @@ pub fn find(program: &str) -> Option<PathBuf> {
 
 pub type Files = HashMap<PathBuf, Stamp>;
 
-/// The files of a language in a folder, and what has changed since `before`.
-pub fn look_at_files(name: &str, root: &Path, before: Option<Files>) -> (Files, Vec<(PathBuf, FileChange)>) {
-    let its = |path: &PathBuf| for_path(path).is_some_and(|language| language.name == name);
-    let now: Files = goto::list(root).into_iter().filter(its).filter_map(|path| Some((path.clone(), files::stamp(&path)?))).collect();
+/// The files of a language in a folder, and what has changed since `before`. The folders in `open`
+/// are never skipped.
+pub fn look_at_files(name: &str, root: &Path, open: Vec<PathBuf>, before: Option<Files>) -> (Files, Vec<(PathBuf, FileChange)>) {
+    let mut paths: HashSet<PathBuf> = goto::list(root, open, |path| for_path(path).is_some_and(|language| language.name == name)).into_iter().collect();
+    // What isn't on the list may still be there.
+    paths.extend(before.iter().flat_map(|before| before.keys().cloned()));
+    let now: Files = paths.into_iter().filter_map(|path| Some((path.clone(), files::stamp(&path)?))).collect();
     let mut changes = vec![];
     if let Some(before) = before {
         changes.extend(now.iter().filter_map(|(path, stamp)| match before.get(path) {
@@ -127,5 +130,18 @@ mod tests {
         assert_eq!(root("practice/tests/test_a.cpp"), folder.join("practice"));
         assert_eq!(root("project/tests/test_a.py"), folder.join("project/tests"), "what marks a project comes first");
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn other_files_dont_keep_a_project_from_being_looked_at() {
+        let root = std::env::temp_dir().join(format!("editor-many-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("app")).unwrap();
+        (0..20_001).for_each(|i| drop(std::fs::File::create(root.join(format!("{i}.txt"))).unwrap()));
+        let (before, _) = look_at_files("Python", &root, vec![], None);
+        let new = root.join("app/helper.py");
+        std::fs::write(&new, "").unwrap();
+        assert_eq!(look_at_files("Python", &root, vec![], Some(before)).1, [(new, FileChange::Added)]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

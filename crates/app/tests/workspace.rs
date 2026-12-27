@@ -319,6 +319,13 @@ fn formatting_keeps_windows_line_endings(cx: &mut TestAppContext) {
 }
 
 /// Servers don't look at the disk themselves.
+fn come_back(cx: &mut VisualTestContext) {
+    cx.deactivate_window();
+    cx.run_until_parked();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+}
+
 #[gpui::test]
 fn python_finds_files_that_are_added_later(cx: &mut TestAppContext) {
     let folder = folder("added");
@@ -342,12 +349,6 @@ fn python_finds_files_that_are_added_later(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("cmd-s ctrl-tab");
     cx.run_until_parked();
     wait("the first file to be found", &w, cx, |w| !has(w, "\"helper\"") && has(w, "\"other\""));
-    let come_back = |cx: &mut VisualTestContext| {
-        cx.deactivate_window();
-        cx.run_until_parked();
-        cx.update(|window, _| window.activate_window());
-        cx.run_until_parked();
-    };
     fs::write(folder.join("other.py"), "one = 1\n").unwrap();
     come_back(cx);
     wait("the second one", &w, cx, |w| w.problems().is_empty());
@@ -358,6 +359,36 @@ fn python_finds_files_that_are_added_later(cx: &mut TestAppContext) {
     fs::remove_file(folder.join("other.py")).unwrap();
     come_back(cx);
     wait("the error to return", &w, cx, |w| has(w, "\"other\""));
+}
+
+/// Go to File leaves these folders out.
+#[gpui::test]
+fn python_finds_files_in_folders_that_are_skipped(cx: &mut TestAppContext) {
+    let (w, cx) = start(cx, &[]);
+    let has = |w: &Workspace, what: &str| w.problems().iter().any(|problem| problem.contains(what));
+    for name in ["build", ".github"] {
+        let project = folder(&format!("skipped-{name}"));
+        let folder = project.join(name);
+        fs::create_dir_all(project.join(".git")).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("main.py"), "import helper\nimport other\nprint(helper.one, other.one)\n").unwrap();
+        let open = |cx: &mut VisualTestContext, file: &str| {
+            w.update_in(cx, |w, window, cx| w.open(folder.join(file), window, cx));
+            cx.run_until_parked();
+        };
+        open(cx, "main.py");
+        wait("both errors", &w, cx, |w| has(w, "\"helper\"") && has(w, "\"other\""));
+        open(cx, "helper.py");
+        cx.simulate_input("one = 1");
+        cx.simulate_keystrokes("cmd-s");
+        cx.run_until_parked();
+        open(cx, "main.py");
+        wait("the first file to be found", &w, cx, |w| !has(w, "\"helper\"") && has(w, "\"other\""));
+        fs::write(folder.join("other.py"), "one = 1\n").unwrap();
+        // Pyright itself leaves out hidden folders, but for the files that are open.
+        if name == "build" { come_back(cx); } else { open(cx, "other.py"); open(cx, "main.py"); }
+        wait("the second one", &w, cx, |w| w.problems().is_empty());
+    }
 }
 
 #[gpui::test]

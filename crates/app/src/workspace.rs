@@ -15,7 +15,7 @@ use crate::{
     tests_panel::Tests,
 };
 use editor_core::{Change, Document, Edit, Indent as Indentation, Motion, Position, Selection};
-use editor_lsp::{self as lsp, Client, Completion, Event, Severity, TextEdit};
+use editor_lsp::{self as lsp, Client, Completion, Event, FileChange, Severity, TextEdit};
 use editor_syntax::{Grammar, SyntaxTree, follow};
 use futures::{StreamExt, channel::mpsc};
 use regex::Regex;
@@ -41,6 +41,11 @@ const STRAY_RETURNS: &str = "Python support is off, because this file has stray 
 
 fn is_python(path: &Path) -> bool {
     languages::for_path(path).is_some_and(|language| language.name == "Python")
+}
+
+/// Whether a file is one of a server's language and project.
+fn concerns((name, root): &ServerKey, path: &Path) -> bool {
+    path.starts_with(root) && languages::for_path(path).is_some_and(|language| language.name == *name)
 }
 
 /// Whether there's a carriage return that isn't part of a Windows line ending.
@@ -1120,6 +1125,7 @@ impl Workspace {
                         } else if let Some((client, path)) = this.client(index) {
                             client.did_save(path);
                         }
+                        this.tell_servers(index);
                         this.message = format!("Saved {}", this.tabs[index].name());
                         if let Some((asked, version)) = this.tabs[index].save_again.take().filter(|_| this.tabs[index].document.is_modified()) {
                             // What you've typed since is saved too.
@@ -1627,6 +1633,23 @@ impl Workspace {
         self.update_files(cx);
     }
 
+    /// Tells the language servers about a file that you've just opened or saved, because looking for
+    /// it takes longer and may not find it.
+    fn tell_servers(&mut self, index: usize) {
+        let tab = &self.tabs[index];
+        let (Some(path), Some(stamp)) = (&tab.path, tab.disk) else { return };
+        for (_, server) in self.servers.iter_mut().filter(|(key, _)| concerns(key, path)) {
+            let change = match server.files.as_mut().and_then(|files| files.insert(path.clone(), stamp)) {
+                None => FileChange::Added,
+                Some(before) if before != stamp => FileChange::Changed,
+                Some(_) => continue,
+            };
+            if let Some(client) = &server.client {
+                client.files_changed(&[(path.clone(), change)]);
+            }
+        }
+    }
+
     /// Tells the language servers which files were added, changed or removed.
     fn update_files(&mut self, cx: &mut Context<Self>) {
         for (key, server) in &mut self.servers {
@@ -1635,9 +1658,11 @@ impl Workspace {
             }
             (server.outdated, server.looking) = (false, true);
             let (key, generation, before) = (key.clone(), server.generation, server.files.take());
+            let folders = self.tabs.iter().filter_map(|tab| tab.path.as_deref()).filter(|path| concerns(&key, path)).filter_map(Path::parent);
+            let open = folders.map(Path::to_path_buf).collect();
             let looking = cx.background_spawn({
                 let (name, root) = key.clone();
-                async move { languages::look_at_files(name, &root, before) }
+                async move { languages::look_at_files(name, &root, open, before) }
             });
             cx.spawn(async move |this, cx| {
                 let (files, changes) = looking.await;
@@ -1957,6 +1982,8 @@ impl Workspace {
                 client.did_open(path, language.id(path), self.sent, self.tabs[other].document.snapshot());
             }
         }
+        // Only now, because Pyright doesn't care about files in some folders until they're open.
+        self.tell_servers(index);
     }
 
     fn start_server(&mut self, language: &'static Language, key: ServerKey) {
@@ -2999,6 +3026,48 @@ mod tests {
             w.accept_completion();
             assert_eq!((w.text().as_str(), w.tab().document.selections()), ("al\nal", &both[..]));
         });
+    }
+
+    /// Without waiting until the whole folder has been looked at, which may not even find it.
+    #[gpui::test]
+    fn servers_hear_of_a_file_as_soon_as_you_save_or_open_it(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("editor-heard-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        for name in ["main.py", "other.py"] { std::fs::write(folder.join(name), "a = 1\n").unwrap(); }
+        let (workspace, cx) = with(cx, "");
+        let key: ServerKey = ("Python", folder.clone());
+        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake/server.py").to_string();
+        let client = Client::start("python3", &[fake], &languages::search_path(), &folder, json!({}), |_| {}).unwrap();
+        workspace.update(cx, |w, _| w.servers.insert(key.clone(), Server { looking: true, ..Server::new(9, Some(client)) }));
+        let open = |cx: &mut VisualTestContext, name: &str| {
+            workspace.update_in(cx, |w, window, cx| w.open(folder.join(name), window, cx));
+            cx.run_until_parked();
+        };
+        let save = |cx: &mut VisualTestContext, text: &str| {
+            workspace.update_in(cx, |w, window, cx| { w.typed(text); w.run(&Run(Command::Save), window, cx); });
+            cx.run_until_parked();
+        };
+        open(cx, "main.py");
+        open(cx, "new.py");
+        save(cx, "b = 1");
+        workspace.update(cx, |w, _| w.servers.get_mut(&key).unwrap().files = Some(HashMap::new()));
+        open(cx, "other.py");
+        save(cx, "b = 1");
+        // One that it knows already.
+        workspace.update_in(cx, |w, window, cx| w.close_tab(w.active, window, cx));
+        open(cx, "other.py");
+        save(cx, "c = 1");
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let log = loop {
+            let log = std::fs::read_to_string(folder.join("fake.log")).unwrap_or_default();
+            if log.matches("didSave other.py").count() == 2 && log.ends_with("2 other.py\n") { break log; }
+            assert!(std::time::Instant::now() < deadline, "{log}");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let heard: Vec<_> = log.lines().filter_map(|line| line.strip_prefix("workspace/didChangeWatchedFiles ")).collect();
+        assert_eq!(heard, ["1 main.py", "1 new.py", "1 other.py", "2 other.py", "2 other.py"]);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

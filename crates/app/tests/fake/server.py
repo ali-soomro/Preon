@@ -27,10 +27,11 @@ while True:
     message = json.loads(sys.stdin.buffer.read(length))
     method, document = message.get("method"), message.get("params", {}).get("textDocument", {})
     name = os.path.basename(document.get("uri", ""))
+    changed = [f"{change['type']} {os.path.basename(change['uri'])}" for change in message.get("params", {}).get("changes", [])]
     if "version" in document:
         versions.setdefault(name, []).append(document["version"])
     with open("fake.log", "a") as log:
-        log.write(f"{method} {name}\n")
+        log.write(f"{method} {name or ', '.join(changed)}\n")
     plan = json.load(open("fake.json")) if os.path.exists("fake.json") else {}
     if method in plan.get("wait", []):
         while not os.path.exists("go"):
