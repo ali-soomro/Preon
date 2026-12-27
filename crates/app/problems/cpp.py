@@ -328,6 +328,8 @@ class Writer:
         if isinstance(node, ast.BinOp) and type(node.op) in (ast.Add, ast.Sub, ast.Mult):
             (a, one), (b, two) = self.expression(node.left), self.expression(node.right)
             if one in ("int", "long long") and two in ("int", "long long"):
+                # The same order as in Python.
+                a, b = (f"({code})" if isinstance(part, ast.BinOp) else code for code, part in ((a, node.left), (b, node.right)))
                 return f"{a} {({ast.Add: '+', ast.Sub: '-', ast.Mult: '*'})[type(node.op)]} {b}", one
         if isinstance(node, ast.Lambda) and len(node.args.args) == 1:
             name = node.args.args[0].arg

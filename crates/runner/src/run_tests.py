@@ -16,14 +16,17 @@ import traceback
 import types
 import unittest
 
-path, marker = sys.argv[1], sys.argv[2]
+# A process that a test starts imports this file again, only to find its own way around.
+is_main = __name__ == "__main__"
+path, marker = sys.argv[1:3] if is_main else ("", "")
 # Tests in a folder of their own can import what's next to that folder.
 folders = [os.path.dirname(path)]
 if os.path.basename(folders[0]) == "tests":
     folders.append(os.path.dirname(folders[0]))
 # Deep recursion is normal in these answers. Endless recursion still ends quickly.
 sys.setrecursionlimit(10_000)
-events = os.fdopen(os.dup(1), "w", encoding="utf-8", errors="backslashreplace")
+# Half an emoji can't be sent, so it becomes a question mark.
+events = os.fdopen(os.dup(1), "w", encoding="utf-8", errors="replace")
 results = 0
 # Where the running test's code is: a file, and the first and last line inside the test.
 source = None
@@ -122,6 +125,13 @@ def call(function):
     result = function()
     if inspect.iscoroutine(result):
         asyncio.run(result)
+    elif asyncio.isfuture(result):
+        # Such as from asyncio.gather. It belongs to a loop already.
+        result.get_loop().run_until_complete(result)
+    elif inspect.isawaitable(result):
+        async def rest():
+            await result
+        asyncio.run(rest())
     elif inspect.isgenerator(result) or inspect.isasyncgen(result):
         # Its body hasn't run at all, so it mustn't count as passed.
         raise TypeError("this test uses yield, which isn't supported. Use a loop with assert instead")
@@ -313,6 +323,24 @@ def main():
         run_module(module)
 
 
+def call_test_method(case, method):
+    """unittest ignores what a method gives back, so it never runs the body of a generator or, in most cases, of an async method."""
+    if not isinstance(case, unittest.IsolatedAsyncioTestCase):
+        return call(method)
+    result = case._callMaybeAsync(method)
+    if inspect.isawaitable(result):
+        async def rest():
+            await result
+        # In the same event loop as asyncSetUp. Before Python 3.11, unittest does this itself.
+        case._asyncioRunner.run(rest(), context=case._asyncioTestContext)
+    else:
+        call(lambda: result)
+
+
+# For the classes, because a test that's sent to another process can't take a function along.
+unittest.TestCase._callTestMethod = unittest.IsolatedAsyncioTestCase._callTestMethod = call_test_method
+
+
 def run_module(module):
     cases = unittest.TestSuite()
     found = []
@@ -321,7 +349,7 @@ def run_module(module):
         if getattr(thing, "__module__", None) != module.__name__:
             continue
         if inspect.isclass(thing) and issubclass(thing, unittest.TestCase):
-            cases.addTest(unittest.defaultTestLoader.loadTestsFromTestCase(thing))
+            cases.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(thing))
         elif inspect.isclass(thing) and name.startswith("Test") or inspect.isfunction(thing) and name.startswith("test"):
             found.append((name, thing))
     if found and shared("setup_module", module, module):
@@ -338,8 +366,9 @@ def run_module(module):
             cases.run(Reporter())
 
 
-main()
-send(event="end", results=results)
-events.flush()
-# Threads left behind by a test mustn't keep the run going.
-os._exit(0)
+if is_main:
+    main()
+    send(event="end", results=results)
+    events.flush()
+    # Threads left behind by a test mustn't keep the run going.
+    os._exit(0)

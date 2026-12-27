@@ -1,7 +1,7 @@
 //! Syntax colours. Parsing runs in the background; colouring only looks at what's visible.
 
 use editor_core::{Change, Rope};
-use std::{ops::Range, path::Path, sync::OnceLock};
+use std::{collections::HashSet, ops::Range, path::Path, sync::OnceLock};
 use tree_sitter::{InputEdit, Parser, Point, Query, QueryCursor, StreamingIterator, Tree};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +97,108 @@ impl Grammar {
         found
     }
 
+    /// What a Python file gives a name to, outside of its functions and classes. `*` is for
+    /// importing everything. With what's imported by that name, such as `math.inf`, or nothing if
+    /// it's something new.
+    pub fn python_names(text: &str) -> HashSet<(String, String)> {
+        let grammar = Grammar::for_path(Path::new("a.py")).unwrap();
+        let (text, mut names) = (Rope::from_str(text), HashSet::new());
+        let Some(tree) = grammar.parse(&text, None) else { return names };
+        let read = |node: tree_sitter::Node| text.get_byte_slice(node.byte_range()).map(|part| part.to_string()).unwrap_or_default();
+        // The parts of the file, and whether what they mention gets its name there.
+        let mut waiting = vec![(tree.root_node(), false)];
+        while let Some((node, named)) = waiting.pop() {
+            let part = |name: &str| node.child_by_field_name(name).map(|node| node.id());
+            // Which of its parts name something, and which of them count at all.
+            let (names_it, inside): (Vec<Option<usize>>, bool) = match node.kind() {
+                "identifier" if named => {
+                    names.insert((read(node), String::new()));
+                    continue;
+                }
+                "function_definition" | "class_definition" => (vec![part("name")], false),
+                "lambda" | "attribute" | "subscript" => continue,
+                "assignment" | "augmented_assignment" | "for_statement" => (vec![part("left")], true),
+                "named_expression" => (vec![part("name")], true),
+                "import_statement" | "import_from_statement" => {
+                    let from = node.child_by_field_name("module_name").map(|module| read(module) + ".");
+                    let mut cursor = node.walk();
+                    for name in node.children_by_field_name("name", &mut cursor) {
+                        let what = name.child_by_field_name("name").map_or_else(|| read(name), read);
+                        let (name, what) = match (name.child_by_field_name("alias"), &from) {
+                            (Some(alias), from) => (read(alias), from.clone().unwrap_or_default() + &what),
+                            (None, Some(from)) => (what.clone(), format!("{from}{what}")),
+                            // `import a.b` only names `a`.
+                            (None, None) => {
+                                let first = what.split('.').next().unwrap_or("").trim().to_string();
+                                (first.clone(), first)
+                            }
+                        };
+                        names.insert((name, what));
+                    }
+                    let mut cursor = node.walk();
+                    if node.children(&mut cursor).any(|part| part.kind() == "wildcard_import") {
+                        names.insert(("*".into(), String::new()));
+                    }
+                    continue;
+                }
+                // Something that has a name already, or see below.
+                "dotted_name" if !named => continue,
+                "dotted_name" => (vec![node.child(0).map(|node| node.id())], false),
+                // After `case`, a name by itself is a new one, but `a.b` and the `a` in `a()` aren't.
+                "case_pattern" | "keyword_pattern" => {
+                    let new = |part: &tree_sitter::Node| part.kind() == "dotted_name" && part.child_count() == 1;
+                    ((0..node.child_count()).filter_map(|i| node.child(i as _)).filter(new).map(|part| Some(part.id())).collect(), true)
+                }
+                "splat_pattern" => (vec![node.named_child(0).map(|node| node.id())], false),
+                "as_pattern" if node.child(0).is_some_and(|part| part.kind() == "case_pattern") => {
+                    (vec![node.child(node.child_count().saturating_sub(1) as _).map(|node| node.id())], true)
+                }
+                "as_pattern_target" | "delete_statement" => {
+                    waiting.extend((0..node.child_count()).filter_map(|i| node.child(i as _)).map(|part| (part, true)));
+                    continue;
+                }
+                _ => (vec![], true),
+            };
+            for part in (0..node.child_count()).filter_map(|i| node.child(i as _)) {
+                let names_it = names_it.contains(&Some(part.id()));
+                if names_it || inside {
+                    let pattern = matches!(node.kind(), "pattern_list" | "tuple_pattern" | "list_pattern" | "list_splat_pattern" | "expression_list" | "tuple" | "list" | "parenthesized_expression");
+                    waiting.push((part, names_it || named && pattern));
+                }
+            }
+        }
+        names
+    }
+
+    /// The names that Python code uses from outside of it. Not those of attributes and arguments,
+    /// which mean nothing outside of what they belong to.
+    pub fn python_uses(text: &str) -> HashSet<String> {
+        fn uses(node: tree_sitter::Node, text: &Rope) -> HashSet<String> {
+            let read = |node: tree_sitter::Node| text.get_byte_slice(node.byte_range()).map(|name| name.to_string()).unwrap_or_default();
+            if node.kind() == "identifier" {
+                return HashSet::from([read(node)]);
+            }
+            let skipped = match node.kind() {
+                "attribute" => node.child_by_field_name("attribute"),
+                "keyword_argument" | "function_definition" | "class_definition" => node.child_by_field_name("name"),
+                _ => None,
+            };
+            let parts = (0..node.child_count()).filter_map(|i| node.child(i as _)).filter(|part| Some(part.id()) != skipped.map(|part| part.id()));
+            let mut found: HashSet<String> = parts.flat_map(|part| uses(part, text)).collect();
+            if let Some(parameters) = node.child_by_field_name("parameters") {
+                for parameter in (0..parameters.child_count()).filter_map(|i| parameters.child(i as _)) {
+                    // With a default or a type, the name comes first.
+                    let name = parameter.child_by_field_name("name").or_else(|| parameter.named_child(0)).unwrap_or(parameter);
+                    found.remove(&read(name));
+                }
+            }
+            found
+        }
+        let text = Rope::from_str(text);
+        let tree = Grammar::for_path(Path::new("a.py")).unwrap().parse(&text, None);
+        tree.map(|tree| uses(tree.root_node(), &text)).unwrap_or_default()
+    }
+
     /// Styles for part of the text, in order and without overlaps.
     pub fn styles(&self, tree: &Tree, text: &Rope, range: Range<usize>) -> Vec<(Range<usize>, Style)> {
         let mut cursor = QueryCursor::new();
@@ -188,6 +290,38 @@ mod tests {
 
     fn has(styles: &[(String, Style)], text: &str, style: Style) {
         assert!(styles.contains(&(text.into(), style)), "{text} should be {style:?} in {styles:?}");
+    }
+
+    #[test]
+    fn uses_in_python() {
+        let mut found: Vec<_> = Grammar::python_uses("\"\"\"list\"\"\"\n# set\ndef f(a, next, d=1, *e, g: int = 2):\n    assert all(x.sum(max=len(a)) for x in b), f'min {any(c)}', next, d, e, g\nh = lambda i: i\n").into_iter().collect();
+        found.sort();
+        assert_eq!(found, ["all", "any", "b", "c", "h", "int", "len", "x"]);
+    }
+
+    #[test]
+    fn names_in_python() {
+        for (code, expected) in [
+            ("a = b = c", "a b"), ("a, (b, *c) = d, e", "a b c"), ("a: int = 1", "a"), ("a += b", "a"), ("a.b = c[d] = e", ""), ("[a, b] = c", "a b"),
+            ("def a(b): c = 1", "a"), ("async def a(): pass", "a"), ("@b\ndef a(): pass", "a"), ("class A(B):\n    c = 1", "A"),
+            ("import a.b, c as d", "a d"), ("from a import b as c, d", "c d"), ("from a import (\n    b,\n    c as d,\n)", "b d"), ("from a import *", "*"),
+            ("if x:\n    a = 1\nelse:\n    import b", "a b"), ("for a, b in c: d = 1", "a b d"), ("with x as a, y as (b, c): pass", "a b c"),
+            ("try: pass\nexcept E as a: pass", "a"), ("del a, b", "a b"), ("print(a := 1)", "a"), ("x == a\nf(a=1)\n# b = 1", ""),
+            ("a = [b for b in c]; d = lambda e: e", "a d"), ("s = \"\"\"\na = 1\n\"\"\"", "s"), ("a = \\\n    1", "a"), ("", ""),
+            ("match x:\n    case A(b=B(val=3), c=d, e=f.g): pass", "d"), ("match x:\n    case [a, *b]: pass\n    case {'k': c, **d}: pass", "a b c d"),
+            ("match x:\n    case E() as f: pass\n    case (3 | 4) as g: pass", "f g"), ("match x:\n    case k.v: y = 1\n    case _: pass\n    case w: pass", "w y"),
+            ("[a := b for b in c]", "a"),
+        ] {
+            let mut found: Vec<_> = Grammar::python_names(code).into_iter().map(|(name, _)| name).collect();
+            found.sort();
+            assert_eq!(found.join(" "), expected, "{code}");
+        }
+        let from = |code: &str| {
+            let mut found: Vec<_> = Grammar::python_names(code).into_iter().map(|(name, what)| format!("{name}={what}")).collect();
+            found.sort();
+            found.join(" ")
+        };
+        assert_eq!(from("import a.b, c.d as e\nfrom f.g import h, i as j\nfrom . import k\nl = 1"), "a=a e=c.d h=f.g.h j=f.g.i k=..k l=");
     }
 
     #[test]

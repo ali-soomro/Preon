@@ -44,7 +44,7 @@ def run_cpp(folder, stem, once):
     main, program = os.path.join(folder, "run.cpp"), os.path.join(folder, "run")
     with open(main, "w") as out:
         out.write(f'#include <cstring>\n#include <assert.h>\n#include "{tests}"\nint main(int, char** argv) {{\n')
-        out.writelines(f'    if (!strcmp(argv[1], "{name}")) {{ {name}(); return 0; }}\n' for name in names)
+        out.writelines(f'    if (!strcmp(argv[1], "{name}")) {{ {name}(); return 87; }}\n' for name in names)
         out.write("}\n")
     flags = "-std=c++20 -g -O1 -w -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -I".split()
     if sys.platform == "darwin": flags.insert(0, "-Wl,-stack_size,0x10000000")
@@ -56,7 +56,7 @@ def run_cpp(folder, stem, once):
         try:
             ran = subprocess.run([program, name], capture_output=True, text=True, timeout=LIMIT)
             said = re.search(r"runtime error: .*|ERROR: AddressSanitizer: \S+|\"message\":.*", ran.stderr + ran.stdout)
-            problem = "" if ran.returncode == 0 else (said[0] if said else f"exit code {ran.returncode}")[:300]
+            problem = "" if ran.returncode == 87 else (said[0] if said else f"exit code {ran.returncode}")[:300]
         except subprocess.TimeoutExpired:
             problem = "too slow"
         found[name] = [problem, time.time() - start]
