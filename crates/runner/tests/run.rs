@@ -382,6 +382,18 @@ fn cpp_programs_are_run() {
     }
     let (results, _) = run(&write("none.cpp", "#if defined(NO)\nvoid test_a() {}\n#endif\n"));
     assert_eq!((results.len(), results[0].status), (1, Status::Skipped), "{results:#?}");
+    // That doesn't hide a mistake in the rest.
+    for extension in ["c", "cpp"] {
+        let (results, note) = run(&write(&format!("none.{extension}"), "#if defined(NO)\nvoid test_a(void) {}\n#endif\nint answer(void) { return missing_name; }\n"));
+        assert_eq!((results.len(), results[0].status, note.as_str()), (1, Status::Failed, "It doesn't compile yet"), "{results:#?}");
+        assert!(results[0].message.contains("missing_name") && results[0].place.as_ref().is_some_and(|(_, line)| *line == 4), "{results:#?}");
+    }
+    // The namespace can depend on it too.
+    let spaces = "#include <cassert>\n#ifdef NO\nnamespace debug {\n#elif defined(NEITHER)\nnamespace neither {\n#else\nnamespace release {\n#endif\nvoid test_a() { assert(false); }\n}\n";
+    let (results, _) = run(&write("spaces.cpp", spaces));
+    let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
+    assert_eq!(status, [("release::test_a", Status::Failed), ("debug::test_a", Status::Skipped), ("neither::test_a", Status::Skipped)], "{results:#?}");
+    assert_eq!(results[0].place.as_ref().unwrap().1, 9);
     let (results, _) = run(&write("wrong.cpp", "void test_a() { nothing(); }\n"));
     assert!(results[0].status == Status::Failed && results[0].message.contains("undeclared"), "{results:#?}");
     // With a test, main isn't needed.

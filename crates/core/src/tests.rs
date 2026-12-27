@@ -295,7 +295,7 @@ fn several_cursors() {
 
 #[test]
 fn selecting_the_next_one_leaves_the_others_as_they_are() {
-    for (before, after) in [("a[aa]aa", "a[aa][aa]"), ("--[---]-----", "--[---][---]--"), (" [    ]   ", " [    ]   "), ("ab[aba]b aba", "ab[aba]b [aba]")] {
+    for (before, after) in [("a[aa]aa", "a[aa][aa]"), ("--[---]-----", "--[---][---]--"), (" [    ]   ", " [    ]   "), ("ab[aba]b aba", "ab[aba]b [aba]"), ("a[aa]aa [aa]", "a[aa][aa] [aa]"), ("aaaa[aa]", "[aa][aa][aa]"), ("ü[ü]üü", "[ü][ü][ü][ü]")] {
         let mut document = doc(before);
         for _ in 0..3 { document.select_next(); }
         assert_eq!(show(&document), after, "{before}");
