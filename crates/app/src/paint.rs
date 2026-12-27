@@ -284,8 +284,7 @@ impl Workspace {
             return;
         }
         let document = &tab.document;
-        // With several cursors, follow the newest one, which is usually the last.
-        let head = document.selections()[document.selections().len() - 1].head;
+        let head = document.newest();
         let line = document.line_of(head);
         let (height, row) = (f32::from(bounds.size.height) as f64, look().line_height as f64);
         let top = line as f64 * row;

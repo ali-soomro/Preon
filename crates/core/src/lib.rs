@@ -107,6 +107,8 @@ pub struct Document {
     selections: Vec<Selection>,
     /// The column that up and down try to keep, in graphemes, for each selection.
     goals: Vec<Option<usize>>,
+    /// The head of the selection that was just added to others.
+    added: Option<usize>,
     version: u64,
     undo: Vec<Group>,
     redo: Vec<Group>,
@@ -130,6 +132,7 @@ impl Document {
             text: Rope::from_str(text),
             selections: vec![Selection::cursor(0)],
             goals: vec![None],
+            added: None,
             version: 0,
             undo: vec![],
             redo: vec![],
@@ -197,6 +200,10 @@ impl Document {
     }
     pub fn selections(&self) -> &[Selection] {
         &self.selections
+    }
+    /// Where the newest cursor is, which is usually the last.
+    pub fn newest(&self) -> usize {
+        self.added.unwrap_or(self.selections[self.selections.len() - 1].head)
     }
     pub fn is_modified(&self) -> bool {
         self.state != self.saved
@@ -377,6 +384,24 @@ impl Document {
     pub fn insert(&mut self, text: &str) {
         let kind = if text.contains('\n') || text.chars().nth(1).is_some() { Kind::Other } else { Kind::Typing };
         self.insert_each(|_, _| text.to_string(), kind);
+    }
+
+    /// Inserts spaces at every cursor, up to the next column that's a multiple of `width`.
+    pub fn insert_to_step(&mut self, width: usize) {
+        // Where the cursor before is, and its column once the spaces are there.
+        let (mut line, mut at, mut column) = (usize::MAX, 0, 0);
+        let mut spaces = vec![];
+        for range in self.selections.iter().map(Selection::range) {
+            if line != self.line_of(range.start) {
+                line = self.line_of(range.start);
+                (at, column) = (self.line_start(line), 0);
+            }
+            column += self.text.byte_slice(at..range.start).len_chars();
+            let count = width - column % width;
+            spaces.push(" ".repeat(count));
+            (line, at, column) = (self.line_of(range.end), range.end, column + count);
+        }
+        self.insert_each(|_, i| spaces[i].clone(), Kind::Other);
     }
 
     /// Pastes. If there is one line per cursor, each cursor gets its own line. Lines end like
@@ -742,6 +767,7 @@ impl Document {
         self.goals.push(goal[0]);
         self.selections.push(Selection::cursor(at));
         self.normalize();
+        self.added = Some(at);
         self.group_open = false;
     }
 
@@ -770,6 +796,7 @@ impl Document {
             let mut selections = self.selections.clone();
             selections.push(Selection { anchor: start, head: start + needle.len() });
             self.set_selections(selections);
+            self.added = Some(start + needle.len());
         }
     }
 
@@ -790,6 +817,7 @@ impl Document {
 
     /// Sorts selections and merges any that overlap or coincide.
     fn normalize(&mut self) {
+        self.added = None;
         let mut goals = std::mem::take(&mut self.goals);
         goals.resize(self.selections.len(), None);
         let mut all: Vec<_> = std::mem::take(&mut self.selections).into_iter().zip(goals).collect();

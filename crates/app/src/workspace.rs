@@ -2378,9 +2378,7 @@ fn indent(document: &mut Document) {
     } else if tabs {
         document.insert("\t");
     } else {
-        let selection = document.selections()[0].range().start;
-        let column = document.slice(document.line_start(document.line_of(selection))..selection).chars().count();
-        document.insert(&" ".repeat(look().tab.len() - column % look().tab.len()));
+        document.insert_to_step(look().tab.len());
     }
 }
 
@@ -2961,6 +2959,53 @@ mod tests {
         });
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| assert_eq!((w.selected(), w.match_count()), (vec![String::new()], 2)));
+    }
+
+    #[gpui::test]
+    fn the_newest_cursor_is_shown(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, &"line\n".repeat(400));
+        let top = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| (w.tab().scroll.1 / look().line_height as f64).round() as usize)
+        };
+        workspace.update_in(cx, |w, _, cx| {
+            w.tab_mut().document.set_selections(vec![Selection::cursor(200 * 5)]);
+            w.tab_mut().scroll.1 = 200. * look().line_height as f64;
+            cx.notify();
+        });
+        assert_eq!(top(cx), 200);
+        for line in (195..200).rev() {
+            workspace.update_in(cx, |w, window, cx| w.run(&Run(Command::CursorAbove), window, cx));
+            assert_eq!(top(cx), line);
+        }
+        // The next match can be back at the start of the file.
+        workspace.update_in(cx, |w, window, cx| {
+            w.tab_mut().document.set_selections(vec![Selection { anchor: 399 * 5, head: 399 * 5 + 4 }]);
+            w.tab_mut().reveal = true;
+            cx.notify();
+            let _ = window;
+        });
+        assert!(top(cx) > 300);
+        workspace.update_in(cx, |w, window, cx| w.run(&Run(Command::SelectNext), window, cx));
+        assert_eq!(top(cx), 0);
+        // Afterwards, it's the last one again.
+        workspace.update_in(cx, |w, window, cx| w.run(&Run(Command::Right), window, cx));
+        assert!(top(cx) > 300);
+    }
+
+    #[gpui::test]
+    fn tab_lines_up_every_cursor(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "a\nabc\né\n\nab");
+        workspace.update_in(cx, |w, window, cx| {
+            w.tab_mut().document.set_selections([1, 5, 8, 9].map(Selection::cursor).to_vec());
+            w.run(&Run(Command::Indent), window, cx);
+            assert_eq!(w.text(), "a   \nabc \né   \n    \nab");
+            // Two in one line, and one that replaces something.
+            w.tab_mut().document = Document::new("abc\nabcdef");
+            w.tab_mut().document.set_selections(vec![Selection::cursor(5), Selection { anchor: 6, head: 8 }, Selection::cursor(9)]);
+            w.run(&Run(Command::Indent), window, cx);
+            assert_eq!(w.text(), "abc\na   b   e   f");
+        });
     }
 
     #[test]
