@@ -45,8 +45,10 @@ enum Within {
 }
 
 /// The strings with { } around a value: the quotes of each, and how many brackets are open in its
-/// value. The number of them comes last.
+/// value, or `STYLE`. The number of them comes last.
 type Around = ([(char, i32); MAX_AROUND], usize);
+/// It has got to how the value should look, as in {x:.2f}, which is text again.
+const STYLE: i32 = -1;
 const NOTHING: Around = ([(' ', 0); MAX_AROUND], 0);
 
 impl Within {
@@ -72,7 +74,7 @@ struct Line {
     last: Option<char>,
     /// Whether it ends in the middle of an ordinary string.
     in_string: bool,
-    /// Whether a value in a string ends in it.
+    /// Whether a value in a string that goes on from the lines above ends in it.
     ends_value: bool,
     /// Whether it ends in a comment that goes on to the end of the line.
     in_comment: bool,
@@ -90,6 +92,8 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
     if let Some((strings, count)) = within.around() {
         around.extend(&strings[..*count]);
     }
+    // How many values go on from the lines above.
+    let above = around.len();
     if let Within::Continued(q, values, _) = *within {
         (quote, has_values, *within) = (Some(q), values, Within::Code);
     }
@@ -151,7 +155,17 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
                 continued = rest.len() == 1 || language == Indent::Braces && rest[1..].trim_matches([' ', '\t']).is_empty();
                 next += rest.chars().nth(1).map_or(0, char::len_utf8);
             }
-            (Some(q), c) if c == q => quote = None,
+            (Some(q), c) if c == q => {
+                quote = None;
+                // Not finished, but this ends it anyway.
+                if around.last().is_some_and(|(_, open)| *open == STYLE) {
+                    around.pop();
+                }
+            }
+            (Some(_), '}') if has_values && around.last().is_some_and(|(_, open)| *open == STYLE) => {
+                around.pop();
+                found.ends_value |= around.len() < above;
+            }
             (Some(_), '{') if has_values && rest.starts_with("{{") => next += 1,
             (Some(q), '{') if has_values => {
                 around.push((q, 0));
@@ -170,10 +184,14 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
                     has_values = language == Indent::Python && can_have_values(&line[..at]);
                 }
             }
-            // The end of a value, or the start of how it should look, as in {x:#x}.
-            (None, '}' | ':') if around.last().is_some_and(|(_, open)| *open == 0) => {
+            (None, '}') if around.last().is_some_and(|(_, open)| *open == 0) => {
                 (quote, has_values) = (around.pop().map(|(q, _)| q), true);
-                found.ends_value |= c == '}' && around.is_empty();
+                found.ends_value |= around.len() < above;
+            }
+            (None, ':') if around.last().is_some_and(|(_, open)| *open == 0) => {
+                (quote, has_values) = (around.last().map(|(q, _)| *q), true);
+                around.last_mut().unwrap().1 = STYLE;
+                found.ends_value |= around.len() <= above;
             }
             (None, '(' | '[' | '{' | ')' | ']' | '}') if !around.is_empty() => {
                 around.last_mut().unwrap().1 += if matches!(c, '(' | '[' | '{') { 1 } else { -1 };
