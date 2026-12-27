@@ -257,8 +257,9 @@ pub struct Workspace {
     pub(crate) message: String,
     pub(crate) popup: Option<Popup>,
     pub(crate) hover: Option<String>,
-    /// The new name being typed for a rename, and where the rename was started.
-    pub(crate) rename: Option<(Document, Position)>,
+    /// The new name being typed for a rename, and the place and version of the text where the
+    /// rename was started.
+    pub(crate) rename: Option<(Document, (Position, u64))>,
     pub(crate) find: Find,
     pub(crate) goto: Option<Goto>,
     pub(crate) tests: Tests,
@@ -1257,7 +1258,7 @@ impl Workspace {
             Rename => {
                 let at = document.selections()[0].head;
                 let word = document.slice(name_at(document, at));
-                let position = document.position(at);
+                let start = (document.position(at), document.version());
                 if self.client(self.active).is_none() {
                     self.message = "Renaming needs a language server for this file".into();
                 } else if word.is_empty() {
@@ -1265,7 +1266,7 @@ impl Workspace {
                 } else {
                     let mut name = Document::new(&word);
                     name.select_all();
-                    self.rename = Some((name, position));
+                    self.rename = Some((name, start));
                 }
             }
             NextProblem => self.next_problem(),
@@ -1310,14 +1311,17 @@ impl Workspace {
 
     /// Keys while the rename box is open. Returns whether the key was used.
     fn run_in_rename(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
-        let Some((name, position)) = &mut self.rename else { return false };
+        let Some((name, start)) = &mut self.rename else { return false };
         match command {
             Command::Cancel => self.rename = None,
             Command::Newline => {
-                let (name, position) = (name.slice(0..name.len()).trim().to_string(), *position);
+                let (name, (position, version)) = (name.slice(0..name.len()).trim().to_string(), *start);
                 self.rename = None;
-                if !name.is_empty() {
-                    let document = &self.tab().document;
+                let document = &self.tab().document;
+                if document.version() != version {
+                    // Such as by formatting that was still running. Another name could be there now.
+                    self.message = "Cancelled, because the file changed meanwhile".into();
+                } else if !name.is_empty() {
                     let old = document.slice(name_at(document, document.offset(position)));
                     self.ask_with(Ask::Rename(old, SystemTime::now()), |client, path, _| client.rename(path, position, &name));
                 }
@@ -2693,6 +2697,30 @@ mod tests {
             w.accept_completion();
             w.typed("(");
             assert_eq!(w.text(), "from pathlib import Path\n\nPath(");
+        });
+    }
+
+    #[gpui::test]
+    fn a_rename_never_starts_from_text_that_moved(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "\n\nfirst\nother");
+        workspace.update_in(cx, |w, window, cx| {
+            let key: ServerKey = ("C++", PathBuf::from("/"));
+            let client = Client::start("/bin/cat", &[], std::ffi::OsStr::new(""), Path::new("/"), json!({}), |_| {}).unwrap();
+            w.servers.insert(key.clone(), Server { generation: 9, client: Some(client) });
+            (w.tab_mut().server, w.tab_mut().path) = (Some(key), Some("/a.cpp".into()));
+            w.tab_mut().document.set_selections(vec![Selection::cursor(2)]);
+            for moves in [false, true] {
+                w.run(&Run(Command::Rename), window, cx);
+                assert!(w.rename.is_some());
+                if moves {
+                    // Such as formatting that was still running.
+                    w.apply(w.active, vec![TextEdit { range: Position { line: 0, utf16: 0 }..Position { line: 1, utf16: 0 }, text: String::new() }]);
+                }
+                w.typed("renamed");
+                w.run(&Run(Command::Newline), window, cx);
+                assert_eq!(w.pending.drain().count(), !moves as usize);
+                assert_eq!(w.message().starts_with("Cancelled"), moves, "{}", w.message());
+            }
         });
     }
 
