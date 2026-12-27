@@ -161,8 +161,14 @@ template <class L> struct Left {
 #undef EDITOR_TEST_PLAIN
     // These bind less tightly than a comparison, so they see this instead of the value.
 #define EDITOR_TEST_BITS(op) \
-    template <class R> requires(is_number<R>) constexpr decltype(auto) operator op(const R& other) && { return value op other; } \
-    template <class R> requires(!is_number<R>) constexpr decltype(auto) operator op(R&& other) && { return value op std::forward<R>(other); }
+    template <class R> requires(is_number<R>) constexpr decltype(auto) operator op(const R& other) && { \
+        if constexpr (requires { value op other; }) return value op other; \
+        else return const_cast<L&>(value) op other; \
+    } \
+    template <class R> requires(!is_number<R>) constexpr decltype(auto) operator op(R&& other) && { \
+        if constexpr (requires { value op std::forward<R>(other); }) return value op std::forward<R>(other); \
+        else return const_cast<L&>(value) op std::forward<R>(other); \
+    }
     EDITOR_TEST_BITS(&)
     EDITOR_TEST_BITS(|)
     EDITOR_TEST_BITS(^)
