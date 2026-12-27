@@ -165,10 +165,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert whole_root(0) == 0
-    assert whole_root(4_611_686_018_427_387_904) == 2_147_483_648
-    assert whole_root(1) == 1
-    assert whole_root(4_611_686_018_427_387_903) == 2_147_483_647
-    assert whole_root(8) == 2
-    assert whole_root(0) == 0
-    assert whole_root(4_611_686_018_427_387_904) == 2_147_483_648
+    tests = [test_example, test_exact, test_zero, test_one, test_just_below, test_just_there, test_two,
+             test_three, test_nine, test_just_below_sixteen, test_just_above_nine,
+             test_root_is_just_too_big_for_an_int, test_just_below_that, test_biggest_int,
+             test_random_1, test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+             test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+             test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+             test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+             test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

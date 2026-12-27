@@ -194,11 +194,16 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    assert(preon_test::levels(connect(preon_test::build({1}))) == vector<vector<int>>{{1}});
-    assert(preon_test::levels(connect(preon_test::build({1, 2, null, 3, null, 7, 4, null, 10, 5, 8, null, null, 6, null, null, null, 9}))) == vector<vector<int>>{{1}, {2}, {3}, {7, 4}, {10, 5, 8}, {6}, {9}});
-    assert(preon_test::levels(connect(preon_test::build({1, null, 2}))) == vector<vector<int>>{{1}, {2}});
-    assert(preon_test::levels(connect(preon_test::build({1, null, 2, 4, 3, 7, 9, 5, null, null, null, null, null, null, 6, 8}))) == vector<vector<int>>{{1}, {2}, {4, 3}, {7, 9, 5}, {6}, {8}});
-    assert(preon_test::levels(connect(preon_test::build({1, 3, 2}))) == vector<vector<int>>{{1}, {3, 2}});
-    assert(preon_test::levels(connect(preon_test::build({1}))) == vector<vector<int>>{{1}});
-    assert(preon_test::levels(connect(preon_test::build({1, 2, null, 3, null, 7, 4, null, 10, 5, 8, null, null, 6, null, null, null, 9}))) == vector<vector<int>>{{1}, {2}, {3}, {7, 4}, {10, 5, 8}, {6}, {9}});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_one_node, test_gap_in_the_middle, test_only_right,
+                         test_big_gap, test_empty_or_not, test_far_apart_on_the_last_level,
+                         test_completely_full, test_only_left, test_children_of_the_right_one_only,
+                         test_over_two_gaps, test_equal_values, test_random_1, test_random_2,
+                         test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+                         test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+                         test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+                         test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+                         test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

@@ -158,10 +158,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert plain(two_sum([2, 7, 11, 15], 9)) == [1, 2]
-    assert plain(two_sum([-19, -15, -7, -4, 2, 9, 19, 21, 21], -6)) == [2, 6]
-    assert plain(two_sum([2, 3, 4], 6)) == [1, 3]
-    assert plain(two_sum([-20, -16, -11, -10, 9, 16, 17, 21], 37)) == [6, 8]
-    assert plain(two_sum([1, 3, 3, 8], 6)) == [2, 3]
-    assert plain(two_sum([2, 7, 11, 15], 9)) == [1, 2]
-    assert plain(two_sum([-19, -15, -7, -4, 2, 9, 19, 21, 21], -6)) == [2, 6]
+    tests = [test_example, test_first_and_last, test_negative_numbers, test_same_number_twice,
+             test_at_the_end, test_two_zeros, test_on_both_sides_of_zero, test_in_the_middle,
+             test_half_of_the_target_is_there_once, test_two_equal_numbers_at_the_end, test_random_1,
+             test_random_2, test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+             test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+             test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+             test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+             test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

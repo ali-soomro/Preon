@@ -149,11 +149,15 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    assert(count_ones(0) == 0);
-    assert(count_ones(1099511627775LL) == 40);
-    assert(count_ones(128) == 1);
-    assert(count_ones(943352111596448334LL) == 34);
-    assert(count_ones(3) == 2);
-    assert(count_ones(0) == 0);
-    assert(count_ones(1099511627775LL) == 40);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_only_one, test_many, test_zero, test_all_ones, test_two,
+                         test_one, test_three, test_every_other_one, test_just_after_a_power_of_two,
+                         test_far_up, test_random_1, test_random_2, test_random_3, test_random_4,
+                         test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+                         test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+                         test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+                         test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

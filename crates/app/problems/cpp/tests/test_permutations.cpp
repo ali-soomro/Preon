@@ -148,18 +148,13 @@ void test_random_20() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<int> numbers = {1};
-    assert(preon_test::sorted(permutations(numbers)) == vector<vector<int>>{{1}});
-    vector<int> numbers2 = {7, -3, -7};
-    assert(preon_test::sorted(permutations(numbers2)) == vector<vector<int>>{{-7, -3, 7}, {-7, 7, -3}, {-3, -7, 7}, {-3, 7, -7}, {7, -7, -3}, {7, -3, -7}});
-    vector<int> numbers3 = {0, 1};
-    assert(preon_test::sorted(permutations(numbers3)) == vector<vector<int>>{{0, 1}, {1, 0}});
-    vector<int> numbers4 = {7, 5, -6};
-    assert(preon_test::sorted(permutations(numbers4)) == vector<vector<int>>{{-6, 5, 7}, {-6, 7, 5}, {5, -6, 7}, {5, 7, -6}, {7, -6, 5}, {7, 5, -6}});
-    vector<int> numbers5 = {-1, 1};
-    assert(preon_test::sorted(permutations(numbers5)) == vector<vector<int>>{{-1, 1}, {1, -1}});
-    vector<int> numbers6 = {1};
-    assert(preon_test::sorted(permutations(numbers6)) == vector<vector<int>>{{1}});
-    vector<int> numbers7 = {7, -3, -7};
-    assert(preon_test::sorted(permutations(numbers7)) == vector<vector<int>>{{-7, -3, 7}, {-7, 7, -3}, {-3, -7, 7}, {-3, 7, -7}, {7, -7, -3}, {7, -3, -7}});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_two_numbers, test_one_number, test_negative_numbers,
+                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
+                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+                         test_random_16, test_random_17, test_random_18, test_random_19,
+                         test_random_20};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

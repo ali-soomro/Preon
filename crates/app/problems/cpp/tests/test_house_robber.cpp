@@ -195,18 +195,16 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<int> houses = {0, 0};
-    assert(best_loot(houses) == 0);
-    vector<int> houses2 = {19, 16, 1, 17, 1, 20, 5, 16, 7};
-    assert(best_loot(houses2) == 72);
-    vector<int> houses3 = {2, 1};
-    assert(best_loot(houses3) == 2);
-    vector<int> houses4 = {8, 0, 19, 5, 9, 11, 7, 7, 20};
-    assert(best_loot(houses4) == 63);
-    vector<int> houses5 = {3, 2};
-    assert(best_loot(houses5) == 3);
-    vector<int> houses6 = {0, 0};
-    assert(best_loot(houses6) == 0);
-    vector<int> houses7 = {19, 16, 1, 17, 1, 20, 5, 16, 7};
-    assert(best_loot(houses7) == 72);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_five_houses, test_one_house, test_two_houses,
+                         test_two_in_between, test_nothing_there, test_long_street,
+                         test_the_richest_isnt_best, test_three_houses, test_first_and_last,
+                         test_three_in_between, test_equal_houses, test_different_gaps, test_random_1,
+                         test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+                         test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+                         test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+                         test_random_22, test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

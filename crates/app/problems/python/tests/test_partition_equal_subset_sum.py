@@ -165,10 +165,15 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert can_partition([1, 2, 3, 5]) == False
-    assert can_partition([1, 5, 11, 5]) == True
-    assert can_partition([2]) == False
-    assert can_partition([4, 4]) == True
-    assert can_partition([1, 1, 4]) == False
-    assert can_partition([1, 2, 3, 5]) == False
-    assert can_partition([1, 5, 11, 5]) == True
+    tests = [test_example, test_impossible, test_two_equal, test_one_number, test_even_but_impossible,
+             test_biggest_first_is_wrong, test_many_numbers, test_not_by_the_biggest_first,
+             test_several_small_ones, test_two_different, test_one_against_all, test_one_is_too_big,
+             test_a_number_only_counts_once, test_only_even_numbers, test_odd_count_of_equal_numbers,
+             test_random_1, test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+             test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+             test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+             test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+             test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

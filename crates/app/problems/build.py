@@ -266,7 +266,6 @@ def sharing(own, empties):
 def together(p, tests):
     """A test that makes several calls. In C++, each test has a process of its own, so no other one notices an answer
     that still remembers something from the call before."""
-    if any(name == "every_call_starts_fresh" for name, _ in tests): return []
     space = module(p, function(p, p["solution"]))
     if p["head"].startswith("class "):
         name = MORE[p["slug"]]["name"]
@@ -276,20 +275,19 @@ def together(p, tests):
             if not any(passes({**space, title(p): sharing(space[title(p)], empties)}, code) for empties in (True, False)):
                 return [("two_at_once", code)]
     own = {name for name, _, _ in lines(MORE[p["slug"]]["cpp_tests"])}
-    short = [code[0] for name, code in tests if len(code) == 1 and len(code[0]) < 200 and "_000" not in code[0] and name not in own]
-    results = {}
-    for line in short:
-        expected = line.partition(" == ")[2]
-        results.setdefault(expected or line, []).append(line)
-    def size(expected):
-        value = eval(expected, dict(space)) if " == " in results[expected][0] else expected
-        return value if isinstance(value, (int, float)) else len(value or "")
-    # Small and big ones in turns, or a maximum or a table from the call before could be right by chance.
-    order = sorted(results, key=size)
-    order = [expected for pair in zip(order, reversed(order)) for expected in pair][:len(order)]
-    calls = [line for lines in itertools.zip_longest(*map(results.get, order)) for line in lines if line][:5]
-    assert len(calls) == 5, (p["slug"], "too few short tests")
-    return [("every_call_starts_fresh", calls + calls[:2])]
+    # Not the long ones, because all of them together have as much time as one test.
+    long = re.compile(r"_000|\* \d{3}|range\((\d+, )?\d{3}|.{200}")
+    quick = [f"test_{name}" for name, code in tests if not long.search(" ".join(code)) and name not in own]
+    assert len(quick) >= 5, (p["slug"], "too few short tests")
+    # Backwards too, because what's left of a call only shows if the right one comes after it.
+    return [(AGAIN, [*named("tests = [", quick, "]"), "# " + REMEMBERS, "for test in tests + tests[::-1]:", "    test()"])]
+
+AGAIN = "every_call_starts_fresh"
+REMEMBERS = "All in one go. An answer that still remembers something from another call fails here."
+
+def named(before, names, after):
+    """A list of names in code, over several lines."""
+    return textwrap.wrap(before + ", ".join(names) + after, 100, subsequent_indent=" " * len(before))
 
 def argument(value, kind):
     if kind == "ListNode*": return f"linked({', '.join(map(repr, value))})" if value else "None"
@@ -385,6 +383,9 @@ def python_tests(p, info, tests):
 def cpp_tests(p, info, tests):
     more, answer = MORE[p["slug"]], module(p, function(p, p["solution"]))
     own = {name: ([code] if code else []) + below for name, code, below in lines(more["cpp_tests"])}
+    for again in [below for name, below in tests if name == AGAIN]:
+        own[AGAIN] = ["// " + REMEMBERS, *named("void (*tests[])() = {", re.findall(r"\btest_\w+", "\n".join(again)), "};"),
+                      "for (auto test : tests) test();", "for (int i = std::size(tests); i--;) tests[i]();"]
     generic = {"tree": ("TreeNode*", [("vector<optional<int>>", "items", False)]), "level_order": ("vector<optional<int>>", [("TreeNode*", "root", False)]),
                "find": ("TreeNode*", [("TreeNode*", "root", False), ("int", "value", False)]), "linked": ("ListNode*", [("vector<int>", "items", False)]),
                "values": ("vector<int>", [("ListNode*", "node", False)])}

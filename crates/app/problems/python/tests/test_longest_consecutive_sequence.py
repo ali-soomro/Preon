@@ -165,10 +165,15 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert longest_run([]) == 0
-    assert longest_run([0, 3, 7, 2, 5, 8, 4, 6, 0, 1]) == 9
-    assert longest_run([9]) == 1
-    assert longest_run([4, 12, 0, 5, -1, 3, 8, 7, 1, 2, 1]) == 7
-    assert longest_run([1, 2, 10, 11]) == 2
-    assert longest_run([]) == 0
-    assert longest_run([0, 3, 7, 2, 5, 8, 4, 6, 0, 1]) == 9
+    tests = [test_example, test_longer, test_empty_list, test_the_same_number_twice,
+             test_negative_numbers, test_one_number, test_nothing_follows, test_all_equal,
+             test_two_equally_long, test_the_second_run_is_longer, test_through_zero,
+             test_every_other_number, test_joined_by_the_last_one, test_random_1, test_random_2,
+             test_random_3, test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+             test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+             test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+             test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+             test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

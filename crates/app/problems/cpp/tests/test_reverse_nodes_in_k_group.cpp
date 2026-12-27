@@ -176,11 +176,16 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    assert(preon_test::values(reverse_groups(preon_test::linked({8}), 1)) == vector<int>{8});
-    assert(preon_test::values(reverse_groups(preon_test::linked({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}), 4)) == vector<int>{4, 3, 2, 1, 8, 7, 6, 5, 12, 11, 10, 9});
-    assert(preon_test::values(reverse_groups(preon_test::linked({9, 2}), 2)) == vector<int>{2, 9});
-    assert(preon_test::values(reverse_groups(preon_test::linked({5, 4, -4, -2, 5, -2, 16, 13, 17, 0}), 2)) == vector<int>{4, 5, -2, -4, -2, 5, 13, 16, 0, 17});
-    assert(preon_test::values(reverse_groups(preon_test::linked({-12, -3}), 1)) == vector<int>{-12, -3});
-    assert(preon_test::values(reverse_groups(preon_test::linked({8}), 1)) == vector<int>{8});
-    assert(preon_test::values(reverse_groups(preon_test::linked({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}), 4)) == vector<int>{4, 3, 2, 1, 8, 7, 6, 5, 12, 11, 10, 9});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_two_left_over, test_nothing_left_over, test_groups_of_one,
+                         test_one_group, test_three_groups, test_nodes_move_instead_of_values,
+                         test_one_node, test_one_left_over, test_almost_two_groups, test_equal_values,
+                         test_many_groups, test_random_1, test_random_2, test_random_3, test_random_4,
+                         test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+                         test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+                         test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+                         test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

@@ -153,10 +153,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert kth_largest([-2_147_483_648, 2_147_483_647], 2) == -2_147_483_648
-    assert kth_largest([8, 19, -8, 6, -3, 4, -5, 0, 19], 2) == 19
-    assert kth_largest([-6, 14, -8, 5, 18, 17, -9], 7) == -9
-    assert kth_largest([1, 18, 13], 1) == 18
-    assert kth_largest([-8, -2, 9, 19, 1, -8], 6) == -8
-    assert kth_largest([-2_147_483_648, 2_147_483_647], 2) == -2_147_483_648
-    assert kth_largest([8, 19, -8, 6, -3, 4, -5, 0, 19], 2) == 19
+    tests = [test_example, test_equal_numbers_count, test_one_number, test_the_smallest,
+             test_negative_numbers, test_all_equal, test_the_biggest, test_biggest_is_there_twice,
+             test_after_two_equal_ones, test_already_in_order, test_biggest_and_smallest_numbers,
+             test_random_1, test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+             test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+             test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+             test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+             test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

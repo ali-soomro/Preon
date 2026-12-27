@@ -210,18 +210,18 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<string> words = {"dog", "racecar", "car"};
-    assert(common_prefix(words) == "");
-    vector<string> words2 = {"acaaca", "acaac"};
-    assert(common_prefix(words2) == "acaac");
-    vector<string> words3 = {"b", "c", "bab", "b"};
-    assert(common_prefix(words3) == "");
-    vector<string> words4 = {"interview", "inter", "internet"};
-    assert(common_prefix(words4) == "inter");
-    vector<string> words5 = {"a", "ab"};
-    assert(common_prefix(words5) == "a");
-    vector<string> words6 = {"dog", "racecar", "car"};
-    assert(common_prefix(words6) == "");
-    vector<string> words7 = {"acaaca", "acaac"};
-    assert(common_prefix(words7) == "acaac");
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_nothing_shared, test_one_word, test_first_is_shortest,
+                         test_second_is_shortest, test_an_empty_word, test_only_the_start_counts,
+                         test_last_one_differs, test_the_middle_one_differs,
+                         test_the_middle_length_differs, test_all_equal, test_growing, test_shrinking,
+                         test_an_empty_word_at_the_end, test_capitals_differ,
+                         test_only_the_end_is_shared, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

@@ -201,18 +201,15 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<int> numbers = {1, INT_MIN, 1};
-    assert(find_single(numbers) == INT_MIN);
-    vector<int> numbers2 = {16, -6, -4, 9, 9, 16, -6, 28, -4};
-    assert(find_single(numbers2) == 28);
-    vector<int> numbers3 = {22, -29, 23, 23, 22, 0, 0};
-    assert(find_single(numbers3) == -29);
-    vector<int> numbers4 = {-2, -2, -20, 13, 13, -20, -23, -25, -23, -25, 24};
-    assert(find_single(numbers4) == 24);
-    vector<int> numbers5 = {15, -9, 15, -9, -28};
-    assert(find_single(numbers5) == -28);
-    vector<int> numbers6 = {1, INT_MIN, 1};
-    assert(find_single(numbers6) == INT_MIN);
-    vector<int> numbers7 = {16, -6, -4, 9, 9, 16, -6, 28, -4};
-    assert(find_single(numbers7) == 28);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_at_the_end, test_one_number, test_negative_number,
+                         test_zero, test_at_the_start, test_in_the_middle, test_only_the_sign_differs,
+                         test_smallest_possible_number, test_smaller_than_the_others, test_random_1,
+                         test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+                         test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+                         test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+                         test_random_22, test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

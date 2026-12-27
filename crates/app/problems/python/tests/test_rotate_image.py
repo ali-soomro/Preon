@@ -146,10 +146,13 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert after([[1, 2], [3, 4]]) == [[3, 1], [4, 2]]
-    assert after([[11, 14, 11, 18], [-2, -7, 18, 14], [-6, 4, 2, -1], [11, 15, -2, 17]]) == [[11, -6, -2, 11], [15, 4, -7, 14], [-2, 2, 18, 11], [17, -1, 14, 18]]
-    assert after([[1, 1], [2, 2]]) == [[2, 1], [2, 1]]
-    assert after([[-5, 16, -9, 16], [12, 18, 12, 5], [0, 5, -7, 6], [7, 16, 5, 11]]) == [[7, 0, 12, -5], [16, 5, 18, 16], [5, -7, 12, -9], [11, 6, 5, 16]]
-    assert after([[-1, -2], [-3, -4]]) == [[-3, -1], [-4, -2]]
-    assert after([[1, 2], [3, 4]]) == [[3, 1], [4, 2]]
-    assert after([[11, 14, 11, 18], [-2, -7, 18, 14], [-6, 4, 2, -1], [11, 15, -2, 17]]) == [[11, -6, -2, 11], [15, 4, -7, 14], [-2, 2, 18, 11], [17, -1, 14, 18]]
+    tests = [test_example, test_two_by_two, test_four_by_four, test_equal_numbers, test_only_one_corner,
+             test_only_an_edge, test_negative_numbers, test_rows_become_columns, test_random_1,
+             test_random_2, test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+             test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+             test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+             test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+             test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

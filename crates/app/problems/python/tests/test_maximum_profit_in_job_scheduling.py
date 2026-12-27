@@ -157,10 +157,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert best_profit([10, 7], [14, 12], [4, 2]) == 4
-    assert best_profit([1, 2, 3, 4, 6], [3, 5, 10, 6, 9], [20, 20, 100, 70, 60]) == 150
-    assert best_profit([1, 1, 1], [2, 3, 4], [5, 6, 4]) == 6
-    assert best_profit([1, 2, 3, 3], [3, 4, 5, 6], [50, 10, 40, 70]) == 120
-    assert best_profit([5, 1], [6, 2], [3, 4]) == 7
-    assert best_profit([10, 7], [14, 12], [4, 2]) == 4
-    assert best_profit([1, 2, 3, 4, 6], [3, 5, 10, 6, 9], [20, 20, 100, 70, 60]) == 150
+    tests = [test_example, test_several_jobs, test_all_overlap, test_not_in_order, test_one_job,
+             test_an_early_big_one, test_one_after_another, test_one_long_job_is_best,
+             test_short_ones_are_best, test_same_times, test_the_middle_one_is_best, test_random_1,
+             test_random_2, test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+             test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+             test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+             test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+             test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

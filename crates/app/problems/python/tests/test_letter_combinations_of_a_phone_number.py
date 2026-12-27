@@ -154,10 +154,11 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert plain(combinations("")) == []
-    assert sorted(combinations("797")) == sorted(a + b + c for a in "pqrs" for b in "wxyz" for c in "pqrs")
-    assert sorted(combinations("2")) == ["a", "b", "c"]
-    assert sorted(combinations('97')) == ['wp', 'wq', 'wr', 'ws', 'xp', 'xq', 'xr', 'xs', 'yp', 'yq', 'yr', 'ys', 'zp', 'zq', 'zr', 'zs']
-    assert sorted(combinations("8")) == ["t", "u", "v"]
-    assert plain(combinations("")) == []
-    assert sorted(combinations("797")) == sorted(a + b + c for a in "pqrs" for b in "wxyz" for c in "pqrs")
+    tests = [test_example, test_none, test_one_digit, test_four_letters, test_each_only_once,
+             test_same_digit_twice, test_order_of_the_digits_matters, test_seven_has_four_letters,
+             test_eight_has_three_letters, test_random_2, test_random_3, test_random_5, test_random_7,
+             test_random_8, test_random_11, test_random_12, test_random_13, test_random_14,
+             test_random_15, test_random_16, test_random_24]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

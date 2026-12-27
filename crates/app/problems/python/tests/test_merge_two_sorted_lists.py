@@ -168,10 +168,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert values(merge(None, linked(0))) == [0]
-    assert values(merge(linked(*range(0, 400, 2)), linked(*range(1, 400, 2)))) == list(range(400))
-    assert values(merge(linked(-8), None)) == [-8]
-    assert values(merge(linked(-10, 0, 15, 16, 20), linked(-17, -15, -10, 14, 15))) == [-17, -15, -10, -10, 0, 14, 15, 15, 16, 20]
-    assert values(merge(linked(-15), None)) == [-15]
-    assert values(merge(None, linked(0))) == [0]
-    assert values(merge(linked(*range(0, 400, 2)), linked(*range(1, 400, 2)))) == list(range(400))
+    tests = [test_example, test_one_is_empty, test_all_smaller, test_negative_numbers,
+             test_different_lengths, test_second_is_empty, test_both_empty_or_not, test_all_equal,
+             test_taking_turns, test_all_bigger, test_random_1, test_random_2, test_random_3,
+             test_random_4, test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+             test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+             test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+             test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+             test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

@@ -153,10 +153,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert is_palindrome("race a car") == False
-    assert is_palindrome("A man, a plan, a canal: Panama") == True
-    assert is_palindrome("0P") == False
-    assert is_palindrome(" ,.") == True
-    assert is_palindrome("abcxba") == False
-    assert is_palindrome("race a car") == False
-    assert is_palindrome("A man, a plan, a canal: Panama") == True
+    tests = [test_example, test_not_one, test_nothing_counts, test_digits_count, test_one_letter,
+             test_even_length, test_underscore_doesnt_count, test_only_the_middle_differs,
+             test_one_symbol, test_two_letters, test_symbols_on_one_side, test_digits, test_random_1,
+             test_random_2, test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+             test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+             test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+             test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+             test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

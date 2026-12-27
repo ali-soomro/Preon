@@ -207,11 +207,16 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    preon_test::round_trip({});
-    preon_test::round_trip({12, -112, -51, -94, -90, -82, null, null, null, -84, 29, null, null, null, null, 93, null, null, -118});
-    preon_test::round_trip({7});
-    preon_test::round_trip({117, 44, 110, 3, 118, 53, null, null, -82, 11, 7, null, null, null, null, null, 41});
-    preon_test::round_trip({-37, 7});
-    preon_test::round_trip({});
-    preon_test::round_trip({12, -112, -51, -94, -90, -82, null, null, null, -84, 29, null, null, null, null, 93, null, null, -118});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_empty, test_one_node, test_negative_and_long, test_one_side,
+                         test_equal_values, test_zero_and_minus_one, test_biggest_and_smallest_numbers,
+                         test_only_right, test_zigzag, test_gap_in_the_middle,
+                         test_digits_that_could_run_together, test_random_1, test_random_2,
+                         test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+                         test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+                         test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+                         test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+                         test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

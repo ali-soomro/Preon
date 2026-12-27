@@ -161,10 +161,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert majority([-9, -9, -9, -8, 5, 0, 19, -9, -9, -9, -6]) == -9
-    assert majority([17, 6, 17]) == 17
-    assert majority([0, -6, 17, -6, -6, 2, -6, 13, 5, -6, -6, -7, -6]) == -6
-    assert majority([20, 16, 16, 16, 9, 16, 20, 17, 16, 16]) == 16
-    assert majority([-4, 16, -4, 10, 17, -4, 2, -4, -4]) == -4
-    assert majority([-9, -9, -9, -8, 5, 0, 19, -9, -9, -9, -6]) == -9
-    assert majority([17, 6, 17]) == 17
+    tests = [test_example, test_three, test_one_number, test_not_at_the_start, test_negative,
+             test_not_at_the_end, test_spread_out, test_zero_counts, test_two_equal, test_all_equal,
+             test_others_first, test_taking_turns, test_not_the_biggest, test_random_1, test_random_2,
+             test_random_3, test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+             test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+             test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+             test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+             test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

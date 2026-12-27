@@ -153,10 +153,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert most_water([0, 5]) == 0
-    assert most_water([11, 19, 12, 0, 3, 2, 16, 2, 19, 6]) == 133
-    assert most_water([1, 1]) == 1
-    assert most_water([5, 10, 18, 3, 9, 17, 7, 18, 15, 16]) == 112
-    assert most_water([2, 9]) == 2
-    assert most_water([0, 5]) == 0
-    assert most_water([11, 19, 12, 0, 3, 2, 16, 2, 19, 6]) == 133
+    tests = [test_example, test_two_walls, test_not_the_highest, test_far_apart, test_both_walls_inside,
+             test_two_different_walls, test_one_has_no_height, test_rising, test_falling,
+             test_high_ones_next_to_each_other, test_walls_in_between_dont_matter, test_random_1,
+             test_random_2, test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+             test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+             test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+             test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+             test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

@@ -172,18 +172,14 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<vector<int>> grid = {{1, 1, 0, 1}};
-    assert(distances(grid) == vector<vector<int>>{{2, 1, 0, 1}});
-    vector<vector<int>> grid2 = {{1, 1}, {1, 1}, {0, 1}, {1, 1}, {1, 1}};
-    assert(distances(grid2) == vector<vector<int>>{{2, 3}, {1, 2}, {0, 1}, {1, 2}, {2, 3}});
-    vector<vector<int>> grid3 = {{0, 1, 1, 1, 0}};
-    assert(distances(grid3) == vector<vector<int>>{{0, 1, 2, 1, 0}});
-    vector<vector<int>> grid4 = {{1, 1, 1, 1}, {0, 1, 1, 1}, {1, 1, 1, 0}, {1, 1, 1, 1}, {1, 1, 1, 1}};
-    assert(distances(grid4) == vector<vector<int>>{{1, 2, 3, 2}, {0, 1, 2, 1}, {1, 2, 1, 0}, {2, 3, 2, 1}, {3, 4, 3, 2}});
-    vector<vector<int>> grid5 = {{1, 1, 1, 0}};
-    assert(distances(grid5) == vector<vector<int>>{{3, 2, 1, 0}});
-    vector<vector<int>> grid6 = {{1, 1, 0, 1}};
-    assert(distances(grid6) == vector<vector<int>>{{2, 1, 0, 1}});
-    vector<vector<int>> grid7 = {{1, 1}, {1, 1}, {0, 1}, {1, 1}, {1, 1}};
-    assert(distances(grid7) == vector<vector<int>>{{2, 3}, {1, 2}, {0, 1}, {1, 2}, {2, 3}});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_one_row, test_from_the_corner, test_two_zeros,
+                         test_only_zeros, test_one_column, test_zero_in_the_middle, test_random_1,
+                         test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+                         test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+                         test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+                         test_random_22, test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

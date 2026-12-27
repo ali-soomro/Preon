@@ -157,10 +157,13 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert level_order(build([-1], [-1])) == [-1]
-    assert level_order(build([-10, 26, 24, 3, -20, 11, -12, 38, 5], [3, 24, 11, -20, -12, 26, -10, 5, 38])) == [-10, 26, 38, 24, None, 5, None, 3, -20, None, None, None, None, 11, -12]
-    assert level_order(build([1, 2], [2, 1])) == [1, 2]
-    assert level_order(build([34, -19, 37, 35, -20, -15, 13, 25, 1], [37, -15, -20, 13, 35, -19, 25, 34, 1])) == [34, -19, 1, 37, 25, None, None, None, 35, None, None, -20, None, -15, 13]
-    assert level_order(build([-7, 36], [36, -7])) == [-7, 36]
-    assert level_order(build([-1], [-1])) == [-1]
-    assert level_order(build([-10, 26, 24, 3, -20, 11, -12, 38, 5], [3, 24, 11, -20, -12, 26, -10, 5, 38])) == [-10, 26, 38, 24, None, 5, None, 3, -20, None, None, None, None, 11, -12]
+    tests = [test_example, test_one_node, test_only_left, test_only_right, test_seven_nodes,
+             test_three_nodes, test_one_on_the_left, test_one_on_the_right, test_zigzag,
+             test_gap_on_the_left, test_random_1, test_random_2, test_random_3, test_random_4,
+             test_random_5, test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+             test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+             test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+             test_random_21, test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

@@ -175,18 +175,15 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<vector<int>> image = {{3}};
-    assert(flood_fill(image, 0, 0, 4) == vector<vector<int>>{{4}});
-    vector<vector<int>> image2 = {{1, 1, 0, 1}, {0, 1, 0, 1}, {1, 1, 1, 0}, {1, 1, 0, 1}};
-    assert(flood_fill(image2, 3, 0, 0) == vector<vector<int>>{{0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 0}, {0, 0, 0, 1}});
-    vector<vector<int>> image3 = {{1, 2, 1}};
-    assert(flood_fill(image3, 0, 0, 2) == vector<vector<int>>{{2, 2, 1}});
-    vector<vector<int>> image4 = {{1}, {1}, {1}, {1}};
-    assert(flood_fill(image4, 1, 0, 3) == vector<vector<int>>{{3}, {3}, {3}, {3}});
-    vector<vector<int>> image5 = {{1, 1, 1}};
-    assert(flood_fill(image5, 0, 1, 2) == vector<vector<int>>{{2, 2, 2}});
-    vector<vector<int>> image6 = {{3}};
-    assert(flood_fill(image6, 0, 0, 4) == vector<vector<int>>{{4}});
-    vector<vector<int>> image7 = {{1, 1, 0, 1}, {0, 1, 0, 1}, {1, 1, 1, 0}, {1, 1, 0, 1}};
-    assert(flood_fill(image7, 3, 0, 0) == vector<vector<int>>{{0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 0}, {0, 0, 0, 1}});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_already_that_color, test_corners_dont_connect,
+                         test_one_pixel, test_around_a_wall, test_wide_picture, test_everything,
+                         test_new_color_is_already_nearby, test_one_column, test_random_1,
+                         test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+                         test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+                         test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+                         test_random_22, test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

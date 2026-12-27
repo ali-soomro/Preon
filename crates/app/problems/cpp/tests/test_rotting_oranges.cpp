@@ -185,18 +185,16 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<vector<int>> grid = {{2, 1, 1}, {0, 1, 1}, {1, 0, 1}};
-    assert(minutes(grid) == -1);
-    vector<vector<int>> grid2 = {{2, 0, 1}, {1, 0, 1}, {1, 1, 1}};
-    assert(minutes(grid2) == 6);
-    vector<vector<int>> grid3 = {{0, 2}};
-    assert(minutes(grid3) == 0);
-    vector<vector<int>> grid4 = {{1, 1}, {0, 1}, {1, 1}, {2, 1}, {2, 1}};
-    assert(minutes(grid4) == 5);
-    vector<vector<int>> grid5 = {{1}, {2}};
-    assert(minutes(grid5) == 1);
-    vector<vector<int>> grid6 = {{2, 1, 1}, {0, 1, 1}, {1, 0, 1}};
-    assert(minutes(grid6) == -1);
-    vector<vector<int>> grid7 = {{2, 0, 1}, {1, 0, 1}, {1, 1, 1}};
-    assert(minutes(grid7) == 6);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_out_of_reach, test_none_fresh, test_no_oranges,
+                         test_from_two_sides, test_only_fresh, test_upwards, test_all_rotten,
+                         test_from_the_middle, test_around_a_wall, test_corners_dont_touch,
+                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
+                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+                         test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

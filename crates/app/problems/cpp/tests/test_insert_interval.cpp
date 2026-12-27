@@ -239,25 +239,17 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<vector<int>> intervals = {};
-    vector<int> added = {5, 7};
-    assert(insert(intervals, added) == vector<vector<int>>{{5, 7}});
-    vector<vector<int>> intervals2 = {{1, 6}, {15, 16}, {26, 27}, {33, 35}, {36, 38}};
-    vector<int> added2 = {16, 19};
-    assert(insert(intervals2, added2) == vector<vector<int>>{{1, 6}, {15, 19}, {26, 27}, {33, 35}, {36, 38}});
-    vector<vector<int>> intervals3 = {{1, 9}};
-    vector<int> added3 = {2, 3};
-    assert(insert(intervals3, added3) == vector<vector<int>>{{1, 9}});
-    vector<vector<int>> intervals4 = {{7, 8}, {11, 12}, {15, 18}, {30, 33}};
-    vector<int> added4 = {2, 9};
-    assert(insert(intervals4, added4) == vector<vector<int>>{{2, 9}, {11, 12}, {15, 18}, {30, 33}});
-    vector<vector<int>> intervals5 = {{1, 2}, {6, 8}};
-    vector<int> added5 = {2, 6};
-    assert(insert(intervals5, added5) == vector<vector<int>>{{1, 8}});
-    vector<vector<int>> intervals6 = {};
-    vector<int> added6 = {5, 7};
-    assert(insert(intervals6, added6) == vector<vector<int>>{{5, 7}});
-    vector<vector<int>> intervals7 = {{1, 6}, {15, 16}, {26, 27}, {33, 35}, {36, 38}};
-    vector<int> added7 = {16, 19};
-    assert(insert(intervals7, added7) == vector<vector<int>>{{1, 6}, {15, 19}, {26, 27}, {33, 35}, {36, 38}});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_joins_several, test_first_one, test_fits_inside,
+                         test_at_the_start, test_at_the_end, test_touching, test_new_one_starts_earlier,
+                         test_in_between, test_covers_everything, test_exactly_the_same,
+                         test_touches_only_the_one_before, test_touches_only_the_one_after,
+                         test_one_point, test_random_1, test_random_2, test_random_3, test_random_4,
+                         test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+                         test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+                         test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+                         test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

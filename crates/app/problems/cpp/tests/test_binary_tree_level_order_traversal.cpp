@@ -161,11 +161,15 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    assert(levels(nullptr) == vector<vector<int>>{});
-    assert(levels(preon_test::tree({-4, 7, null, null, -1, 5, null, -7, 9, -6, null, null, null, null, -3})) == vector<vector<int>>{{-4}, {7}, {-1}, {5}, {-7, 9}, {-6}, {-3}});
-    assert(levels(preon_test::tree({1})) == vector<vector<int>>{{1}});
-    assert(levels(preon_test::tree({-8, 4, -1, 4, null, -6, 9, null, null, null, null, 6, null, null, 8, null, -3})) == vector<vector<int>>{{-8}, {4, -1}, {4, -6, 9}, {6}, {8}, {-3}});
-    assert(levels(preon_test::tree({-1, -2, -3})) == vector<vector<int>>{{-1}, {-2, -3}});
-    assert(levels(nullptr) == vector<vector<int>>{});
-    assert(levels(preon_test::tree({-4, 7, null, null, -1, 5, null, -7, 9, -6, null, null, null, null, -3})) == vector<vector<int>>{{-4}, {7}, {-1}, {5}, {-7, 9}, {-6}, {-3}});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_one_node, test_empty, test_one_side, test_gaps,
+                         test_equal_values_and_zero, test_only_right, test_full, test_negative_numbers,
+                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
+                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+                         test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

@@ -200,18 +200,18 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<vector<int>> balloons = {{1, 2}};
-    assert(fewest_arrows(balloons) == 1);
-    vector<vector<int>> balloons2 = {{6, 7}, {10, 11}, {-5, -1}, {15, 18}, {12, 14}, {18, 22}};
-    assert(fewest_arrows(balloons2) == 5);
-    vector<vector<int>> balloons3 = {{10, 16}, {2, 8}, {1, 6}, {7, 12}};
-    assert(fewest_arrows(balloons3) == 2);
-    vector<vector<int>> balloons4 = {{1, 2}, {3, 4}, {5, 6}, {7, 8}};
-    assert(fewest_arrows(balloons4) == 4);
-    vector<vector<int>> balloons5 = {{1, 20}, {2, 3}, {5, 6}, {8, 9}};
-    assert(fewest_arrows(balloons5) == 3);
-    vector<vector<int>> balloons6 = {{1, 2}};
-    assert(fewest_arrows(balloons6) == 1);
-    vector<vector<int>> balloons7 = {{6, 7}, {10, 11}, {-5, -1}, {15, 18}, {12, 14}, {18, 22}};
-    assert(fewest_arrows(balloons7) == 5);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_all_apart, test_touching, test_one_balloon,
+                         test_the_same_place, test_two_inside_a_big_one, test_negative_numbers,
+                         test_the_most_at_once_isnt_best, test_two_apart,
+                         test_two_touching_in_one_point, test_all_share_one_point,
+                         test_a_big_one_over_three, test_steps_that_overlap,
+                         test_smallest_and_biggest_numbers, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

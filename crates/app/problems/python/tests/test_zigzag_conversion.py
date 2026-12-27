@@ -161,10 +161,15 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert zigzag("A", 2) == "A"
-    assert zigzag('YZCFHVARREYVCCNE', 2) == 'YCHARYCNZFVREVCE'
-    assert zigzag("AB", 5) == "AB"
-    assert zigzag('QJFBKKFXPSIZRNP', 3) == 'QKPRJBKXSZNFFIP'
-    assert zigzag("ABC", 1) == "ABC"
-    assert zigzag("A", 2) == "A"
-    assert zigzag('YZCFHVARREYVCCNE', 2) == 'YCHARYCNZFVREVCE'
+    tests = [test_example, test_four_rows, test_one_row, test_two_rows, test_more_rows_than_letters,
+             test_just_turned_back, test_one_letter, test_as_many_rows_as_letters,
+             test_two_letters_in_two_rows, test_three_letters_in_two_rows, test_two_full_turns,
+             test_five_rows, test_symbols_and_small_letters, test_one_row_of_many, test_random_1,
+             test_random_2, test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+             test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+             test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+             test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+             test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

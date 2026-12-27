@@ -167,10 +167,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert plain(rounded(divide([["a", "c"], ["b", "c"]], [6.0, 2.0], [["a", "b"]]))) == [3]
-    assert plain(rounded(divide([["a", "b"], ["b", "c"]], [2.0, 3.0], [["a", "c"], ["b", "a"], ["a", "e"], ["a", "a"], ["x", "x"]]))) == [6, 0.5, -1, 1, -1]
-    assert plain(rounded(divide([["a", "b"], ["b", "c"], ["a", "c"], ["d", "e"]], [2.0, 3.0, 6.0, 5.0], [["a", "d"]]))) == [-1]
-    assert plain(rounded(divide([['c', 'e'], ['c', 'b']], [5.0, 4.0], [['c', 'e'], ['q', 'c'], ['q', 'b'], ['c', 'c']]))) == [5.0, -1.0, -1.0, 1.0]
-    assert plain(rounded(divide([["a", "b"], ["c", "d"], ["a", "c"]], [2.0, 5.0, 3.0], [["b", "d"]]))) == [7.5]
-    assert plain(rounded(divide([["a", "c"], ["b", "c"]], [6.0, 2.0], [["a", "b"]]))) == [3]
-    assert plain(rounded(divide([["a", "b"], ["b", "c"]], [2.0, 3.0], [["a", "c"], ["b", "a"], ["a", "e"], ["a", "a"], ["x", "x"]]))) == [6, 0.5, -1, 1, -1]
+    tests = [test_example, test_other_way_round, test_nothing_in_common, test_through_a_shared_one,
+             test_long_way, test_longer_names, test_in_a_circle, test_joined_later, test_itself,
+             test_only_one_is_known, test_through_a_shared_first, test_equations_out_of_order,
+             test_same_question_twice, test_random_1, test_random_2, test_random_3, test_random_4,
+             test_random_5, test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+             test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+             test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+             test_random_21, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

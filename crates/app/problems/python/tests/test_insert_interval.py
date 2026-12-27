@@ -166,10 +166,15 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert plain(insert([], [5, 7])) == [[5, 7]]
-    assert plain(insert([[1, 6], [15, 16], [26, 27], [33, 35], [36, 38]], [16, 19])) == [[1, 6], [15, 19], [26, 27], [33, 35], [36, 38]]
-    assert plain(insert([[1, 9]], [2, 3])) == [[1, 9]]
-    assert plain(insert([[7, 8], [11, 12], [15, 18], [30, 33]], [2, 9])) == [[2, 9], [11, 12], [15, 18], [30, 33]]
-    assert plain(insert([[1, 2], [6, 8]], [2, 6])) == [[1, 8]]
-    assert plain(insert([], [5, 7])) == [[5, 7]]
-    assert plain(insert([[1, 6], [15, 16], [26, 27], [33, 35], [36, 38]], [16, 19])) == [[1, 6], [15, 19], [26, 27], [33, 35], [36, 38]]
+    tests = [test_example, test_joins_several, test_first_one, test_fits_inside, test_at_the_start,
+             test_at_the_end, test_touching, test_new_one_starts_earlier, test_in_between,
+             test_covers_everything, test_exactly_the_same, test_touches_only_the_one_before,
+             test_touches_only_the_one_after, test_one_point, test_random_1, test_random_2,
+             test_random_3, test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+             test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+             test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+             test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+             test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

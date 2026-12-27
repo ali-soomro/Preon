@@ -200,18 +200,18 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<string> words = {"hot", "dot", "dog", "lot", "log"};
-    assert(ladder("hit", "cog", words) == 0);
-    vector<string> words2 = {"bcb", "bcc", "aac", "bba", "caa", "bab", "acc", "aaa"};
-    assert(ladder("cba", "bcc", words2) == 6);
-    vector<string> words3 = {"a", "b", "c"};
-    assert(ladder("a", "c", words3) == 2);
-    vector<string> words4 = {"hot", "dot", "dog", "lot", "log", "cog"};
-    assert(ladder("hit", "cog", words4) == 5);
-    vector<string> words5 = {"ac", "cc", "cb", "ab", "bb"};
-    assert(ladder("aa", "bb", words5) == 3);
-    vector<string> words6 = {"hot", "dot", "dog", "lot", "log"};
-    assert(ladder("hit", "cog", words6) == 0);
-    vector<string> words7 = {"bcb", "bcc", "aac", "bba", "caa", "bab", "acc", "aaa"};
-    assert(ladder("cba", "bcc", words7) == 6);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_end_not_in_the_list, test_one_change, test_no_route,
+                         test_shortest_not_first, test_places_matter, test_a_step_away_first,
+                         test_begin_is_in_the_list_too, test_only_the_end_in_the_list,
+                         test_two_letters_at_once, test_goes_round_in_circles,
+                         test_one_away_but_not_in_the_list, test_a_detour_is_needed,
+                         test_two_routes_of_different_lengths, test_random_1, test_random_2,
+                         test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+                         test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+                         test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+                         test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+                         test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

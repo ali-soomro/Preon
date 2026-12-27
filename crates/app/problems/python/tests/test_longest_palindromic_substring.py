@@ -165,10 +165,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert longest_palindrome("a") == "a"
-    assert longest_palindrome("ab" * 400 + "c" + "ba" * 400) == "ab" * 400 + "c" + "ba" * 400
-    assert len(longest_palindrome("abc" * 700)) == 1
-    assert longest_palindrome('baaaccdccaaadc') == 'aaaccdccaaa'
-    assert longest_palindrome("cbbd") == "bb"
-    assert longest_palindrome("a") == "a"
-    assert longest_palindrome("ab" * 400 + "c" + "ba" * 400) == "ab" * 400 + "c" + "ba" * 400
+    tests = [test_even_length, test_one_letter, test_all_of_it, test_in_the_middle,
+             test_not_just_there_backwards, test_at_the_start, test_two_equal_letters, test_all_equal,
+             test_at_the_end, test_odd_beats_even, test_even_beats_odd, test_capitals_differ,
+             test_random_1, test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+             test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+             test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+             test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+             test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

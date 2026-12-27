@@ -126,10 +126,12 @@ def test_random_20():
 
 
 def test_every_call_starts_fresh():
-    assert groups(combinations([2], 1)) == []
-    assert groups(combinations([4, 3, 2], 14)) == [[2, 2, 2, 2, 2, 2, 2], [2, 2, 2, 2, 2, 4], [2, 2, 2, 2, 3, 3], [2, 2, 2, 4, 4], [2, 2, 3, 3, 4], [2, 3, 3, 3, 3], [2, 4, 4, 4], [3, 3, 4, 4]]
-    assert groups(combinations([1], 3)) == [[1, 1, 1]]
-    assert groups(combinations([4, 2, 8, 5], 13)) == [[2, 2, 2, 2, 5], [2, 2, 4, 5], [4, 4, 5], [5, 8]]
-    assert groups(combinations([4, 9], 4)) == [[4]]
-    assert groups(combinations([2], 1)) == []
-    assert groups(combinations([4, 3, 2], 14)) == [[2, 2, 2, 2, 2, 2, 2], [2, 2, 2, 2, 2, 4], [2, 2, 2, 2, 3, 3], [2, 2, 2, 4, 4], [2, 2, 3, 3, 4], [2, 3, 3, 3, 3], [2, 4, 4, 4], [3, 3, 4, 4]]
+    tests = [test_example, test_several, test_impossible, test_same_one_again, test_not_in_order,
+             test_small_one_comes_last, test_exactly_one_number, test_all_too_big, test_two_kinds,
+             test_random_1, test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+             test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+             test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+             test_random_17, test_random_18, test_random_19, test_random_20]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

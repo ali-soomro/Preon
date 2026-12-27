@@ -181,11 +181,17 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    assert(smallest_gap(preon_test::tree({4, 2, 6, 1, 3})) == 1);
-    assert(smallest_gap(preon_test::tree({251, 23, null, null, 127})) == 104);
-    assert(smallest_gap(preon_test::tree({1, null, 5, 3})) == 2);
-    assert(smallest_gap(preon_test::tree({99, 17})) == 82);
-    assert(smallest_gap(preon_test::tree({50, 10, 80, null, null, 53})) == 3);
-    assert(smallest_gap(preon_test::tree({4, 2, 6, 1, 3})) == 1);
-    assert(smallest_gap(preon_test::tree({251, 23, null, null, 127})) == 104);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_between_neighbours, test_not_directly_connected,
+                         test_two_nodes, test_a_bend, test_far_from_the_root, test_with_a_zero,
+                         test_right_and_then_left, test_two_nodes_right, test_all_the_same_gap,
+                         test_last_two, test_root_and_the_biggest_on_its_left,
+                         test_root_and_the_smallest_on_its_right, test_random_1, test_random_2,
+                         test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+                         test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+                         test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+                         test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+                         test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

@@ -172,10 +172,15 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert best_path(tree(-3)) == -3
-    assert best_path(tree(5, 4, 8, 11, None, 13, 4, 7, 2, None, None, None, 1)) == 48
-    assert best_path(tree(-2, -1)) == -1
-    assert best_path(tree(7, 12, 8, None, -4, -5, 9, None, None, None, None, 10, 8)) == 46
-    assert best_path(tree(-1, 0, -2)) == 0
-    assert best_path(tree(-3)) == -3
-    assert best_path(tree(5, 4, 8, 11, None, 13, 4, 7, 2, None, None, None, 1)) == 48
+    tests = [test_example, test_all_nodes, test_one_negative_node, test_all_negative,
+             test_better_without_a_child, test_long_way, test_through_a_negative_node,
+             test_only_one_child_helps, test_zero_beats_negative, test_only_down_one_side,
+             test_below_the_root, test_best_is_one_leaf, test_cant_use_three_branches,
+             test_big_dip_isnt_worth_it, test_random_1, test_random_2, test_random_3, test_random_4,
+             test_random_5, test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+             test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+             test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+             test_random_21, test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

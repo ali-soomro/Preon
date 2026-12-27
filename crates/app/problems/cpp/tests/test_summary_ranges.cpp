@@ -195,18 +195,17 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<int> numbers = {};
-    assert(describe(numbers) == vector<string>{});
-    vector<int> numbers2 = {-7, -2, 3, 6, 8, 11, 12, 15};
-    assert(describe(numbers2) == vector<string>{"-7", "-2", "3", "6", "8", "11->12", "15"});
-    vector<int> numbers3 = {5};
-    assert(describe(numbers3) == vector<string>{"5"});
-    vector<int> numbers4 = {-7, -6, -1, 2, 3, 6, 8, 9, 10, 11, 13, 15};
-    assert(describe(numbers4) == vector<string>{"-7->-6", "-1", "2->3", "6", "8->11", "13", "15"});
-    vector<int> numbers5 = {1, 2, 3};
-    assert(describe(numbers5) == vector<string>{"1->3"});
-    vector<int> numbers6 = {};
-    assert(describe(numbers6) == vector<string>{});
-    vector<int> numbers7 = {-7, -2, 3, 6, 8, 11, 12, 15};
-    assert(describe(numbers7) == vector<string>{"-7", "-2", "3", "6", "8", "11->12", "15"});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_singles_in_between, test_empty_list, test_one_number,
+                         test_one_range, test_negative_numbers, test_two_that_follow,
+                         test_two_that_dont, test_one_on_its_own_at_the_start,
+                         test_one_on_its_own_at_the_end, test_through_zero, test_none_follow,
+                         test_smallest_and_biggest_numbers, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

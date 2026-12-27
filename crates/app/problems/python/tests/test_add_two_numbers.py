@@ -171,10 +171,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert values(add(linked(0), linked(0))) == [0]
-    assert values(add(linked(*[9] * 30), linked(1))) == [0] * 30 + [1]
-    assert values(add(linked(5), linked(5))) == [0, 1]
-    assert values(add(linked(9, 9, 9, 9, 9, 9, 9), linked(9, 9, 9, 9))) == [8, 9, 9, 9, 0, 0, 0, 1]
-    assert values(add(linked(1, 8), linked(0))) == [1, 8]
-    assert values(add(linked(0), linked(0))) == [0]
-    assert values(add(linked(*[9] * 30), linked(1))) == [0] * 30 + [1]
+    tests = [test_example, test_zeros, test_one_more_digit, test_carrying_on, test_different_lengths,
+             test_second_is_longer, test_nothing_to_carry, test_carry_runs_through_the_longer_one,
+             test_zeros_inside, test_nine_from_a_carry, test_carry_stops_halfway,
+             test_too_long_for_any_int, test_random_1, test_random_2, test_random_3, test_random_4,
+             test_random_5, test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+             test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+             test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+             test_random_21, test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

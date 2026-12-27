@@ -149,10 +149,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert reverse_bits(0) == 0
-    assert reverse_bits(2 ** 32 - 1) == 2 ** 32 - 1
-    assert reverse_bits(2 ** 31) == 1
-    assert reverse_bits(255) == 4_278_190_080
-    assert reverse_bits(4_294_901_760) == 65_535
-    assert reverse_bits(0) == 0
-    assert reverse_bits(2 ** 32 - 1) == 2 ** 32 - 1
+    tests = [test_example, test_nearly_all_ones, test_zero, test_one, test_only_the_first,
+             test_all_ones, test_two, test_first_half, test_every_other_one,
+             test_same_in_both_directions, test_one_byte, test_random_1, test_random_2, test_random_3,
+             test_random_4, test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+             test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+             test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+             test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+             test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

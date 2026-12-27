@@ -172,11 +172,14 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    assert(preon_test::level_order(invert(preon_test::tree({5}))) == vector<optional<int>>{5});
-    assert(preon_test::level_order(invert(preon_test::tree({4, 6, null, -3, 9, null, -9, -2, 8, null, null, null, null, 4, null, -6}))) == vector<optional<int>>{4, null, 6, 9, -3, 8, -2, -9, null, null, 4, null, null, null, null, null, -6});
-    assert(preon_test::level_order(invert(preon_test::tree({2, 1, 3}))) == vector<optional<int>>{2, 3, 1});
-    assert(preon_test::level_order(invert(preon_test::tree({7, -8, -4, -2, null, null, -3, null, null, 2, 8, -5, -9}))) == vector<optional<int>>{7, -4, -8, -3, null, null, -2, 8, 2, null, null, null, null, -9, -5});
-    assert(preon_test::level_order(invert(preon_test::tree({-7, 4}))) == vector<optional<int>>{-7, null, 4});
-    assert(preon_test::level_order(invert(preon_test::tree({5}))) == vector<optional<int>>{5});
-    assert(preon_test::level_order(invert(preon_test::tree({4, 6, null, -3, 9, null, -9, -2, 8, null, null, null, null, 4, null, -6}))) == vector<optional<int>>{4, null, 6, 9, -3, 8, -2, -9, null, null, 4, null, null, null, null, null, -6});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_small, test_one_side, test_uneven, test_empty_or_not,
+                         test_one_node, test_only_right, test_equal_values, test_random_1,
+                         test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+                         test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+                         test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+                         test_random_22, test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

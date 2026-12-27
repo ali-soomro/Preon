@@ -165,10 +165,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert biggest_square(["0"]) == 0
-    assert biggest_square(['1111111', '1111110', '1111111', '1111111', '1111111', '1111111']) == 36
-    assert biggest_square(["01", "10"]) == 1
-    assert biggest_square(['11111', '11111', '11111', '11111', '11111']) == 25
-    assert biggest_square(["10100", "10111", "11111", "10010"]) == 4
-    assert biggest_square(["0"]) == 0
-    assert biggest_square(['1111111', '1111110', '1111111', '1111111', '1111111', '1111111']) == 36
+    tests = [test_example, test_only_single_ones, test_no_ones, test_one_cell, test_three_by_three,
+             test_a_wide_block, test_a_hole_in_the_middle, test_a_hole_at_the_side, test_one_row,
+             test_one_column, test_bottom_right_corner, test_top_left_corner, test_a_step_missing,
+             test_all_but_the_first, test_random_1, test_random_2, test_random_3, test_random_4,
+             test_random_5, test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+             test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+             test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+             test_random_21, test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

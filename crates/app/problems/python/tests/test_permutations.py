@@ -118,10 +118,11 @@ def test_random_20():
 
 
 def test_every_call_starts_fresh():
-    assert plain(sorted(permutations([1]))) == [[1]]
-    assert plain(sorted(permutations([7, -3, -7]))) == [[-7, -3, 7], [-7, 7, -3], [-3, -7, 7], [-3, 7, -7], [7, -7, -3], [7, -3, -7]]
-    assert plain(sorted(permutations([0, 1]))) == [[0, 1], [1, 0]]
-    assert plain(sorted(permutations([7, 5, -6]))) == [[-6, 5, 7], [-6, 7, 5], [5, -6, 7], [5, 7, -6], [7, -6, 5], [7, 5, -6]]
-    assert plain(sorted(permutations([-1, 1]))) == [[-1, 1], [1, -1]]
-    assert plain(sorted(permutations([1]))) == [[1]]
-    assert plain(sorted(permutations([7, -3, -7]))) == [[-7, -3, 7], [-7, 7, -3], [-3, -7, 7], [-3, 7, -7], [7, -7, -3], [7, -3, -7]]
+    tests = [test_example, test_two_numbers, test_one_number, test_negative_numbers, test_random_1,
+             test_random_2, test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+             test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+             test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+             test_random_18, test_random_19, test_random_20]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

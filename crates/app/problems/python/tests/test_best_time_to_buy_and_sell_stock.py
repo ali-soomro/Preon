@@ -153,10 +153,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert max_profit([7, 6, 4, 3, 1]) == 0
-    assert max_profit([59, 1, 43, 24, 60, 18, 31]) == 59
-    assert max_profit([1, 2, 3, 4]) == 3
-    assert max_profit([11, 1, 55, 26, 39, 58]) == 57
-    assert max_profit([7, 1, 5, 3, 6, 4]) == 5
-    assert max_profit([7, 6, 4, 3, 1]) == 0
-    assert max_profit([59, 1, 43, 24, 60, 18, 31]) == 59
+    tests = [test_example, test_only_falling, test_lowest_comes_last, test_one_day,
+             test_best_after_new_low, test_neither_the_lowest_nor_the_highest, test_only_rising,
+             test_never_changes, test_two_days, test_two_falling_days, test_best_before_the_low,
+             test_random_1, test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+             test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+             test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+             test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+             test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

@@ -164,10 +164,13 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert values(middle(linked(1))) == [1]
-    assert values(middle(linked(*range(1_001)))) == list(range(500, 1_001))
-    assert values(middle(linked(1, 2))) == [2]
-    assert values(middle(linked(-19, 4, 19, 8, -8, 17, -12, -3, -18, 7, 18, -14))) == [-12, -3, -18, 7, 18, -14]
-    assert values(middle(linked(8, 6))) == [6]
-    assert values(middle(linked(1))) == [1]
-    assert values(middle(linked(*range(1_001)))) == list(range(500, 1_001))
+    tests = [test_example, test_even_length, test_one_node, test_two_nodes, test_the_node_itself,
+             test_three_nodes, test_four_nodes, test_equal_values, test_random_1, test_random_2,
+             test_random_3, test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+             test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+             test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+             test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+             test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

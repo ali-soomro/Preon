@@ -189,10 +189,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    round_trip()
-    round_trip(12, -112, -51, -94, -90, -82, None, None, None, -84, 29, None, None, None, None, 93, None, None, -118)
-    round_trip(7)
-    round_trip(117, 44, 110, 3, 118, 53, None, None, -82, 11, 7, None, None, None, None, None, 41)
-    round_trip(-37, 7)
-    round_trip()
-    round_trip(12, -112, -51, -94, -90, -82, None, None, None, -84, 29, None, None, None, None, 93, None, None, -118)
+    tests = [test_example, test_empty, test_one_node, test_negative_and_long, test_one_side,
+             test_equal_values, test_zero_and_minus_one, test_biggest_and_smallest_numbers,
+             test_only_right, test_zigzag, test_gap_in_the_middle, test_digits_that_could_run_together,
+             test_random_1, test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+             test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+             test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+             test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+             test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

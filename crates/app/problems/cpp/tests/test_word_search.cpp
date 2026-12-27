@@ -215,18 +215,18 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<vector<char>> board = {{'A', 'B', 'C', 'E'}, {'S', 'F', 'C', 'S'}, {'A', 'D', 'E', 'E'}};
-    assert(exists(board, "ABCB") == false);
-    vector<vector<char>> board2 = {{'A', 'B', 'C', 'E'}, {'S', 'F', 'C', 'S'}, {'A', 'D', 'E', 'E'}};
-    assert(exists(board2, "ABCCED") == true);
-    vector<vector<char>> board3 = {{'A', 'B'}, {'C', 'D'}};
-    assert(exists(board3, "AD") == false);
-    vector<vector<char>> board4 = {{'A', 'B', 'C', 'E'}, {'S', 'F', 'C', 'S'}, {'A', 'D', 'E', 'E'}};
-    assert(exists(board4, "SEE") == true);
-    vector<vector<char>> board5 = {{'A', 'A', 'B'}, {'C', 'A', 'A'}};
-    assert(exists(board5, "CAAAAAB") == false);
-    vector<vector<char>> board6 = {{'A', 'B', 'C', 'E'}, {'S', 'F', 'C', 'S'}, {'A', 'D', 'E', 'E'}};
-    assert(exists(board6, "ABCB") == false);
-    vector<vector<char>> board7 = {{'A', 'B', 'C', 'E'}, {'S', 'F', 'C', 'S'}, {'A', 'D', 'E', 'E'}};
-    assert(exists(board7, "ABCCED") == true);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_turning, test_cell_only_once, test_one_letter,
+                         test_not_there, test_the_long_way_round, test_one_too_many,
+                         test_not_round_the_edge, test_back_after_a_wrong_turn, test_no_cell_twice,
+                         test_one_other_letter, test_word_is_longer_than_the_board, test_upwards,
+                         test_to_the_left, test_starts_in_the_last_corner, test_there_and_back,
+                         test_in_a_spiral, test_random_1, test_random_2, test_random_3, test_random_4,
+                         test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+                         test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+                         test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+                         test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

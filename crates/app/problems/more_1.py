@@ -29,11 +29,6 @@ two_numbers: sorted(two_sum([1, 2], 3)) == [0, 1]
 at_both_ends: sorted(two_sum([10, 1, 2, 3, -10], 0)) == [0, 4]
 half_of_the_target_is_there_once: sorted(two_sum([5, 1, 9], 10)) == [1, 2]
 big_numbers: sorted(two_sum([1_000_000_000, 5, -1_000_000_000, 7], 0)) == [0, 2]
-every_call_starts_fresh:
-  assert sorted(two_sum([3, 5, 1], 8)) == [0, 1]
-  assert sorted(two_sum([5, 1, 3], 8)) == [0, 2]
-  assert sorted(two_sum([1, 3, 5], 8)) == [1, 2]
-  assert sorted(two_sum([2, 7, 11, 15], 9)) == [0, 1]
 """, cpp_tests="""
 long_list:
   vector<int> numbers = joined(range(0, 400'000), {1'000'000, 2'000'000});
@@ -207,7 +202,16 @@ long_text:
   string first = repeated(string("ab"), 1'000'000);
   string second = string(1'000'000, 'b') + string(1'000'000, 'a');
   assert(is_anagram(first, second) == true);
-""")
+""", wrong=["""
+int cnt[256];
+
+bool is_anagram(string first, string second) {
+    if (first.size() != second.size()) return false;
+    for (char c : first) cnt[c]++;
+    for (char c : second) if (--cnt[c] < 0) return false;
+    return true;
+}
+"""])
 
 def make(r):
     numbers = sorted(different(r, -40, 40, 1, 10))
@@ -1013,7 +1017,15 @@ all_different: longest("abcdef") == 1
 three_of_a_kind: longest("ccc") == 3
 pairs_and_one: longest("aabbc") == 5
 three_odd_groups: longest("aaabbbccc") == 7
-""")
+""", wrong=["""
+int cnt[256];
+
+int longest(string letters) {
+    int odd = 0;
+    for (char c : letters) odd += ++cnt[c] % 2 ? 1 : -1;
+    return letters.size() - max(0, odd - 1);
+}
+"""])
 
 def make(r):
     calls, size = [], 0

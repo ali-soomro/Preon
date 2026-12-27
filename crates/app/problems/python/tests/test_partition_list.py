@@ -167,10 +167,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert values(partition(linked(1), 0)) == [1]
-    assert values(partition(linked(4, -5, 4, -3, 0, 4, 6, -1, 2), -5)) == [4, -5, 4, -3, 0, 4, 6, -1, 2]
-    assert values(partition(linked(2, 1), 2)) == [1, 2]
-    assert values(partition(linked(-6, 4, 2, 9, -2, 0, 7, -9, 9), 7)) == [-6, 4, 2, -2, 0, -9, 9, 7, 9]
-    assert values(partition(linked(2, 1), 9)) == [2, 1]
-    assert values(partition(linked(1), 0)) == [1]
-    assert values(partition(linked(4, -5, 4, -3, 0, 4, 6, -1, 2), -5)) == [4, -5, 4, -3, 0, 4, 6, -1, 2]
+    tests = [test_example, test_two_nodes, test_equal_isnt_smaller, test_order_is_kept,
+             test_all_smaller, test_none_smaller, test_one_node, test_already_in_place,
+             test_last_one_is_smaller, test_all_equal_to_x, test_negative_x, test_random_1,
+             test_random_2, test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+             test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+             test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+             test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+             test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

@@ -217,18 +217,16 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<vector<int>> grid = {{1, 3, 5, 7}, {10, 11, 16, 20}, {23, 30, 34, 60}};
-    assert(contains(grid, 13) == false);
-    vector<vector<int>> grid2 = {{1, 3, 5, 7}, {10, 11, 16, 20}, {23, 30, 34, 60}};
-    assert(contains(grid2, 3) == true);
-    vector<vector<int>> grid3 = {{1, 3}, {10, 11}};
-    assert(contains(grid3, 8) == false);
-    vector<vector<int>> grid4 = {{1, 3}, {10, 11}};
-    assert(contains(grid4, 1) == true);
-    vector<vector<int>> grid5 = {{1, 3}, {10, 11}};
-    assert(contains(grid5, 12) == false);
-    vector<vector<int>> grid6 = {{1, 3, 5, 7}, {10, 11, 16, 20}, {23, 30, 34, 60}};
-    assert(contains(grid6, 13) == false);
-    vector<vector<int>> grid7 = {{1, 3, 5, 7}, {10, 11, 16, 20}, {23, 30, 34, 60}};
-    assert(contains(grid7, 3) == true);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_not_there, test_between_two_rows, test_the_first,
+                         test_the_last, test_too_big, test_one_number, test_last_of_a_wide_grid,
+                         test_one_row, test_one_column, test_one_column_not_there, test_too_small,
+                         test_last_in_its_row, test_first_in_its_row, test_random_1, test_random_2,
+                         test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+                         test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+                         test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+                         test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+                         test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

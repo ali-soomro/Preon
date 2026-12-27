@@ -61,10 +61,8 @@ def test_nine():
 
 
 def test_every_call_starts_fresh():
-    assert sorted(brackets(1)) == ["()"]
-    check(9, 4_862)
-    assert sorted(brackets(2)) == ["(())", "()()"]
-    assert sorted(brackets(4)) == ["(((())))", "((()()))", "((())())", "((()))()", "(()(()))", "(()()())", "(()())()", "(())(())", "(())()()", "()((()))", "()(()())", "()(())()", "()()(())", "()()()()"]
-    assert sorted(brackets(3)) == ["((()))", "(()())", "(())()", "()(())", "()()()"]
-    assert sorted(brackets(1)) == ["()"]
-    check(9, 4_862)
+    tests = [test_example, test_one, test_two, test_all_four, test_five, test_six, test_seven,
+             test_nine]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

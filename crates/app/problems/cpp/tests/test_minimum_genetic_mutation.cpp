@@ -190,18 +190,17 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<string> bank = {};
-    assert(fewest_changes("AACCGGTT", "AACCGGTA", bank) == -1);
-    vector<string> bank2 = {"CAAAAAAA", "CCAAAAAA", "CCCAAAAA", "CCCCAAAA", "CCCCCAAA", "CCCCCCAA", "CCCCCCCA", "CCCCCCCC"};
-    assert(fewest_changes("AAAAAAAA", "CCCCCCCC", bank2) == 8);
-    vector<string> bank3 = {"AACCGGTA"};
-    assert(fewest_changes("AACCGGTT", "AACCGGTA", bank3) == 1);
-    vector<string> bank4 = {"CTCGTATA", "CTCTTTTA", "GTCTTTTA", "CTCTTATA", "CTAGTATA"};
-    assert(fewest_changes("TTAGTATA", "GTCTTTTA", bank4) == 5);
-    vector<string> bank5 = {"AACCGGTA", "AACCGCTA", "AAACGGTA"};
-    assert(fewest_changes("AACCGGTT", "AAACGGTA", bank5) == 2);
-    vector<string> bank6 = {};
-    assert(fewest_changes("AACCGGTT", "AACCGGTA", bank6) == -1);
-    vector<string> bank7 = {"CAAAAAAA", "CCAAAAAA", "CCCAAAAA", "CCCCAAAA", "CCCCCAAA", "CCCCCCAA", "CCCCCCCA", "CCCCCCCC"};
-    assert(fewest_changes("AAAAAAAA", "CCCCCCCC", bank7) == 8);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_one_change, test_end_not_in_the_bank, test_missing_step,
+                         test_three_changes, test_the_long_way_round, test_two_ways,
+                         test_close_but_not_in_the_bank, test_same_place_twice,
+                         test_start_is_in_the_bank, test_dead_end_first, test_every_letter,
+                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
+                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+                         test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

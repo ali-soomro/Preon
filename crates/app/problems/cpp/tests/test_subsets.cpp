@@ -190,18 +190,14 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<int> numbers = {0};
-    assert(preon_test::groups(subsets(numbers)) == vector<vector<int>>{{}, {0}});
-    vector<int> numbers2 = {7, 20, 17, 0};
-    assert(preon_test::groups(subsets(numbers2)) == vector<vector<int>>{{}, {0}, {0, 7}, {0, 7, 17}, {0, 7, 17, 20}, {0, 7, 20}, {0, 17}, {0, 17, 20}, {0, 20}, {7}, {7, 17}, {7, 17, 20}, {7, 20}, {17}, {17, 20}, {20}});
-    vector<int> numbers3 = {5};
-    assert(preon_test::groups(subsets(numbers3)) == vector<vector<int>>{{}, {5}});
-    vector<int> numbers4 = {0, -5, -7, 19};
-    assert(preon_test::groups(subsets(numbers4)) == vector<vector<int>>{{}, {-7}, {-7, -5}, {-7, -5, 0}, {-7, -5, 0, 19}, {-7, -5, 19}, {-7, 0}, {-7, 0, 19}, {-7, 19}, {-5}, {-5, 0}, {-5, 0, 19}, {-5, 19}, {0}, {0, 19}, {19}});
-    vector<int> numbers5 = {17};
-    assert(preon_test::groups(subsets(numbers5)) == vector<vector<int>>{{}, {17}});
-    vector<int> numbers6 = {0};
-    assert(preon_test::groups(subsets(numbers6)) == vector<vector<int>>{{}, {0}});
-    vector<int> numbers7 = {7, 20, 17, 0};
-    assert(preon_test::groups(subsets(numbers7)) == vector<vector<int>>{{}, {0}, {0, 7}, {0, 7, 17}, {0, 7, 17, 20}, {0, 7, 20}, {0, 17}, {0, 17, 20}, {0, 20}, {7}, {7, 17}, {7, 17, 20}, {7, 20}, {17}, {17, 20}, {20}});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_one_number, test_two_numbers, test_negative_numbers,
+                         test_not_in_order, test_with_a_zero, test_four_numbers, test_random_1,
+                         test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+                         test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+                         test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+                         test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

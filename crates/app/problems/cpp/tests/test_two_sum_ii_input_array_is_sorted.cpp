@@ -206,18 +206,17 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<int> numbers = {2, 7, 11, 15};
-    assert(two_sum(numbers, 9) == vector<int>{1, 2});
-    vector<int> numbers2 = {-19, -15, -7, -4, 2, 9, 19, 21, 21};
-    assert(two_sum(numbers2, -6) == vector<int>{2, 6});
-    vector<int> numbers3 = {2, 3, 4};
-    assert(two_sum(numbers3, 6) == vector<int>{1, 3});
-    vector<int> numbers4 = {-20, -16, -11, -10, 9, 16, 17, 21};
-    assert(two_sum(numbers4, 37) == vector<int>{6, 8});
-    vector<int> numbers5 = {1, 3, 3, 8};
-    assert(two_sum(numbers5, 6) == vector<int>{2, 3});
-    vector<int> numbers6 = {2, 7, 11, 15};
-    assert(two_sum(numbers6, 9) == vector<int>{1, 2});
-    vector<int> numbers7 = {-19, -15, -7, -4, 2, 9, 19, 21, 21};
-    assert(two_sum(numbers7, -6) == vector<int>{2, 6});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_first_and_last, test_negative_numbers,
+                         test_same_number_twice, test_at_the_end, test_two_zeros,
+                         test_on_both_sides_of_zero, test_in_the_middle,
+                         test_half_of_the_target_is_there_once, test_two_equal_numbers_at_the_end,
+                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
+                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+                         test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

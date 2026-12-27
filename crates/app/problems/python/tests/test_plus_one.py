@@ -154,10 +154,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert plain(add_one([0])) == [1]
-    assert plain(add_one([9] * 25)) == [1] + [0] * 25
-    assert plain(add_one([9])) == [1, 0]
-    assert plain(add_one([2, 8, 1, 7, 5, 9, 9, 9])) == [2, 8, 1, 7, 6, 0, 0, 0]
-    assert plain(add_one([9, 8])) == [9, 9]
-    assert plain(add_one([0])) == [1]
-    assert plain(add_one([9] * 25)) == [1] + [0] * 25
+    tests = [test_example, test_simple, test_one_more_digit, test_all_nines, test_zero,
+             test_carrying_on, test_zeros_stay, test_nine_in_the_middle, test_nine_at_the_start,
+             test_nine_before_a_carry, test_too_long_for_an_ordinary_number, test_random_1,
+             test_random_2, test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+             test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+             test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+             test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+             test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

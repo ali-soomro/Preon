@@ -190,18 +190,17 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<string> tokens = {"5", "3", "+", "20", "-", "3", "-15", "6", "-", "-", "*"};
-    assert(evaluate(tokens) == -288);
-    vector<string> tokens2 = {"4", "14", "/", "-16", "-", "12", "-13", "*", "17", "11", "*", "*", "-"};
-    assert(evaluate(tokens2) == 29188);
-    vector<string> tokens3 = {"16", "0", "*", "7", "-17", "/", "*", "-9", "-14", "+", "-15", "9", "*", "+", "+"};
-    assert(evaluate(tokens3) == -158);
-    vector<string> tokens4 = {"20", "12", "*", "-11", "17", "+", "18", "17", "/", "*", "+"};
-    assert(evaluate(tokens4) == 246);
-    vector<string> tokens5 = {"-1", "14", "9", "*", "*"};
-    assert(evaluate(tokens5) == -126);
-    vector<string> tokens6 = {"5", "3", "+", "20", "-", "3", "-15", "6", "-", "-", "*"};
-    assert(evaluate(tokens6) == -288);
-    vector<string> tokens7 = {"4", "14", "/", "-16", "-", "12", "-13", "*", "17", "11", "*", "*", "-"};
-    assert(evaluate(tokens7) == 29188);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_division, test_one_number, test_order_matters,
+                         test_rounds_towards_zero, test_long_one, test_negative_without_a_rest,
+                         test_both_negative, test_order_matters_when_dividing,
+                         test_two_operators_at_the_end, test_times_zero, test_negative_result,
+                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
+                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+                         test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

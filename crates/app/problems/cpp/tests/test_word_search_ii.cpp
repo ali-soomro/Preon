@@ -248,25 +248,17 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<vector<char>> board = {{'a', 'b'}, {'c', 'd'}};
-    vector<string> words = {"aba", "abdb"};
-    assert(preon_test::sorted(find_words(board, words)) == vector<string>{});
-    vector<vector<char>> board2 = {{'a', 'a'}, {'a', 'b'}, {'a', 'b'}, {'b', 'b'}};
-    vector<string> words2 = {"aab", "abba", "bab", "bbaaa", "babb"};
-    assert(preon_test::sorted(find_words(board2, words2)) == vector<string>{"aab", "abba", "bab", "babb", "bbaaa"});
-    vector<vector<char>> board3 = {{'a'}};
-    vector<string> words3 = {"a", "aa"};
-    assert(preon_test::sorted(find_words(board3, words3)) == vector<string>{"a"});
-    vector<vector<char>> board4 = {{'d', 'b', 'c', 'd'}, {'b', 'c', 'c', 'b'}, {'c', 'c', 'a', 'b'}};
-    vector<string> words4 = {"bbacc", "ccc", "bc", "bcb", "ccccb"};
-    assert(preon_test::sorted(find_words(board4, words4)) == vector<string>{"bbacc", "bc", "bcb", "ccc", "ccccb"});
-    vector<vector<char>> board5 = {{'a', 'b', 'c'}};
-    vector<string> words5 = {"cba"};
-    assert(preon_test::sorted(find_words(board5, words5)) == vector<string>{"cba"});
-    vector<vector<char>> board6 = {{'a', 'b'}, {'c', 'd'}};
-    vector<string> words6 = {"aba", "abdb"};
-    assert(preon_test::sorted(find_words(board6, words6)) == vector<string>{});
-    vector<vector<char>> board7 = {{'a', 'a'}, {'a', 'b'}, {'a', 'b'}, {'b', 'b'}};
-    vector<string> words7 = {"aab", "abba", "bab", "bbaaa", "babb"};
-    assert(preon_test::sorted(find_words(board7, words7)) == vector<string>{"aab", "abba", "bab", "babb", "bbaaa"});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_same_cell_twice, test_one_cell, test_one_inside_another,
+                         test_backwards, test_not_diagonally, test_found_in_two_places,
+                         test_back_after_a_dead_end, test_one_column, test_all_the_way_round,
+                         test_two_words_share_a_cell, test_same_start_other_ends,
+                         test_not_enough_of_a_letter, test_not_over_the_edge, test_random_1,
+                         test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+                         test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+                         test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+                         test_random_22, test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

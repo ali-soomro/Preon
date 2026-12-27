@@ -211,18 +211,17 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<string> words = {"a"};
-    assert(preon_test::groups(group_anagrams(words)) == vector<vector<string>>{{"a"}});
-    vector<string> words2 = {"ba", "ca", "bcb", "aaa", "bb", "b", "a", "c"};
-    assert(preon_test::groups(group_anagrams(words2)) == vector<vector<string>>{{"a"}, {"aaa"}, {"b"}, {"ba"}, {"bb"}, {"bcb"}, {"c"}, {"ca"}});
-    vector<string> words3 = {""};
-    assert(preon_test::groups(group_anagrams(words3)) == vector<vector<string>>{{""}});
-    vector<string> words4 = {"ab", "xyz", "bcb", "abb", "aca", "yy", "b", "cca"};
-    assert(preon_test::groups(group_anagrams(words4)) == vector<vector<string>>{{"ab"}, {"abb"}, {"aca"}, {"b"}, {"bcb"}, {"cca"}, {"xyz"}, {"yy"}});
-    vector<string> words5 = {"abc", "cab", "bca"};
-    assert(preon_test::groups(group_anagrams(words5)) == vector<vector<string>>{{"abc", "bca", "cab"}});
-    vector<string> words6 = {"a"};
-    assert(preon_test::groups(group_anagrams(words6)) == vector<vector<string>>{{"a"}});
-    vector<string> words7 = {"ba", "ca", "bcb", "aaa", "bb", "b", "a", "c"};
-    assert(preon_test::groups(group_anagrams(words7)) == vector<vector<string>>{{"a"}, {"aaa"}, {"b"}, {"ba"}, {"bb"}, {"bcb"}, {"c"}, {"ca"}});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_one_word, test_empty_text, test_how_often_matters,
+                         test_the_same_word_twice, test_nothing_together, test_many_letters,
+                         test_other_letters_with_the_same_sum, test_all_together, test_two_empty_texts,
+                         test_the_same_letters_but_more_of_one, test_the_same_length_isnt_enough,
+                         test_two_groups_mixed_up, test_last_letter_of_the_alphabet, test_random_1,
+                         test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+                         test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+                         test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+                         test_random_22, test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

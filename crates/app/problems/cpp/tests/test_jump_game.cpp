@@ -221,18 +221,17 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<int> jumps = {3, 2, 1, 0, 4};
-    assert(can_reach_end(jumps) == false);
-    vector<int> jumps2 = {2, 3, 1, 1, 4};
-    assert(can_reach_end(jumps2) == true);
-    vector<int> jumps3 = {0, 1};
-    assert(can_reach_end(jumps3) == false);
-    vector<int> jumps4 = {0};
-    assert(can_reach_end(jumps4) == true);
-    vector<int> jumps5 = {1, 1, 0, 1};
-    assert(can_reach_end(jumps5) == false);
-    vector<int> jumps6 = {3, 2, 1, 0, 4};
-    assert(can_reach_end(jumps6) == false);
-    vector<int> jumps7 = {2, 3, 1, 1, 4};
-    assert(can_reach_end(jumps7) == true);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_stuck, test_already_there, test_stuck_at_once,
+                         test_over_the_zeros, test_a_long_jump_isnt_best, test_just_too_short,
+                         test_one_position, test_zero_at_the_end, test_zero_in_the_middle,
+                         test_exactly_far_enough, test_one_short, test_far_past_the_end,
+                         test_the_second_zero_stops_you, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

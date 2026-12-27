@@ -281,32 +281,17 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<vector<string>> equations = {{"a", "c"}, {"b", "c"}};
-    vector<double> results = {6.0, 2.0};
-    vector<vector<string>> questions = {{"a", "b"}};
-    assert(preon_test::rounded(divide(equations, results, questions)) == vector<double>{3.0});
-    vector<vector<string>> equations2 = {{"a", "b"}, {"b", "c"}};
-    vector<double> results2 = {2.0, 3.0};
-    vector<vector<string>> questions2 = {{"a", "c"}, {"b", "a"}, {"a", "e"}, {"a", "a"}, {"x", "x"}};
-    assert(preon_test::rounded(divide(equations2, results2, questions2)) == vector<double>{6.0, 0.5, -1.0, 1.0, -1.0});
-    vector<vector<string>> equations3 = {{"a", "b"}, {"b", "c"}, {"a", "c"}, {"d", "e"}};
-    vector<double> results3 = {2.0, 3.0, 6.0, 5.0};
-    vector<vector<string>> questions3 = {{"a", "d"}};
-    assert(preon_test::rounded(divide(equations3, results3, questions3)) == vector<double>{-1.0});
-    vector<vector<string>> equations4 = {{"c", "e"}, {"c", "b"}};
-    vector<double> results4 = {5.0, 4.0};
-    vector<vector<string>> questions4 = {{"c", "e"}, {"q", "c"}, {"q", "b"}, {"c", "c"}};
-    assert(preon_test::rounded(divide(equations4, results4, questions4)) == vector<double>{5.0, -1.0, -1.0, 1.0});
-    vector<vector<string>> equations5 = {{"a", "b"}, {"c", "d"}, {"a", "c"}};
-    vector<double> results5 = {2.0, 5.0, 3.0};
-    vector<vector<string>> questions5 = {{"b", "d"}};
-    assert(preon_test::rounded(divide(equations5, results5, questions5)) == vector<double>{7.5});
-    vector<vector<string>> equations6 = {{"a", "c"}, {"b", "c"}};
-    vector<double> results6 = {6.0, 2.0};
-    vector<vector<string>> questions6 = {{"a", "b"}};
-    assert(preon_test::rounded(divide(equations6, results6, questions6)) == vector<double>{3.0});
-    vector<vector<string>> equations7 = {{"a", "b"}, {"b", "c"}};
-    vector<double> results7 = {2.0, 3.0};
-    vector<vector<string>> questions7 = {{"a", "c"}, {"b", "a"}, {"a", "e"}, {"a", "a"}, {"x", "x"}};
-    assert(preon_test::rounded(divide(equations7, results7, questions7)) == vector<double>{6.0, 0.5, -1.0, 1.0, -1.0});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_other_way_round, test_nothing_in_common,
+                         test_through_a_shared_one, test_long_way, test_longer_names, test_in_a_circle,
+                         test_joined_later, test_itself, test_only_one_is_known,
+                         test_through_a_shared_first, test_equations_out_of_order,
+                         test_same_question_twice, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

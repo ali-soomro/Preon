@@ -175,11 +175,15 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    assert(depth(nullptr) == 0);
-    assert(depth(preon_test::tree({-1, 2, -4, null, null, -9, 5, 1, -7, null, 9, null, null, -8, -7, null, 1, null, null, null, null, null, -7, -5, null, null, 8})) == 8);
-    assert(depth(preon_test::tree({1})) == 1);
-    assert(depth(preon_test::tree({5, 7, -5, null, -2, 4, -8, null, null, -7, -3, -7, 2, 7, null, null, null, -9, null, null, null, null, null, -7, null, null, -9})) == 7);
-    assert(depth(preon_test::tree({1, null, 2})) == 2);
-    assert(depth(nullptr) == 0);
-    assert(depth(preon_test::tree({-1, 2, -4, null, null, -9, 5, 1, -7, null, 9, null, null, -8, -7, null, 1, null, null, null, null, null, -7, -5, null, null, 8})) == 8);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_one_side, test_empty, test_one_node, test_left_is_deeper,
+                         test_with_a_bend, test_zeros_count, test_full, test_only_right,
+                         test_right_is_deeper, test_negative_numbers, test_random_1, test_random_2,
+                         test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+                         test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+                         test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+                         test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+                         test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

@@ -184,18 +184,15 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<vector<int>> points = {{1, 3}, {-2, 2}};
-    assert(preon_test::sorted(closest(points, 1)) == vector<vector<int>>{{-2, 2}});
-    vector<vector<int>> points2 = {{-1, -6}, {8, -9}, {8, 5}, {2, 4}, {-1, -3}, {-6, 1}, {-5, -6}};
-    assert(preon_test::sorted(closest(points2, 7)) == vector<vector<int>>{{-6, 1}, {-5, -6}, {-1, -6}, {-1, -3}, {2, 4}, {8, -9}, {8, 5}});
-    vector<vector<int>> points3 = {{3, 3}, {0, 5}};
-    assert(preon_test::sorted(closest(points3, 1)) == vector<vector<int>>{{3, 3}});
-    vector<vector<int>> points4 = {{3, 6}, {6, -9}, {-2, -2}, {-9, 9}, {3, 1}, {-2, 9}, {6, 8}};
-    assert(preon_test::sorted(closest(points4, 6)) == vector<vector<int>>{{-2, -2}, {-2, 9}, {3, 1}, {3, 6}, {6, -9}, {6, 8}});
-    vector<vector<int>> points5 = {{4, 4}, {0, 5}};
-    assert(preon_test::sorted(closest(points5, 1)) == vector<vector<int>>{{0, 5}});
-    vector<vector<int>> points6 = {{1, 3}, {-2, 2}};
-    assert(preon_test::sorted(closest(points6, 1)) == vector<vector<int>>{{-2, 2}});
-    vector<vector<int>> points7 = {{-1, -6}, {8, -9}, {8, 5}, {2, 4}, {-1, -3}, {-6, 1}, {-5, -6}};
-    assert(preon_test::sorted(closest(points7, 7)) == vector<vector<int>>{{-6, 1}, {-5, -6}, {-1, -6}, {-1, -3}, {2, 4}, {8, -9}, {8, 5}});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_two_points, test_all_of_them, test_straight_line_distance,
+                         test_both_numbers_count, test_equally_far, test_the_origin_itself,
+                         test_same_point_twice, test_negative_is_just_as_far, test_random_1,
+                         test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+                         test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+                         test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+                         test_random_22, test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

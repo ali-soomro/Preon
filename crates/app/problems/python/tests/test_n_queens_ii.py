@@ -45,10 +45,8 @@ def test_one_after_the_other():
 
 
 def test_every_call_starts_fresh():
-    assert count_queens(3) == 0
-    assert count_queens(9) == 352
-    assert count_queens(1) == 1
-    assert count_queens(8) == 92
-    assert count_queens(4) == 2
-    assert count_queens(3) == 0
-    assert count_queens(9) == 352
+    tests = [test_example, test_one, test_no_way, test_five, test_six, test_normal_board, test_two,
+             test_seven, test_nine, test_one_after_the_other]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

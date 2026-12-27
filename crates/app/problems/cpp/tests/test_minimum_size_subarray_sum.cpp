@@ -205,18 +205,18 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<int> numbers = {1, 1, 1, 1, 1, 1, 1, 1};
-    assert(shortest_run(11, numbers) == 0);
-    vector<int> numbers2 = {6, 6, 3, 4, 8, 8, 3, 4, 6, 7};
-    assert(shortest_run(31, numbers2) == 6);
-    vector<int> numbers3 = {1, 4, 4};
-    assert(shortest_run(4, numbers3) == 1);
-    vector<int> numbers4 = {1, 2, 3, 4, 5};
-    assert(shortest_run(15, numbers4) == 5);
-    vector<int> numbers5 = {2, 3, 1, 2, 4, 3};
-    assert(shortest_run(7, numbers5) == 2);
-    vector<int> numbers6 = {1, 1, 1, 1, 1, 1, 1, 1};
-    assert(shortest_run(11, numbers6) == 0);
-    vector<int> numbers7 = {6, 6, 3, 4, 8, 8, 3, 4, 6, 7};
-    assert(shortest_run(31, numbers7) == 6);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_one_is_enough, test_never_enough, test_all_of_them,
+                         test_more_than_the_target, test_at_the_start, test_only_neighbours_count,
+                         test_in_the_middle, test_one_number_too_small, test_exactly_one_number,
+                         test_one_less_than_the_target, test_the_last_number_alone,
+                         test_a_big_one_ends_a_long_run, test_more_than_the_target_is_fine,
+                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
+                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+                         test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

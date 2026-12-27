@@ -164,10 +164,15 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert is_balanced(tree(1, 2, 2, 3, 3, None, None, 4, 4)) == False
-    assert is_balanced(tree(3, 9, 20, None, None, 15, 7)) == True
-    assert is_balanced(tree(1, 2, 2, 3, None, None, 3, 4, None, None, 4)) == False
-    assert is_balanced(None) == True
-    assert is_balanced(tree(1, 2, 3, 4, 5, None, 6, 7, None, None, None, None, 8)) == False
-    assert is_balanced(tree(1, 2, 2, 3, 3, None, None, 4, 4)) == False
-    assert is_balanced(tree(3, 9, 20, None, None, 15, 7)) == True
+    tests = [test_example, test_too_deep_on_one_side, test_empty, test_only_wrong_further_down,
+             test_one_node, test_problem_deep_on_the_right, test_problem_deep_on_the_left,
+             test_ends_differ_by_two, test_two_nodes, test_three_in_a_row,
+             test_three_in_a_row_on_the_right, test_full, test_random_1, test_random_2, test_random_3,
+             test_random_4, test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+             test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+             test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+             test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+             test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

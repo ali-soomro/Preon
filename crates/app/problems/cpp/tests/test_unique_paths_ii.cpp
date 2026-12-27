@@ -226,18 +226,17 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<vector<int>> grid = {{1, 0}, {0, 0}};
-    assert(count_paths(grid) == 0);
-    vector<vector<int>> grid2 = vector<vector<int>>(30, preon_test::repeated(vector<int>{0}, 30));
-    assert(count_paths(grid2) == 30067266499541040LL);
-    vector<vector<int>> grid3 = {{0, 1}, {0, 0}};
-    assert(count_paths(grid3) == 1);
-    vector<vector<int>> grid4 = vector<vector<int>>(18, preon_test::repeated(vector<int>{0}, 18));
-    assert(count_paths(grid4) == 2333606220LL);
-    vector<vector<int>> grid5 = {{0, 0, 0}, {0, 1, 0}, {0, 0, 0}};
-    assert(count_paths(grid5) == 2);
-    vector<vector<int>> grid6 = {{1, 0}, {0, 0}};
-    assert(count_paths(grid6) == 0);
-    vector<vector<int>> grid7 = vector<vector<int>>(30, preon_test::repeated(vector<int>{0}, 30));
-    assert(count_paths(grid7) == 30067266499541040LL);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_two_by_two, test_start_is_blocked, test_end_is_blocked,
+                         test_blocked_row, test_nothing_blocked, test_blocked_edge, test_one_cell,
+                         test_big_grid, test_blocked_in_the_first_column, test_one_blocked_cell,
+                         test_one_free_row, test_one_free_column, test_wall_across,
+                         test_one_gap_in_the_wall, test_only_the_edge, test_huge_grid, test_random_1,
+                         test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+                         test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+                         test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+                         test_random_22, test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

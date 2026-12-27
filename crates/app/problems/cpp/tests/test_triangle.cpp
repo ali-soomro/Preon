@@ -196,18 +196,17 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<vector<int>> triangle = {{-5}, {7, 3}, {7, 9, -1}, {1, -5, -5, 5}, {-4, 6, -4, -5, 2}};
-    assert(smallest_path(triangle) == -13);
-    vector<vector<int>> triangle2 = {{8}, {-1, 4}, {7, 8, -1}, {-3, -2, 8, 5}, {7, 5, 6, 6, 6}};
-    assert(smallest_path(triangle2) == 16);
-    vector<vector<int>> triangle3 = {{-1}, {-2, -3}, {-9, -4, -5}};
-    assert(smallest_path(triangle3) == -12);
-    vector<vector<int>> triangle4 = {{9}, {0, 9}, {3, 7, -3}};
-    assert(smallest_path(triangle4) == 12);
-    vector<vector<int>> triangle5 = {{-10}};
-    assert(smallest_path(triangle5) == -10);
-    vector<vector<int>> triangle6 = {{-5}, {7, 3}, {7, 9, -1}, {1, -5, -5, 5}, {-4, 6, -4, -5, 2}};
-    assert(smallest_path(triangle6) == -13);
-    vector<vector<int>> triangle7 = {{8}, {-1, 4}, {7, 8, -1}, {-3, -2, 8, 5}, {7, 5, 6, 6, 6}};
-    assert(smallest_path(triangle7) == 16);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_one_row, test_the_smaller_step_isnt_best,
+                         test_negative_numbers, test_two_rows, test_not_the_smallest_of_each_row,
+                         test_never_back_to_the_left, test_always_left, test_always_right,
+                         test_no_jumps, test_only_negative_numbers, test_a_big_number_first,
+                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
+                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+                         test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

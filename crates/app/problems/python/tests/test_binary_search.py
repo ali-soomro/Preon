@@ -169,10 +169,13 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert search([-1, 0, 3, 5, 9, 12], 2) == -1
-    assert search([-33, -31, -27, -19, -14, -9, -5, 3, 5, 19], 5) == 8
-    assert search([1, 2, 3], 1) == 0
-    assert search([-40, -35, -28, -24, -14, -10, 8, 23, 24, 27], 23) == 7
-    assert search([1, 3], 3) == 1
-    assert search([-1, 0, 3, 5, 9, 12], 2) == -1
-    assert search([-33, -31, -27, -19, -14, -9, -5, 3, 5, 19], 5) == 8
+    tests = [test_example, test_not_there, test_first, test_last, test_one_number, test_too_big,
+             test_empty_list, test_too_small, test_two_numbers, test_between_two, test_every_one,
+             test_random_1, test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+             test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+             test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+             test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+             test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

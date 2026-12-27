@@ -111,10 +111,10 @@ def test_random_15():
 
 
 def test_every_call_starts_fresh():
-    check_copy([[]])
-    check_copy([[1, 2, 3, 4], [0], [0, 5], [0], [0, 5], [2, 4]])
-    check_copy([[1], [0]])
-    check_copy([[1, 3, 4], [0, 2], [1, 5], [0, 4], [0, 3], [2]])
-    check_copy([[1, 2], [0], [0]])
-    check_copy([[]])
-    check_copy([[1, 2, 3, 4], [0], [0, 5], [0], [0, 5], [2, 4]])
+    tests = [test_example, test_one_node, test_two_nodes, test_everyone_connected, test_in_a_row,
+             test_empty_or_not, test_random_1, test_random_2, test_random_3, test_random_4,
+             test_random_5, test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+             test_random_11, test_random_12, test_random_13, test_random_14, test_random_15]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

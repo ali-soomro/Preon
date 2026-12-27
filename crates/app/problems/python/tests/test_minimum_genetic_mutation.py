@@ -153,10 +153,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert fewest_changes("AACCGGTT", "AACCGGTA", []) == -1
-    assert fewest_changes("AAAAAAAA", "CCCCCCCC", ["C" * i + "A" * (8 - i) for i in range(1, 9)]) == 8
-    assert fewest_changes("AACCGGTT", "AACCGGTA", ["AACCGGTA"]) == 1
-    assert fewest_changes('TTAGTATA', 'GTCTTTTA', ['CTCGTATA', 'CTCTTTTA', 'GTCTTTTA', 'CTCTTATA', 'CTAGTATA']) == 5
-    assert fewest_changes("AACCGGTT", "AAACGGTA", ["AACCGGTA", "AACCGCTA", "AAACGGTA"]) == 2
-    assert fewest_changes("AACCGGTT", "AACCGGTA", []) == -1
-    assert fewest_changes("AAAAAAAA", "CCCCCCCC", ["C" * i + "A" * (8 - i) for i in range(1, 9)]) == 8
+    tests = [test_example, test_one_change, test_end_not_in_the_bank, test_missing_step,
+             test_three_changes, test_the_long_way_round, test_two_ways, test_close_but_not_in_the_bank,
+             test_same_place_twice, test_start_is_in_the_bank, test_dead_end_first, test_every_letter,
+             test_random_1, test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+             test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+             test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+             test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+             test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

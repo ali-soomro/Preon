@@ -183,11 +183,16 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    assert(preon_test::after({5, 5, 5, 5}) == vector<int>{5});
-    assert(preon_test::after({-3, -1, 0, 1, 2, 3, 3, 3, 4, 5}) == vector<int>{-3, -1, 0, 1, 2, 3, 4, 5});
-    assert(preon_test::after({9}) == vector<int>{9});
-    assert(preon_test::after({-5, -5, -4, -3, 0, 0, 1, 2, 3, 4, 4}) == vector<int>{-5, -4, -3, 0, 1, 2, 3, 4});
-    assert(preon_test::after({1, 1}) == vector<int>{1});
-    assert(preon_test::after({5, 5, 5, 5}) == vector<int>{5});
-    assert(preon_test::after({-3, -1, 0, 1, 2, 3, 3, 3, 4, 5}) == vector<int>{-3, -1, 0, 1, 2, 3, 4, 5});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_several, test_nothing_twice, test_all_equal,
+                         test_one_number, test_negative_numbers, test_two_equal,
+                         test_only_the_last_is_there_twice, test_only_the_first_is_there_twice,
+                         test_zeros_first, test_far_apart, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

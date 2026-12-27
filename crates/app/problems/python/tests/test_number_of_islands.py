@@ -157,10 +157,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert count_islands(cells(["000", "000"])) == 0
-    assert count_islands(cells(["101", "010", "101"])) == 5
-    assert count_islands(cells(["11110", "11010", "11000", "00000"])) == 1
-    assert count_islands(cells(['01111', '10001', '11000', '10101'])) == 4
-    assert count_islands(cells(["10110"])) == 2
-    assert count_islands(cells(["000", "000"])) == 0
-    assert count_islands(cells(["101", "010", "101"])) == 5
+    tests = [test_example, test_one_island, test_only_water, test_corners_dont_connect, test_ring,
+             test_joined_from_the_left, test_joined_from_below, test_one_cell_of_land,
+             test_one_cell_of_water, test_one_row, test_one_column, test_long_way_round, test_random_1,
+             test_random_2, test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+             test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+             test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+             test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+             test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

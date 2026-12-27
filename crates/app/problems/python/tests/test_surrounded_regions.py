@@ -168,10 +168,15 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert after("XXX", "XOX", "XXX") == ["XXX", "XXX", "XXX"]
-    assert after("XOXOX", "XOOOX", "XOXXO", "XXOXX", "XOXOO", "XXOXX") == ['XOXOX', 'XOOOX', 'XOXXO', 'XXXXX', 'XXXOO', 'XXOXX']
-    assert after("OXX", "XOX", "XXX") == ["OXX", "XXX", "XXX"]
-    assert after("XOO", "OOX", "OXO", "XOX", "XOX", "XXX") == ['XOO', 'OOX', 'OXO', 'XXX', 'XXX', 'XXX']
-    assert after("XXXX", "XOOX", "XXXX") == ["XXXX", "XXXX", "XXXX"]
-    assert after("XXX", "XOX", "XXX") == ["XXX", "XXX", "XXX"]
-    assert after("XOXOX", "XOOOX", "XOXXO", "XXOXX", "XOXOO", "XXOXX") == ['XOXOX', 'XOOOX', 'XOXXO', 'XXXXX', 'XXXOO', 'XXOXX']
+    tests = [test_example, test_one_in_the_middle, test_several_areas, test_corners_dont_connect,
+             test_connected_to_the_edge, test_winding_way_out, test_open_at_the_side, test_two_in_a_row,
+             test_around_an_x, test_diagonal_to_the_edge, test_one_caught_and_one_free,
+             test_upwards_to_the_edge, test_small_or_not, test_random_1, test_random_2, test_random_3,
+             test_random_4, test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+             test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+             test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+             test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+             test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

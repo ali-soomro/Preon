@@ -144,10 +144,12 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert groups(subsets([0])) == [[], [0]]
-    assert groups(subsets([7, 20, 17, 0])) == [[], [0], [0, 7], [0, 7, 17], [0, 7, 17, 20], [0, 7, 20], [0, 17], [0, 17, 20], [0, 20], [7], [7, 17], [7, 17, 20], [7, 20], [17], [17, 20], [20]]
-    assert groups(subsets([5])) == [[], [5]]
-    assert groups(subsets([0, -5, -7, 19])) == [[], [-7], [-7, -5], [-7, -5, 0], [-7, -5, 0, 19], [-7, -5, 19], [-7, 0], [-7, 0, 19], [-7, 19], [-5], [-5, 0], [-5, 0, 19], [-5, 19], [0], [0, 19], [19]]
-    assert groups(subsets([17])) == [[], [17]]
-    assert groups(subsets([0])) == [[], [0]]
-    assert groups(subsets([7, 20, 17, 0])) == [[], [0], [0, 7], [0, 7, 17], [0, 7, 17, 20], [0, 7, 20], [0, 17], [0, 17, 20], [0, 20], [7], [7, 17], [7, 17, 20], [7, 20], [17], [17, 20], [20]]
+    tests = [test_example, test_one_number, test_two_numbers, test_negative_numbers, test_not_in_order,
+             test_with_a_zero, test_four_numbers, test_random_1, test_random_2, test_random_3,
+             test_random_4, test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+             test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+             test_random_15, test_random_16, test_random_18, test_random_19, test_random_20,
+             test_random_21, test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

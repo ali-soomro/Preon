@@ -181,11 +181,17 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    assert(has_path(preon_test::tree({1, 2, 3}), 5) == false);
-    assert(has_path(preon_test::tree({5, 4, 8, 11, null, 13, 4, 7, 2, null, null, null, 1}), 22) == true);
-    assert(has_path(nullptr, 0) == false);
-    assert(has_path(preon_test::tree({-2, null, -3}), -5) == true);
-    assert(has_path(preon_test::tree({1, 2}), 1) == false);
-    assert(has_path(preon_test::tree({1, 2, 3}), 5) == false);
-    assert(has_path(preon_test::tree({5, 4, 8, 11, null, 13, 4, 7, 2, null, null, null, 1}), 22) == true);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_no_such_path, test_empty_tree, test_stops_before_a_leaf,
+                         test_negative_numbers, test_goes_over_and_comes_back, test_one_node,
+                         test_right_child_only, test_one_node_with_another_value,
+                         test_root_is_zero_but_no_leaf, test_last_leaf, test_starting_below_the_root,
+                         test_adds_up_to_zero, test_negative_target_not_there, test_random_1,
+                         test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+                         test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+                         test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+                         test_random_22, test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

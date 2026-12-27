@@ -165,10 +165,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert plain(right_view(None)) == []
-    assert plain(right_view(tree(13, 19, 8, None, None, 5, None, 15, -1, -8, 16, None, None, None, None, None, 19, 18, 20))) == [13, 8, 5, -1, 16, 19, 20]
-    assert plain(right_view(tree(4))) == [4]
-    assert plain(right_view(tree(-7, 0, 18, None, 18, None, 3, -9, None, None, 1, None, None, 20, None, None, -5))) == [-7, 18, 3, 1, 20, -5]
-    assert plain(right_view(tree(1, None, 3))) == [1, 3]
-    assert plain(right_view(None)) == []
-    assert plain(right_view(tree(13, 19, 8, None, None, 5, None, 15, -1, -8, 16, None, None, None, None, None, 19, 18, 20))) == [13, 8, 5, -1, 16, 19, 20]
+    tests = [test_example, test_left_is_deeper, test_only_right, test_empty, test_only_left,
+             test_deepest_is_on_the_left, test_one_node, test_full, test_equal_values,
+             test_last_of_the_left_side, test_negative_numbers, test_random_1, test_random_2,
+             test_random_3, test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+             test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+             test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+             test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+             test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

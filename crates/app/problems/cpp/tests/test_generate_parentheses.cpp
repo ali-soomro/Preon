@@ -73,11 +73,9 @@ void test_nine() {
 }
 
 void test_every_call_starts_fresh() {
-    assert(preon_test::sorted(brackets(1)) == vector<string>{"()"});
-    preon_test::check(9, 4862);
-    assert(preon_test::sorted(brackets(2)) == vector<string>{"(())", "()()"});
-    assert(preon_test::sorted(brackets(4)) == vector<string>{"(((())))", "((()()))", "((())())", "((()))()", "(()(()))", "(()()())", "(()())()", "(())(())", "(())()()", "()((()))", "()(()())", "()(())()", "()()(())", "()()()()"});
-    assert(preon_test::sorted(brackets(3)) == vector<string>{"((()))", "(()())", "(())()", "()(())", "()()()"});
-    assert(preon_test::sorted(brackets(1)) == vector<string>{"()"});
-    preon_test::check(9, 4862);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_one, test_two, test_all_four, test_five, test_six,
+                         test_seven, test_nine};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

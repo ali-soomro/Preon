@@ -208,18 +208,15 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<int> numbers = {0, 1, 1};
-    assert(preon_test::groups(three_sum(numbers)) == vector<vector<int>>{});
-    vector<int> numbers2 = {5, 1, 4, -1, -6, 1, -3, 6, 0};
-    assert(preon_test::groups(three_sum(numbers2)) == vector<vector<int>>{{-6, 0, 6}, {-6, 1, 5}, {-3, -1, 4}, {-1, 0, 1}});
-    vector<int> numbers3 = {0, 0, 0, 0};
-    assert(preon_test::groups(three_sum(numbers3)) == vector<vector<int>>{{0, 0, 0}});
-    vector<int> numbers4 = {-6, -5, 4, -4, 0, 5, -4, -3, 1};
-    assert(preon_test::groups(three_sum(numbers4)) == vector<vector<int>>{{-6, 1, 5}, {-5, 0, 5}, {-5, 1, 4}, {-4, 0, 4}});
-    vector<int> numbers5 = {-2, 0, 0, 2, 2};
-    assert(preon_test::groups(three_sum(numbers5)) == vector<vector<int>>{{-2, 0, 2}});
-    vector<int> numbers6 = {0, 1, 1};
-    assert(preon_test::groups(three_sum(numbers6)) == vector<vector<int>>{});
-    vector<int> numbers7 = {5, 1, 4, -1, -6, 1, -3, 6, 0};
-    assert(preon_test::groups(three_sum(numbers7)) == vector<vector<int>>{{-6, 0, 6}, {-6, 1, 5}, {-3, -1, 4}, {-1, 0, 1}});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_none, test_zeros, test_no_repeats, test_several,
+                         test_many_repeats, test_only_positive, test_only_negative, test_exactly_three,
+                         test_two_groups_share_a_number, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

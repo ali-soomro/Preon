@@ -173,11 +173,15 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    assert(count_nodes(nullptr) == 0);
-    assert(count_nodes(preon_test::tree({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44})) == 44);
-    assert(count_nodes(preon_test::tree({1})) == 1);
-    assert(count_nodes(preon_test::tree({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43})) == 43);
-    assert(count_nodes(preon_test::tree({1, 2})) == 2);
-    assert(count_nodes(nullptr) == 0);
-    assert(count_nodes(preon_test::tree({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44})) == 44);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_empty_tree, test_one_node, test_two_nodes, test_three_nodes,
+                         test_one_missing, test_last_level_half_full, test_just_over_half,
+                         test_equal_values, test_random_1, test_random_2, test_random_3, test_random_4,
+                         test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+                         test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+                         test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+                         test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

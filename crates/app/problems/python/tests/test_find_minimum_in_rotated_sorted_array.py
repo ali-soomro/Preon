@@ -219,10 +219,15 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert smallest([0, 2_147_483_647, -2_147_483_648]) == -2_147_483_648
-    assert smallest([39, 38]) == 38
-    assert smallest([-6, 23, 26, 30, -20, -16]) == -20
-    assert smallest([11, 13, 15, 17]) == 11
-    assert smallest([23, 28, 36, -19, 20]) == -19
-    assert smallest([0, 2_147_483_647, -2_147_483_648]) == -2_147_483_648
-    assert smallest([39, 38]) == 38
+    tests = [test_example, test_moved_further, test_nothing_moved, test_one_number, test_two_numbers,
+             test_smallest_comes_last, test_smallest_comes_second, test_two_in_order,
+             test_three_numbers, test_smallest_in_the_middle, test_negative_numbers,
+             test_biggest_and_smallest_numbers, test_random_1, test_random_2, test_random_3,
+             test_random_4, test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+             test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+             test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+             test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+             test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

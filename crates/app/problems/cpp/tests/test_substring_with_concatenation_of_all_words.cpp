@@ -221,18 +221,17 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<string> words = {"word", "good", "best", "word"};
-    assert(preon_test::sorted(find_all_words("wordgoodgoodgoodbestword", words)) == vector<int>{});
-    vector<string> words2 = {"a", "a", "a"};
-    assert(preon_test::sorted(find_all_words("baaaaaaaaaaac", words2)) == vector<int>{1, 2, 3, 4, 5, 6, 7, 8, 9});
-    vector<string> words3 = {"cd", "ab"};
-    assert(preon_test::sorted(find_all_words("xabcd", words3)) == vector<int>{1});
-    vector<string> words4 = {"bb", "bb"};
-    assert(preon_test::sorted(find_all_words("cbbbbbabbbbbbbbbc", words4)) == vector<int>{1, 2, 7, 8, 9, 10, 11, 12});
-    vector<string> words5 = {"ab", "cd"};
-    assert(preon_test::sorted(find_all_words("cdab", words5)) == vector<int>{0});
-    vector<string> words6 = {"word", "good", "best", "word"};
-    assert(preon_test::sorted(find_all_words("wordgoodgoodgoodbestword", words6)) == vector<int>{});
-    vector<string> words7 = {"a", "a", "a"};
-    assert(preon_test::sorted(find_all_words("baaaaaaaaaaac", words7)) == vector<int>{1, 2, 3, 4, 5, 6, 7, 8, 9});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_one_word_too_few, test_overlapping,
+                         test_the_same_word_twice, test_any_position, test_one_letter_words,
+                         test_text_too_short, test_after_a_repeated_word, test_only_one_word,
+                         test_all_of_the_text, test_three_equal_words, test_a_letter_in_between,
+                         test_once_instead_of_twice, test_in_a_longer_text, test_random_1,
+                         test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+                         test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+                         test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+                         test_random_22, test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

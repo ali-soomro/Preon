@@ -165,11 +165,13 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    assert(combinations("") == vector<string>{});
-    assert(preon_test::sorted(combinations("797")) == vector<string>{"pwp", "pwq", "pwr", "pws", "pxp", "pxq", "pxr", "pxs", "pyp", "pyq", "pyr", "pys", "pzp", "pzq", "pzr", "pzs", "qwp", "qwq", "qwr", "qws", "qxp", "qxq", "qxr", "qxs", "qyp", "qyq", "qyr", "qys", "qzp", "qzq", "qzr", "qzs", "rwp", "rwq", "rwr", "rws", "rxp", "rxq", "rxr", "rxs", "ryp", "ryq", "ryr", "rys", "rzp", "rzq", "rzr", "rzs", "swp", "swq", "swr", "sws", "sxp", "sxq", "sxr", "sxs", "syp", "syq", "syr", "sys", "szp", "szq", "szr", "szs"});
-    assert(preon_test::sorted(combinations("2")) == vector<string>{"a", "b", "c"});
-    assert(preon_test::sorted(combinations("97")) == vector<string>{"wp", "wq", "wr", "ws", "xp", "xq", "xr", "xs", "yp", "yq", "yr", "ys", "zp", "zq", "zr", "zs"});
-    assert(preon_test::sorted(combinations("8")) == vector<string>{"t", "u", "v"});
-    assert(combinations("") == vector<string>{});
-    assert(preon_test::sorted(combinations("797")) == vector<string>{"pwp", "pwq", "pwr", "pws", "pxp", "pxq", "pxr", "pxs", "pyp", "pyq", "pyr", "pys", "pzp", "pzq", "pzr", "pzs", "qwp", "qwq", "qwr", "qws", "qxp", "qxq", "qxr", "qxs", "qyp", "qyq", "qyr", "qys", "qzp", "qzq", "qzr", "qzs", "rwp", "rwq", "rwr", "rws", "rxp", "rxq", "rxr", "rxs", "ryp", "ryq", "ryr", "rys", "rzp", "rzq", "rzr", "rzs", "swp", "swq", "swr", "sws", "sxp", "sxq", "sxr", "sxs", "syp", "syq", "syr", "sys", "szp", "szq", "szr", "szs"});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_none, test_one_digit, test_four_letters,
+                         test_each_only_once, test_same_digit_twice, test_order_of_the_digits_matters,
+                         test_seven_has_four_letters, test_eight_has_three_letters, test_random_2,
+                         test_random_3, test_random_5, test_random_7, test_random_8, test_random_11,
+                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+                         test_random_24};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

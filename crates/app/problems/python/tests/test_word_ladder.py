@@ -161,10 +161,16 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert ladder("hit", "cog", ["hot", "dot", "dog", "lot", "log"]) == 0
-    assert ladder('cba', 'bcc', ['bcb', 'bcc', 'aac', 'bba', 'caa', 'bab', 'acc', 'aaa']) == 6
-    assert ladder("a", "c", ["a", "b", "c"]) == 2
-    assert ladder("hit", "cog", ["hot", "dot", "dog", "lot", "log", "cog"]) == 5
-    assert ladder("aa", "bb", ["ac", "cc", "cb", "ab", "bb"]) == 3
-    assert ladder("hit", "cog", ["hot", "dot", "dog", "lot", "log"]) == 0
-    assert ladder('cba', 'bcc', ['bcb', 'bcc', 'aac', 'bba', 'caa', 'bab', 'acc', 'aaa']) == 6
+    tests = [test_example, test_end_not_in_the_list, test_one_change, test_no_route,
+             test_shortest_not_first, test_places_matter, test_a_step_away_first,
+             test_begin_is_in_the_list_too, test_only_the_end_in_the_list, test_two_letters_at_once,
+             test_goes_round_in_circles, test_one_away_but_not_in_the_list, test_a_detour_is_needed,
+             test_two_routes_of_different_lengths, test_random_1, test_random_2, test_random_3,
+             test_random_4, test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+             test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+             test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+             test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+             test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

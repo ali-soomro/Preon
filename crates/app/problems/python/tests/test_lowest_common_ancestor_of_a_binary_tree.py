@@ -177,10 +177,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert common_value([1, 2, 3, 4, None, None, 5, 6, None, None, 7], 6, 7) == 1
-    assert common_value([29, 16, 14, 0, 7, 8, 27, 18, None, 9, 15, None, 2], 29, 2) == 29
-    assert common_value([1, 2, 3, 4], 4, 2) == 2
-    assert common_value([12, 9, 1, 4, 5, None, 10, 28, None, 18, None, None, 3, 13], 13, 28) == 28
-    assert common_value([1, None, 2, None, 3, None, 4], 4, 3) == 3
-    assert common_value([1, 2, 3, 4, None, None, 5, 6, None, None, 7], 6, 7) == 1
-    assert common_value([29, 16, 14, 0, 7, 8, 27, 18, None, 9, 15, None, 2], 29, 2) == 29
+    tests = [test_example, test_one_is_the_answer, test_deeper_down, test_two_nodes,
+             test_different_depths, test_with_a_zero, test_second_is_above_the_first, test_in_a_row,
+             test_far_apart, test_not_a_search_tree, test_random_1, test_random_2, test_random_3,
+             test_random_4, test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+             test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+             test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+             test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+             test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

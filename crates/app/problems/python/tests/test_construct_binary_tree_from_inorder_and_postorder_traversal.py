@@ -168,10 +168,13 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert level_order(build_tree([-1], [-1])) == [-1]
-    assert level_order(build_tree([6, 9, 0, 17, 24, 36, -14, -18, 4], [9, 6, 0, 24, 4, -18, -14, 36, 17])) == [17, 0, 36, 6, None, 24, -14, None, 9, None, None, None, -18, None, None, None, 4]
-    assert level_order(build_tree([2, 1], [2, 1])) == [1, 2]
-    assert level_order(build_tree([18, -16, 24, 0, -2, 39, 2, 16, -17], [18, 0, 24, -2, 39, -16, 16, -17, 2])) == [2, -16, -17, 18, 39, 16, None, None, None, -2, None, None, None, 24, None, None, 0]
-    assert level_order(build_tree([9, 7], [9, 7])) == [7, 9]
-    assert level_order(build_tree([-1], [-1])) == [-1]
-    assert level_order(build_tree([6, 9, 0, 17, 24, 36, -14, -18, 4], [9, 6, 0, 24, 4, -18, -14, 36, 17])) == [17, 0, 36, 6, None, 24, -14, None, 9, None, None, None, -18, None, None, None, 4]
+    tests = [test_example, test_one_node, test_only_left, test_only_right, test_more_on_the_left,
+             test_two_nodes_left, test_two_nodes_right, test_completely_full, test_left_and_then_right,
+             test_right_and_then_left, test_random_1, test_random_2, test_random_3, test_random_4,
+             test_random_5, test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+             test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+             test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+             test_random_21, test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

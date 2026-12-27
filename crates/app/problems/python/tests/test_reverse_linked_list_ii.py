@@ -163,10 +163,13 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert values(reverse_part(linked(5), 1, 1)) == [5]
-    assert values(reverse_part(linked(-7, 5, -16, 14, 17, 12, 15, -7, 1), 6, 9)) == [-7, 5, -16, 14, 17, 1, -7, 15, 12]
-    assert values(reverse_part(linked(3, 5), 1, 2)) == [5, 3]
-    assert values(reverse_part(linked(14, -4, 0, -15, 8, -13, -11, -14), 4, 8)) == [14, -4, 0, -14, -11, -13, 8, -15]
-    assert values(reverse_part(linked(19, 10), 1, 2)) == [10, 19]
-    assert values(reverse_part(linked(5), 1, 1)) == [5]
-    assert values(reverse_part(linked(-7, 5, -16, 14, 17, 12, 15, -7, 1), 6, 9)) == [-7, 5, -16, 14, 17, 1, -7, 15, 12]
+    tests = [test_example, test_all_of_it, test_from_the_start, test_to_the_end, test_one_node,
+             test_nothing_to_turn, test_two_nodes, test_only_the_last, test_neighbours_in_the_middle,
+             test_equal_values, test_random_1, test_random_2, test_random_3, test_random_4,
+             test_random_5, test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+             test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+             test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+             test_random_21, test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

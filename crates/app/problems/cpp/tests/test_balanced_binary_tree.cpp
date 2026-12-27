@@ -173,11 +173,17 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    assert(is_balanced(preon_test::tree({1, 2, 2, 3, 3, null, null, 4, 4})) == false);
-    assert(is_balanced(preon_test::tree({3, 9, 20, null, null, 15, 7})) == true);
-    assert(is_balanced(preon_test::tree({1, 2, 2, 3, null, null, 3, 4, null, null, 4})) == false);
-    assert(is_balanced(nullptr) == true);
-    assert(is_balanced(preon_test::tree({1, 2, 3, 4, 5, null, 6, 7, null, null, null, null, 8})) == false);
-    assert(is_balanced(preon_test::tree({1, 2, 2, 3, 3, null, null, 4, 4})) == false);
-    assert(is_balanced(preon_test::tree({3, 9, 20, null, null, 15, 7})) == true);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_too_deep_on_one_side, test_empty,
+                         test_only_wrong_further_down, test_one_node, test_problem_deep_on_the_right,
+                         test_problem_deep_on_the_left, test_ends_differ_by_two, test_two_nodes,
+                         test_three_in_a_row, test_three_in_a_row_on_the_right, test_full,
+                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
+                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+                         test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

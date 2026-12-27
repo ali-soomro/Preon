@@ -196,11 +196,15 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    assert(preon_test::merged({{-5, -2}}) == vector<int>{-5, -2});
-    assert(preon_test::merged({{-6, 0, 18, 25, 26}, {-14, 0, 17, 18, 25}, {0, 30}, {-13, 4, 13, 14, 16}, {-15, 9}}) == vector<int>{-15, -14, -13, -6, 0, 0, 0, 4, 9, 13, 14, 16, 17, 18, 18, 25, 25, 26, 30});
-    assert(preon_test::merged({{}, {1, 3}, {2}}) == vector<int>{1, 2, 3});
-    assert(preon_test::merged({{}, {5, 7, 10, 21}, {-10, -8, 5, 14}, {-13, -9, 5, 8, 25}, {20, 20}}) == vector<int>{-13, -10, -9, -8, 5, 5, 5, 7, 8, 10, 14, 20, 20, 21, 25});
-    assert(preon_test::merged({{4, 22, 30}}) == vector<int>{4, 22, 30});
-    assert(preon_test::merged({{-5, -2}}) == vector<int>{-5, -2});
-    assert(preon_test::merged({{-6, 0, 18, 25, 26}, {-14, 0, 17, 18, 25}, {0, 30}, {-13, 4, 13, 14, 16}, {-15, 9}}) == vector<int>{-15, -14, -13, -6, 0, 0, 0, 4, 9, 13, 14, 16, 17, 18, 18, 25, 25, 26, 30});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_all_equal, test_one_after_the_other, test_last_list_is_smallest,
+                         test_very_different_lengths, test_first_is_empty, test_last_is_empty,
+                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
+                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+                         test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

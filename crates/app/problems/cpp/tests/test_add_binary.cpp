@@ -170,11 +170,16 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    assert(add_binary("0", "0") == "0");
-    assert(add_binary(preon_test::repeated(string("1"), 300), "1") == preon_test::joined(string("1"), preon_test::repeated(string("0"), 300)));
-    assert(add_binary("1", "0") == "1");
-    assert(add_binary(preon_test::repeated(string("1"), 200), preon_test::repeated(string("1"), 200)) == preon_test::joined(preon_test::repeated(string("1"), 200), string("0")));
-    assert(add_binary("1", "1") == "10");
-    assert(add_binary("0", "0") == "0");
-    assert(add_binary(preon_test::repeated(string("1"), 300), "1") == preon_test::joined(string("1"), preon_test::repeated(string("0"), 300)));
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_carrying, test_zeros, test_different_lengths,
+                         test_one_and_one_and_one, test_one_is_much_longer, test_zero_and_something,
+                         test_one_and_one, test_nothing_to_carry, test_carrying_stops_halfway,
+                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
+                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+                         test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

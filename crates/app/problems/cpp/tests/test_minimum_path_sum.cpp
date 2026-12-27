@@ -211,18 +211,16 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<vector<int>> grid = {{0, 0}, {0, 0}};
-    assert(cheapest_path(grid) == 0);
-    vector<vector<int>> grid2 = vector<vector<int>>(20, preon_test::repeated(vector<int>{1}, 20));
-    assert(cheapest_path(grid2) == 39);
-    vector<vector<int>> grid3 = {{1, 9}, {1, 1}};
-    assert(cheapest_path(grid3) == 3);
-    vector<vector<int>> grid4 = {{2, 8, 8, 7}, {5, 6, 9, 7}};
-    assert(cheapest_path(grid4) == 29);
-    vector<vector<int>> grid5 = {{4}};
-    assert(cheapest_path(grid5) == 4);
-    vector<vector<int>> grid6 = {{0, 0}, {0, 0}};
-    assert(cheapest_path(grid6) == 0);
-    vector<vector<int>> grid7 = vector<vector<int>>(20, preon_test::repeated(vector<int>{1}, 20));
-    assert(cheapest_path(grid7) == 39);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_two_rows, test_one_number, test_one_row, test_one_column,
+                         test_the_smaller_step_isnt_best, test_big_grid, test_only_right_and_down,
+                         test_only_zeros, test_down_first, test_right_first, test_along_the_edge,
+                         test_the_ends_count, test_no_diagonal_steps, test_random_1, test_random_2,
+                         test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+                         test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+                         test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+                         test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+                         test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

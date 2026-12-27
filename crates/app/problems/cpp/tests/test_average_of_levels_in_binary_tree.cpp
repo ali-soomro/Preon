@@ -183,11 +183,17 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    assert(preon_test::rounded(averages(preon_test::tree({5}))) == vector<double>{5.0});
-    assert(preon_test::rounded(averages(preon_test::tree({-2, -1, null, 2, 17, null, null, null, 0, -3, -2, 12, null, null, 3, null, 3}))) == vector<double>{-2.0, -1.0, 9.5, 0.0, -2.5, 7.5, 3.0});
-    assert(preon_test::rounded(averages(preon_test::tree({0, -1, -2}))) == vector<double>{0.0, -1.5});
-    assert(preon_test::rounded(averages(preon_test::tree({-4, 12, null, 9, null, null, 7, 5, null, null, -2}))) == vector<double>{-4.0, 12.0, 9.0, 7.0, 5.0, -2.0});
-    assert(preon_test::rounded(averages(preon_test::tree({1, 0, 4}))) == vector<double>{1.0, 2.0});
-    assert(preon_test::rounded(averages(preon_test::tree({5}))) == vector<double>{5.0});
-    assert(preon_test::rounded(averages(preon_test::tree({-2, -1, null, 2, 17, null, null, null, 0, -3, -2, 12, null, null, 3, null, 3}))) == vector<double>{-2.0, -1.0, 9.5, 0.0, -2.5, 7.5, 3.0});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_lower_level_on_the_left, test_one_node,
+                         test_negative_numbers, test_one_per_level, test_three_on_a_level,
+                         test_with_a_zero, test_four_on_a_level, test_two_nodes, test_adds_up_to_zero,
+                         test_sum_is_too_big_for_an_int, test_between_two_negative_numbers,
+                         test_gap_doesnt_count, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

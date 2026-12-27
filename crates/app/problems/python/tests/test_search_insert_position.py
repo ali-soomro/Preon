@@ -215,10 +215,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert insert_position([1, 3, 5, 6], 0) == 0
-    assert insert_position([-39, -23, -11, 5, 9, 13, 15, 31, 33, 36], 36) == 9
-    assert insert_position([1, 3, 5, 6], 2) == 1
-    assert insert_position([-35, -29, -28, -16, -9, 0, 12, 15, 34], 23) == 8
-    assert insert_position([1, 3, 5, 6], 5) == 2
-    assert insert_position([1, 3, 5, 6], 0) == 0
-    assert insert_position([-39, -23, -11, 5, 9, 13, 15, 31, 33, 36], 36) == 9
+    tests = [test_example, test_in_between, test_at_the_end, test_at_the_start, test_one_number,
+             test_the_last, test_after_the_only_one, test_before_the_only_one,
+             test_just_before_the_last, test_biggest_number, test_random_1, test_random_2,
+             test_random_3, test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+             test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+             test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+             test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+             test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

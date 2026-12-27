@@ -149,10 +149,13 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert max_sum([-4]) == -4
-    assert max_sum([5, 4, -1, 7, 8]) == 23
-    assert max_sum([-3, -1, -2]) == -1
-    assert max_sum([8, 3, 5, 2, -8, -3, 4, -6, 1, 0]) == 18
-    assert max_sum([0, 0]) == 0
-    assert max_sum([-4]) == -4
-    assert max_sum([5, 4, -1, 7, 8]) == 23
+    tests = [test_example, test_one_number, test_all_of_them, test_only_negative, test_two_groups,
+             test_one_negative_number, test_only_zeros, test_through_a_small_dip, test_at_the_start,
+             test_zero_beats_negative, test_random_1, test_random_2, test_random_3, test_random_4,
+             test_random_5, test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+             test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+             test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+             test_random_21, test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

@@ -254,25 +254,18 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<int> gas = {2, 3, 4};
-    vector<int> cost = {3, 4, 3};
-    assert(start_station(gas, cost) == -1);
-    vector<int> gas2 = {9, 0, 3, 3, 7, 5, 9};
-    vector<int> cost2 = {5, 1, 5, 3, 8, 7, 4};
-    assert(start_station(gas2, cost2) == 6);
-    vector<int> gas3 = {5};
-    vector<int> cost3 = {4};
-    assert(start_station(gas3, cost3) == 0);
-    vector<int> gas4 = {6, 0, 6, 5, 9};
-    vector<int> cost4 = {8, 1, 7, 7, 1};
-    assert(start_station(gas4, cost4) == 4);
-    vector<int> gas5 = {1, 3};
-    vector<int> cost5 = {2, 2};
-    assert(start_station(gas5, cost5) == 1);
-    vector<int> gas6 = {2, 3, 4};
-    vector<int> cost6 = {3, 4, 3};
-    assert(start_station(gas6, cost6) == -1);
-    vector<int> gas7 = {9, 0, 3, 3, 7, 5, 9};
-    vector<int> cost7 = {5, 1, 5, 3, 8, 7, 4};
-    assert(start_station(gas7, cost7) == 6);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_not_enough, test_one_station, test_one_station_too_little,
+                         test_the_last, test_exactly_enough, test_not_where_you_gain_most,
+                         test_the_first_that_looks_good_isnt, test_two_stations,
+                         test_not_enough_anywhere, test_the_last_drive_is_too_long,
+                         test_nothing_at_the_others, test_in_the_middle,
+                         test_the_first_gain_isnt_enough, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

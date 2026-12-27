@@ -161,10 +161,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert largest([0, 0, 1]) == 1
-    assert largest([6, 12, 11, 9, 6, 11, 11, 9, 9, 5]) == 54
-    assert largest([2, 1, 2]) == 3
-    assert largest([2, 2, 4, 10, 10, 9, 9, 12]) == 45
-    assert largest([2, 4]) == 4
-    assert largest([0, 0, 1]) == 1
-    assert largest([6, 12, 11, 9, 6, 11, 11, 9, 9, 5]) == 54
+    tests = [test_example, test_two_bars, test_low_but_wide, test_one_bar, test_with_a_gap, test_rising,
+             test_low_in_the_middle, test_falling, test_all_equal, test_a_hill,
+             test_a_dip_in_the_middle, test_wide_across_a_dip, test_only_flat_ground, test_random_1,
+             test_random_2, test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+             test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+             test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+             test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+             test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

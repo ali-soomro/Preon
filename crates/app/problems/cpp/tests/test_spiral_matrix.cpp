@@ -195,18 +195,16 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<vector<int>> grid = {{7}};
-    assert(spiral(grid) == vector<int>{7});
-    vector<vector<int>> grid2 = {{-3, 5, 16, 29}, {30, -9, 10, -7}, {-6, 16, 5, -1}, {27, 27, 11, 26}};
-    assert(spiral(grid2) == vector<int>{-3, 5, 16, 29, -7, -1, 26, 11, 27, 27, -6, 30, -9, 10, 5, 16});
-    vector<vector<int>> grid3 = {{28}};
-    assert(spiral(grid3) == vector<int>{28});
-    vector<vector<int>> grid4 = {{23, -7, 16, 20}, {29, -5, -7, 18}, {12, -8, -7, 1}, {24, 26, 8, 26}};
-    assert(spiral(grid4) == vector<int>{23, -7, 16, 20, 18, 1, 26, 8, 26, 24, 12, 29, -5, -7, -7, -8});
-    vector<vector<int>> grid5 = {{20}};
-    assert(spiral(grid5) == vector<int>{20});
-    vector<vector<int>> grid6 = {{7}};
-    assert(spiral(grid6) == vector<int>{7});
-    vector<vector<int>> grid7 = {{-3, 5, 16, 29}, {30, -9, 10, -7}, {-6, 16, 5, -1}, {27, 27, 11, 26}};
-    assert(spiral(grid7) == vector<int>{-3, 5, 16, 29, -7, -1, 26, 11, 27, 27, -6, 30, -9, 10, 5, 16});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_wide, test_one_row, test_one_column, test_tall,
+                         test_one_cell, test_equal_numbers, test_four_by_four, test_two_by_two,
+                         test_two_rows, test_one_column_left_inside, test_one_row_left_inside,
+                         test_all_equal, test_random_1, test_random_2, test_random_3, test_random_4,
+                         test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+                         test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+                         test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

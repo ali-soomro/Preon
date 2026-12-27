@@ -229,10 +229,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert plain(positions([5, 7, 7, 8, 8, 10], 8)) == [3, 4]
-    assert plain(positions([0, 1, 2, 2, 4, 4, 5, 5, 5, 6, 6, 6], 4)) == [4, 5]
-    assert plain(positions([5, 7, 7, 8, 8, 10], 6)) == [-1, -1]
-    assert plain(positions([0, 1, 1, 1, 2, 3, 4, 4], 4)) == [6, 7]
-    assert plain(positions([1, 2, 3], 2)) == [1, 1]
-    assert plain(positions([5, 7, 7, 8, 8, 10], 8)) == [3, 4]
-    assert plain(positions([0, 1, 2, 2, 4, 4, 5, 5, 5, 6, 6, 6], 4)) == [4, 5]
+    tests = [test_example, test_not_there, test_empty_list, test_only_once, test_all_equal,
+             test_at_the_end, test_too_big, test_at_the_start, test_too_small, test_one_number,
+             test_one_other_number, test_negative_numbers, test_biggest_number, test_random_1,
+             test_random_2, test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+             test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+             test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+             test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+             test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

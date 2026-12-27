@@ -249,25 +249,15 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<int> preorder = {-1};
-    vector<int> inorder = {-1};
-    assert(preon_test::level_order(build(preorder, inorder)) == vector<optional<int>>{-1});
-    vector<int> preorder2 = {-10, 26, 24, 3, -20, 11, -12, 38, 5};
-    vector<int> inorder2 = {3, 24, 11, -20, -12, 26, -10, 5, 38};
-    assert(preon_test::level_order(build(preorder2, inorder2)) == vector<optional<int>>{-10, 26, 38, 24, null, 5, null, 3, -20, null, null, null, null, 11, -12});
-    vector<int> preorder3 = {1, 2};
-    vector<int> inorder3 = {2, 1};
-    assert(preon_test::level_order(build(preorder3, inorder3)) == vector<optional<int>>{1, 2});
-    vector<int> preorder4 = {34, -19, 37, 35, -20, -15, 13, 25, 1};
-    vector<int> inorder4 = {37, -15, -20, 13, 35, -19, 25, 34, 1};
-    assert(preon_test::level_order(build(preorder4, inorder4)) == vector<optional<int>>{34, -19, 1, 37, 25, null, null, null, 35, null, null, -20, null, -15, 13});
-    vector<int> preorder5 = {-7, 36};
-    vector<int> inorder5 = {36, -7};
-    assert(preon_test::level_order(build(preorder5, inorder5)) == vector<optional<int>>{-7, 36});
-    vector<int> preorder6 = {-1};
-    vector<int> inorder6 = {-1};
-    assert(preon_test::level_order(build(preorder6, inorder6)) == vector<optional<int>>{-1});
-    vector<int> preorder7 = {-10, 26, 24, 3, -20, 11, -12, 38, 5};
-    vector<int> inorder7 = {3, 24, 11, -20, -12, 26, -10, 5, 38};
-    assert(preon_test::level_order(build(preorder7, inorder7)) == vector<optional<int>>{-10, 26, 38, 24, null, 5, null, 3, -20, null, null, null, null, 11, -12});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_one_node, test_only_left, test_only_right, test_seven_nodes,
+                         test_three_nodes, test_one_on_the_left, test_one_on_the_right, test_zigzag,
+                         test_gap_on_the_left, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

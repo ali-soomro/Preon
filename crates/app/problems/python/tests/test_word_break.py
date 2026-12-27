@@ -60,6 +60,10 @@ def test_pieces_overlap():
     assert can_split("abc", ["ab", "bc"]) == False
 
 
+def test_the_first_text_with_a_shorter_word():
+    assert can_split("leetcode", ["leet", "cod"]) == False
+
+
 def test_same_word_again_and_again():
     assert can_split("abababab", ["ab"]) == True
 
@@ -165,10 +169,16 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert can_split("catsandog", ["cats", "dog", "sand", "and", "cat"]) == False
-    assert can_split("applepenapple", ["apple", "pen"]) == True
-    assert can_split("ab", ["a"]) == False
-    assert can_split("leetcode", ["leet", "code"]) == True
-    assert can_split("a" * 150 + "b", ["a", "aa", "aaa", "aaaa"]) == False
-    assert can_split("catsandog", ["cats", "dog", "sand", "and", "cat"]) == False
-    assert can_split("applepenapple", ["apple", "pen"]) == True
+    tests = [test_example, test_two_words, test_something_left_over, test_longest_first_is_wrong,
+             test_first_choice_is_wrong, test_not_quite, test_the_shortest_isnt_best,
+             test_rest_doesnt_join_up, test_one_word, test_word_is_longer_than_the_text,
+             test_only_the_start_fits, test_only_the_end_fits, test_pieces_overlap,
+             test_the_first_text_with_a_shorter_word, test_same_word_again_and_again, test_random_1,
+             test_random_2, test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+             test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+             test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+             test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+             test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

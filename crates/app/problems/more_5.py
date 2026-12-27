@@ -630,7 +630,23 @@ needs_arent_in_order: best_capital(2, 0, [9, 1, 4], [4, 0, 0]) == 13
 many_projects:
   vector<int> profits(400'000, 1), needs = range(0, 400'000);
   assert(best_capital(400'000, 0, profits, needs) == 400'000);
-""")
+""", wrong=["""
+priority_queue<int> ready;
+
+int best_capital(int k, int capital, vector<int>& profits, vector<int>& needs) {
+    vector<pair<int, int>> waiting;
+    for (int i = 0; i < needs.size(); i++) waiting.push_back({needs[i], profits[i]});
+    sort(waiting.begin(), waiting.end());
+    int next = 0;
+    while (k--) {
+        for (; next < waiting.size() && waiting[next].first <= capital; next++) ready.push(waiting[next].second);
+        if (ready.empty()) break;
+        capital += ready.top();
+        ready.pop();
+    }
+    return capital;
+}
+"""])
 
 def make(r):
     first, second = sorted(ints(r, -9, 12, 1, 5)), sorted(ints(r, -9, 12, 1, 5))

@@ -200,18 +200,18 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<vector<int>> board = {{1, -1, -1}, {1, 1, 1}, {-1, 1, 1}};
-    assert(fewest_rolls(board) == -1);
-    vector<vector<int>> board2 = {{-1, -1, -1, -1, -1}, {-1, 18, -1, -1, -1}, {-1, -1, -1, -1, -1}, {-1, -1, 1, -1, -1}, {-1, -1, -1, -1, -1}};
-    assert(fewest_rolls(board2) == 5);
-    vector<vector<int>> board3 = {{-1, -1}, {-1, 3}};
-    assert(fewest_rolls(board3) == 1);
-    vector<vector<int>> board4 = {{-1, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1}, {-1, 35, -1, -1, 13, -1}, {-1, -1, -1, -1, -1, -1}, {-1, 15, -1, -1, -1, -1}};
-    assert(fewest_rolls(board4) == 4);
-    vector<vector<int>> board5 = {{-1, -1, -1, -1}, {16, -1, -1, -1}, {-1, -1, -1, -1}, {-1, 9, -1, -1}};
-    assert(fewest_rolls(board5) == 2);
-    vector<vector<int>> board6 = {{1, -1, -1}, {1, 1, 1}, {-1, 1, 1}};
-    assert(fewest_rolls(board6) == -1);
-    vector<vector<int>> board7 = {{-1, -1, -1, -1, -1}, {-1, 18, -1, -1, -1}, {-1, -1, -1, -1, -1}, {-1, -1, 1, -1, -1}, {-1, -1, -1, -1, -1}};
-    assert(fewest_rolls(board7) == 5);
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_small_board, test_no_snakes_or_ladders,
+                         test_ladder_to_the_end, test_always_back_to_the_start,
+                         test_one_ladder_per_roll, test_second_row_goes_left, test_odd_number_of_rows,
+                         test_down_a_snake_is_quickest, test_two_by_two, test_three_by_three,
+                         test_ladder_just_too_far, test_over_a_wall_of_snakes, test_six_snakes_in_a_row,
+                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
+                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+                         test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

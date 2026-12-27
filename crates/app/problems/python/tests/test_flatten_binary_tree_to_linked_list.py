@@ -175,10 +175,14 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert after(tree(1, 2)) == [1, 2]
-    assert after(tree(6, 17, 16, 14, 5, None, None, 3, 16, None, 1, None, None, None, None, 18)) == [6, 17, 14, 3, 16, 5, 1, 18, 16]
-    assert after(tree(11, 8)) == [11, 8]
-    assert after(tree(5, 11, 13, 12, 0, None, 20, 12, None, None, None, None, 14)) == [5, 11, 12, 12, 0, 13, 20, 14]
-    assert after(tree(1, 2, None, 3)) == [1, 2, 3]
-    assert after(tree(1, 2)) == [1, 2]
-    assert after(tree(6, 17, 16, 14, 5, None, None, 3, 16, None, 1, None, None, None, None, 18)) == [6, 17, 14, 3, 16, 5, 1, 18, 16]
+    tests = [test_example, test_only_left, test_three_nodes, test_left_and_then_right,
+             test_left_goes_deep, test_empty_tree, test_two_nodes, test_completely_full,
+             test_left_only_further_down, test_left_of_the_right_side, test_equal_values, test_random_1,
+             test_random_2, test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+             test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+             test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+             test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+             test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

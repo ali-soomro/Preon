@@ -169,10 +169,15 @@ def test_random_25():
 
 
 def test_every_call_starts_fresh():
-    assert calculate('( 16 - 17 - ( 18 + 30 ) ) - ( - ( 0 ) - 13 + 25 ) ') == -61
-    assert calculate('- ( - 18-7 - 24 -1 )+6- 6+24') == 74
-    assert calculate('((23-30+18)-23-(-7+26-1)-5)') == -35
-    assert calculate('((-3)+(1+23-13)+(24+15))') == 47
-    assert calculate('11 - 13 - ( 27 ) - ( 1 + 29 - 26 ) ') == -33
-    assert calculate('( 16 - 17 - ( 18 + 30 ) ) - ( - ( 0 ) - 13 + 25 ) ') == -61
-    assert calculate('- ( - 18-7 - 24 -1 )+6- 6+24') == 74
+    tests = [test_example, test_spaces, test_minus_a_bracket, test_starts_with_minus, test_long_numbers,
+             test_nested_minus, test_only_a_number, test_plus_after_a_minus_bracket,
+             test_several_minuses, test_number_in_brackets, test_minus_inside_a_bracket,
+             test_two_brackets_after_a_minus, test_minus_a_minus_bracket, test_spaces_around_everything,
+             test_order_matters, test_zero, test_random_1, test_random_2, test_random_3, test_random_4,
+             test_random_5, test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+             test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+             test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+             test_random_21, test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

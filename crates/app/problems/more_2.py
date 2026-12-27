@@ -547,7 +547,32 @@ exactly_the_same: merge_accounts([["A", "a@x", "b@x"], ["A", "b@x", "a@x"]]) == 
 same_name_two_people: sorted(merge_accounts([["A", "2@x"], ["A", "1@x"]])) == [["A", "1@x"], ["A", "2@x"]]
 a_chain: merge_accounts([["A", "1@x", "2@x"], ["A", "2@x", "3@x"], ["A", "3@x", "4@x"], ["A", "4@x", "5@x"]]) == [["A", "1@x", "2@x", "3@x", "4@x", "5@x"]]
 name_looks_like_an_address: sorted(merge_accounts([["a@x", "b@x"], ["c", "a@x"]])) == [["a@x", "b@x"], ["c", "a@x"]]
-""")
+""", wrong=["""
+#include <set>
+unordered_map<string, string> parent, owner;
+
+string first_of(string email) {
+    return parent[email] == email ? email : parent[email] = first_of(parent[email]);
+}
+
+vector<vector<string>> merge_accounts(vector<vector<string>>& accounts) {
+    for (auto& account : accounts)
+        for (int j = 1; j < account.size(); j++) {
+            if (!parent.count(account[j])) parent[account[j]] = account[j];
+            owner[account[j]] = account[0];
+            parent[first_of(account[j])] = first_of(account[1]);
+        }
+    unordered_map<string, set<string>> emails;
+    for (auto& account : accounts)
+        for (int j = 1; j < account.size(); j++) emails[first_of(account[j])].insert(account[j]);
+    vector<vector<string>> answer;
+    for (auto& [first, group] : emails) {
+        answer.push_back({owner[first]});
+        answer.back().insert(answer.back().end(), group.begin(), group.end());
+    }
+    return answer;
+}
+"""])
 
 M("sort-colors", """
 void sort_colors(vector<int>& colors) {
@@ -600,8 +625,31 @@ word_is_longer_than_the_text: can_split("ab", ["abc"]) == False
 only_the_start_fits: can_split("catsx", ["cat", "cats", "s"]) == False
 only_the_end_fits: can_split("xcat", ["cat"]) == False
 pieces_overlap: can_split("abc", ["ab", "bc"]) == False
+the_first_text_with_a_shorter_word: can_split("leetcode", ["leet", "cod"]) == False
 same_word_again_and_again: can_split("abababab", ["ab"]) == True
-""")
+""", wrong=["""
+unordered_set<string> dict;
+
+bool can_split(string text, vector<string>& words) {
+    for (string& word : words) dict.insert(word);
+    vector<bool> fine(text.size() + 1);
+    fine[0] = true;
+    for (int end = 1; end <= text.size(); end++)
+        for (int start = 0; start < end; start++)
+            if (fine[start] && dict.count(text.substr(start, end - start))) fine[end] = true;
+    return fine[text.size()];
+}
+""", """
+unordered_map<string, bool> memo;
+
+bool can_split(string text, vector<string>& words) {
+    if (text.empty()) return true;
+    if (memo.count(text)) return memo[text];
+    for (string& word : words)
+        if (text.starts_with(word) && can_split(text.substr(word.size()), words)) return memo[text] = true;
+    return memo[text] = false;
+}
+"""])
 
 M("partition-equal-subset-sum", """
 bool can_partition(vector<int>& numbers) {
@@ -631,7 +679,23 @@ one_is_too_big: can_partition([20, 1, 2, 3]) == False
 a_number_only_counts_once: can_partition([1, 2, 5]) == False
 only_even_numbers: can_partition([2, 4, 4]) == False
 odd_count_of_equal_numbers: can_partition([4, 4, 4]) == False
-""")
+""", wrong=["""
+int memo[205][20005];
+
+bool go(vector<int>& numbers, int i, int left) {
+    if (left == 0) return true;
+    if (left < 0 || i == numbers.size()) return false;
+    int& known = memo[i][left];
+    if (!known) known = go(numbers, i + 1, left - numbers[i]) || go(numbers, i + 1, left) ? 1 : 2;
+    return known == 1;
+}
+
+bool can_partition(vector<int>& numbers) {
+    int total = 0;
+    for (int n : numbers) total += n;
+    return total % 2 == 0 && go(numbers, 0, total / 2);
+}
+"""])
 
 def make(r):
     number = r.choice([r.randint(0, 99), r.randint(0, 99_999), r.randint(2 ** 31 - 3, 2 ** 31 + 3), r.randint(10 ** 10, 10 ** 13)])

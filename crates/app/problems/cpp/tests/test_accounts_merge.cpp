@@ -189,18 +189,13 @@ void test_random_25() {
 }
 
 void test_every_call_starts_fresh() {
-    vector<vector<string>> accounts = {{"A", "1@x", "2@x"}, {"A", "3@x", "4@x"}, {"A", "2@x", "3@x"}};
-    assert(preon_test::sorted(merge_accounts(accounts)) == vector<vector<string>>{{"A", "1@x", "2@x", "3@x", "4@x"}});
-    vector<vector<string>> accounts2 = {{"Ann", "a3@x"}, {"Bob", "b2@x", "b6@x", "b7@x"}, {"Bob", "b4@x"}};
-    assert(preon_test::sorted(merge_accounts(accounts2)) == vector<vector<string>>{{"Ann", "a3@x"}, {"Bob", "b2@x", "b6@x", "b7@x"}, {"Bob", "b4@x"}});
-    vector<vector<string>> accounts3 = {{"A", "b@x", "a@x", "b@x"}};
-    assert(preon_test::sorted(merge_accounts(accounts3)) == vector<vector<string>>{{"A", "a@x", "b@x"}});
-    vector<vector<string>> accounts4 = {{"Ann", "a3@x"}, {"Bob", "b5@x"}, {"Ann", "a5@x"}};
-    assert(preon_test::sorted(merge_accounts(accounts4)) == vector<vector<string>>{{"Ann", "a3@x"}, {"Ann", "a5@x"}, {"Bob", "b5@x"}});
-    vector<vector<string>> accounts5 = {{"A", "1@x", "5@x"}, {"A", "2@x"}, {"A", "3@x"}, {"A", "1@x", "2@x", "3@x"}, {"A", "4@x", "5@x"}};
-    assert(merge_accounts(accounts5) == vector<vector<string>>{{"A", "1@x", "2@x", "3@x", "4@x", "5@x"}});
-    vector<vector<string>> accounts6 = {{"A", "1@x", "2@x"}, {"A", "3@x", "4@x"}, {"A", "2@x", "3@x"}};
-    assert(preon_test::sorted(merge_accounts(accounts6)) == vector<vector<string>>{{"A", "1@x", "2@x", "3@x", "4@x"}});
-    vector<vector<string>> accounts7 = {{"Ann", "a3@x"}, {"Bob", "b2@x", "b6@x", "b7@x"}, {"Bob", "b4@x"}};
-    assert(preon_test::sorted(merge_accounts(accounts7)) == vector<vector<string>>{{"Ann", "a3@x"}, {"Bob", "b2@x", "b6@x", "b7@x"}, {"Bob", "b4@x"}});
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_nothing_shared, test_by_way_of_another, test_same_address_twice,
+                         test_one_joins_several, test_one_account, test_exactly_the_same,
+                         test_same_name_two_people, test_a_chain, test_name_looks_like_an_address,
+                         test_random_4, test_random_6, test_random_7, test_random_8, test_random_9,
+                         test_random_18, test_random_20, test_random_21, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }
