@@ -383,42 +383,50 @@ impl Sync {
         let mut journal = Journal::read(&path);
         let first = journal.looked == 0;
         let now = (self.clock)();
-        // Your latest change to each setting that has a note: which one, the value, and when.
-        let notes = || -> BTreeMap<String, (u64, Value, u64)> {
-            let notes = NOTES.lock().unwrap();
-            let mine = notes.iter().filter(|note| note.folder == self.folder && note.made);
-            mine.map(|note| (note.key.clone(), (note.id, note.value.clone(), note.time))).collect()
+        // Your changes to each setting that have a note, in order: which one, the value, and when.
+        let notes = || -> BTreeMap<String, Vec<(u64, Value, u64)>> {
+            let mut found = BTreeMap::<_, Vec<_>>::new();
+            for note in NOTES.lock().unwrap().iter().filter(|note| note.folder == self.folder && note.made) {
+                found.entry(note.key.clone()).or_default().push((note.id, note.value.clone(), note.time));
+            }
+            found
         };
         let before = notes();
         let (local, missing) = store.read()?;
         // Reading can take long, and find what was only just changed.
         let read_at = (self.clock)();
-        let mut notes = notes();
+        let notes = notes();
         let keys: BTreeSet<String> = local.keys().chain(journal.values.keys()).chain(notes.keys()).cloned().collect();
         let mut changed = first;
+        // Up to which note of each setting this has looked.
+        let mut done = BTreeMap::new();
         for key in keys {
             let value = local.get(&key);
             if value.is_none() && is_missing(&key, &missing) {
                 continue;
             }
             let differs = journal.values.get(&key) != value;
-            // It came while the settings were being read, so the next look will find it.
-            let too_new = notes.get(&key).is_some_and(|(id, noted, _)| {
-                noted != value.unwrap_or(&Value::Null) && before.get(&key).is_none_or(|(known, ..)| known != id)
-            });
-            if too_new {
-                notes.remove(&key);
-            }
-            let made = match notes.get(&key) {
+            // What was found has to be the last change from before the reading, or a later one.
+            let mine = notes.get(&key).map_or(&[][..], Vec::as_slice);
+            let old = before.get(&key).map_or(0, Vec::len);
+            let since = &mine[old.saturating_sub(1).min(mine.len())..];
+            let found = since.iter().rev().find(|(_, noted, _)| noted == value.unwrap_or(&Value::Null));
+            let made = if let Some((id, _, time)) = found {
                 // Also if the setting is what it was before, because then you've changed it back.
-                Some((_, noted, time)) if noted == value.unwrap_or(&Value::Null) => Some(*time),
-                None if !differs || applied.get(&key) == Some(value.unwrap_or(&Value::Null)) => None,
-                // Changed in the file, perhaps after a change with a note. Not before the last
-                // look, and not in the future.
-                noted => {
-                    let after = noted.map_or(0, |(.., time)| *time).max(journal.looked);
-                    Some(store.changed_at(&key).map_or(read_at, millis).max(after).min(read_at))
-                }
+                done.insert(key.clone(), *id);
+                Some(*time)
+            } else {
+                // Perhaps changed in the file, after the changes that have a note.
+                let last = mine[..old.min(mine.len())].last();
+                done.extend(last.map(|(id, ..)| (key.clone(), *id)));
+                let theirs = applied.get(&key) == Some(value.unwrap_or(&Value::Null));
+                (last.is_some() || differs && !theirs).then(|| {
+                    // Not before the last look, and not in the future. The file's time can be that
+                    // of something else in it, but it was before your next change to this.
+                    let after = last.map_or(0, |(.., time)| *time).max(journal.looked);
+                    let next = mine.get(old).map_or(read_at, |(.., time)| *time);
+                    store.changed_at(&key).map_or(read_at, millis).max(after).min(next).min(read_at)
+                })
             };
             if let Some(made) = made {
                 let count = journal.times.get(&key).map_or(0, |last| last.count + 1);
@@ -437,7 +445,7 @@ impl Sync {
             written?;
         }
         // Those are in the journal now, and not before that has worked.
-        NOTES.lock().unwrap().retain(|note| note.folder != self.folder || !note.made || notes.get(&note.key).is_none_or(|(id, ..)| note.id > *id));
+        NOTES.lock().unwrap().retain(|note| note.folder != self.folder || !note.made || done.get(&note.key).is_none_or(|id| note.id > *id));
         Ok((local, missing, journal.times))
     }
 

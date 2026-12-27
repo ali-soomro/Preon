@@ -51,6 +51,8 @@ struct Machine {
     clock_wrong_by: i64,
     /// Something you do during the next sync.
     during: Option<(String, Value)>,
+    /// The same with notes, one after another.
+    changes_during: Vec<(String, Value)>,
     copies: Vec<String>,
     /// Applying stops after this many changes.
     fails_after: Option<usize>,
@@ -60,6 +62,7 @@ impl Store for Machine {
     fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
         let values = self.values.clone();
         if let Some((key, value)) = self.during.take() { self.set(&key, value); }
+        for (key, value) in std::mem::take(&mut self.changes_during) { self.change(&key, value); }
         Ok((values, vec![]))
     }
     fn changed_at(&self, key: &str) -> Option<SystemTime> {
@@ -90,7 +93,7 @@ impl Store for Shared<'_> {
 
 impl Machine {
     fn new(folder: &Path, name: &str) -> Self {
-        Machine { folder: folder.join(name), values: Values::new(), changed: BTreeMap::new(), files_have_times: true, clock_wrong_by: 0, during: None, copies: vec![], fails_after: None }
+        Machine { folder: folder.join(name), values: Values::new(), changed: BTreeMap::new(), files_have_times: true, clock_wrong_by: 0, during: None, changes_during: vec![], copies: vec![], fails_after: None }
     }
     fn engine(&self) -> Sync {
         CLOCK.set((CLOCK.get().0, self.clock_wrong_by));
@@ -282,6 +285,39 @@ fn a_change_during_a_slow_look_keeps_its_own_time() {
     for _ in 0..2 { a.sync(&remote).unwrap(); b.sync(&remote).unwrap(); }
     assert_eq!((a.get("size"), a.get("height")), (json!(20), json!(2)));
     assert_eq!(a.values, b.values);
+}
+
+/// It only takes one computer: what a slow look found is already old, and mustn't come back.
+#[test]
+fn a_slow_look_never_brings_an_old_value_back() {
+    for noted in [true, false] {
+        let folder = folder("old-value");
+        let remote = server(&folder);
+        let mut a = Machine::new(&folder, "a");
+        a.set("size", json!(14)); a.set("height", json!(1)); a.sync(&remote).unwrap();
+        // The first change comes before the look, with or without a note.
+        if noted { a.change("size", json!(16)); } else { a.set("size", json!(16)); }
+        struct Slow<'a>(&'a mut Machine, bool);
+        impl Store for Slow<'_> {
+            fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
+                let found = self.0.read();
+                if !std::mem::replace(&mut self.1, true) {
+                    self.0.change("size", json!(18));
+                    self.0.change("height", json!(2));
+                }
+                found
+            }
+            fn changed_at(&self, key: &str) -> Option<SystemTime> { self.0.changed_at(key) }
+            fn apply(&mut self, changes: &Values, before: &Values, noted: &dyn Fn(&str) -> bool) -> Result<(), Error> { self.0.apply(changes, before, noted) }
+        }
+        let engine = a.engine();
+        engine.run(&remote, &mut Slow(&mut a, false), &|| true).unwrap();
+        for _ in 0..2 { a.sync(&remote).unwrap(); }
+        assert_eq!((a.get("size"), a.get("height")), (json!(18), json!(2)), "{noted}");
+        let mut b = Machine::new(&folder, "b");
+        b.sync(&remote).unwrap();
+        assert_eq!(b.values, a.values);
+    }
 }
 
 #[test]
@@ -673,6 +709,14 @@ fn random_use_ends_with_the_latest_changes() {
                     let _ = machine.sync(&remote);
                     machine.fails_after = None;
                     if below(2) == 0 { machine.notice(); }
+                }
+                7 if below(2) == 0 => {
+                    for _ in 0..1 + below(3) {
+                        let (key, value) = (format!("k{}", below(4)), if below(5) == 0 { Value::Null } else { json!(below(3)) });
+                        machine.changes_during.push((key.clone(), value.clone()));
+                        latest.insert(key, value);
+                    }
+                    machine.sync(&remote).unwrap();
                 }
                 7 if changes => {
                     machine.during = Some((key.clone(), value.clone()));
