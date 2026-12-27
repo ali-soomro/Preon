@@ -1021,13 +1021,14 @@ fn backticks_are_typed_in_text(cx: &mut TestAppContext) {
     fs::write(&py, "").unwrap();
     fs::write(&cpp, "").unwrap();
     let (w, cx) = start(cx, &[&py]);
-    for (file, typed) in [(&py, "print(\"use `ls`\")"), (&py, "# é`"), (&cpp, "auto s = \"a`b\";"), (&cpp, "// é`")] {
+    let texts = [(&py, "print(\"use `ls`\")"), (&py, "# é`"), (&cpp, "auto s = \"a`b\";"), (&cpp, "// é`"), (&cpp, "/* é`")];
+    for ((file, typed), wait) in texts.into_iter().flat_map(|text| [(text, true), (text, false)]) {
         w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
         cx.run_until_parked();
         cx.simulate_keystrokes("cmd-a backspace");
         for c in typed.chars() {
-            if c == '`' {
-                // The colours follow a moment after typing.
+            // The colours follow a moment after typing, but not everyone waits for them.
+            if c == '`' && wait {
                 for _ in 0..8 { std::thread::sleep(Duration::from_millis(10)); cx.run_until_parked(); }
             }
             cx.simulate_input(&c.to_string());

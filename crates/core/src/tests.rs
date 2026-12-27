@@ -151,6 +151,11 @@ fn pasted_lines_end_like_the_others() {
     assert_eq!(pasted("a\r\nb\r\n", 3, "x\ny\n"), "a\r\nx\r\ny\r\nb\r\n");
     assert_eq!(pasted("a\nb\n", 2, "x\r\ny\r\n"), "a\nx\ny\nb\n");
     assert_eq!(pasted("", 0, "x\r\ny"), "x\r\ny", "as it is, if there's nothing to go by");
+    // At every cursor like the lines around that one.
+    let mut document = Document::new("a\nb\r\n");
+    document.set_selections(vec![Selection::cursor(1), Selection::cursor(3)]);
+    document.paste("x\r\ny\nz");
+    assert_eq!(text(&document), "ax\ny\nz\nbx\r\ny\r\nz\r\n");
 }
 
 #[test]
@@ -176,10 +181,11 @@ fn indentation_with_odd_text() {
 }
 
 #[test]
-fn knows_what_is_in_a_string() {
-    let inside = |text: &str, language| Document::new(text).is_in_string(text.len(), language);
-    for text in ["print(\"use ", "x = 'a", "\"\"\"a\nb ", "'a\\'"] { assert!(inside(text, Indent::Python), "{text}"); }
-    for text in ["print(\"use\"", "x = ", "# don't ", "\"\"\"a\nb\"\"\" "] { assert!(!inside(text, Indent::Python), "{text}"); }
+fn knows_what_is_in_a_string_or_comment() {
+    let inside = |text: &str, language| Document::new(text).is_in_text(text.len(), language);
+    for text in ["print(\"use ", "x = 'a", "\"\"\"a\nb ", "'a\\'", "# don't ", "x = 1 # é"] { assert!(inside(text, Indent::Python), "{text}"); }
+    for text in ["print(\"use\"", "x = ", "'#' ", "# a\nx = ", "\"\"\"a\nb\"\"\" "] { assert!(!inside(text, Indent::Python), "{text}"); }
+    assert!(inside("// é", Indent::Braces) && inside("/* a\n b", Indent::Braces) && !inside("/* a */ ", Indent::Braces) && !inside("a / b", Indent::Braces));
     assert!(inside("auto s = R\"(a\n", Indent::Braces) && !inside("int n = 1'0", Indent::Braces) && !inside("\"a", Indent::Keep));
 }
 

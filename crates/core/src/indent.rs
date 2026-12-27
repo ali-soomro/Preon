@@ -42,11 +42,13 @@ struct Line {
     last: Option<char>,
     /// Whether it ends in the middle of an ordinary string.
     in_string: bool,
+    /// Whether it ends in a comment that goes on to the end of the line.
+    in_comment: bool,
 }
 
 /// Reads a line that starts `within` something, which becomes what it ends in.
 fn read(line: &str, language: Indent, within: &mut Within) -> Line {
-    let mut found = Line { open: 0, closed: 0, last: None, in_string: false };
+    let mut found = Line { open: 0, closed: 0, last: None, in_string: false, in_comment: false };
     let (mut quote, mut next, mut before) = (None, 0, ' ');
     // Whether the word that's being read is a number, such as 0xFF.
     let mut number: Option<bool> = None;
@@ -105,8 +107,14 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
                     quote = Some(c);
                 }
             }
-            (None, '#') if language == Indent::Python => break,
-            (None, '/') if language == Indent::Braces && rest.starts_with("//") => break,
+            (None, '#') if language == Indent::Python => {
+                found.in_comment = true;
+                break;
+            }
+            (None, '/') if language == Indent::Braces && rest.starts_with("//") => {
+                found.in_comment = true;
+                break;
+            }
             (None, '/') if language == Indent::Braces && rest.starts_with("/*") => {
                 (*within, next) = (Within::Comment, at + 2);
                 continue;
@@ -159,13 +167,14 @@ impl Document {
         Some((top, found))
     }
 
-    /// Whether something typed here is part of a string, also if it isn't closed yet.
-    pub fn is_in_string(&self, at: usize, language: Indent) -> bool {
+    /// Whether something typed here is part of a string or a comment, also if that isn't closed
+    /// yet.
+    pub fn is_in_text(&self, at: usize, language: Indent) -> bool {
         let line = self.line_of(at);
         let Some((_, found)) = self.withins(line, line, language) else { return false };
         let mut within = found[found.len() - 1];
         let read = read(&self.slice(self.line_start(line)..at), language, &mut within);
-        read.in_string || matches!(within, Within::Quotes(_) | Within::Raw(..))
+        read.in_string || read.in_comment || within != Within::Code
     }
 
     /// Starts a new line with the indentation that the code asks for. `unit` is one step.

@@ -365,19 +365,20 @@ impl Document {
     /// Pastes. If there is one line per cursor, each cursor gets its own line. Lines end like
     /// the ones they're pasted into.
     pub fn paste(&mut self, text: &str) {
-        let mut text = text.to_string();
-        if self.line_count() > 1 {
-            text = text.replace("\r\n", "\n");
-            if self.line_ending(self.line_of(self.selections[0].range().start)) == "\r\n" {
-                text = text.replace('\n', "\r\n");
-            }
-        }
-        let text = text.as_str();
         let lines: Vec<&str> = text.lines().collect();
         if self.selections.len() > 1 && lines.len() == self.selections.len() {
             self.insert_each(|_, i| lines[i].to_string(), Kind::Other);
         } else {
-            self.insert_each(|_, _| text.to_string(), Kind::Other);
+            let unix = text.replace("\r\n", "\n");
+            let like = |document: &Self, i: usize| {
+                // Nothing to go by.
+                if document.line_count() == 1 {
+                    return text.to_string();
+                }
+                let ending = document.line_ending(document.line_of(document.selections[i].range().start));
+                if ending == "\n" { unix.clone() } else { unix.replace('\n', ending) }
+            };
+            self.insert_each(like, Kind::Other);
         }
     }
 

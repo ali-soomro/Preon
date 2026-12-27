@@ -768,7 +768,9 @@ impl Workspace {
                 let document = &self.tabs[index].document;
                 let there = |edit: &TextEdit| {
                     let (start, end) = (document.offset(edit.range.start), document.offset(edit.range.end));
-                    start <= end && document.slice(start..end).contains(&name)
+                    // The whole name, and not part of a longer one.
+                    let at = document.slice(start..end.max(start)).find(&name).map(|at| start + at);
+                    at.is_some_and(|at| document.slice(document.word_at(at)) == name)
                 };
                 if edits.iter().all(there) {
                     self.apply(index, edits);
@@ -1548,8 +1550,8 @@ impl Workspace {
         let after = if at < tab.document.len() { self.style_at(at) } else { None };
         let string = |style| matches!(style, Some(editor_syntax::Style::String | editor_syntax::Style::Escape));
         // Right after a comment still belongs to it. Right after a string doesn't.
-        let in_string = string(before) && string(after) || tab.document.is_in_string(at, self.indentation().0);
-        before != Some(editor_syntax::Style::Comment) && !in_string
+        let in_text = string(before) && string(after) || tab.document.is_in_text(at, self.indentation().0);
+        before != Some(editor_syntax::Style::Comment) && !in_text
     }
 
     /// Must follow every change to a document, so its language server stays in step.
@@ -1764,7 +1766,9 @@ impl Workspace {
     fn answered(&mut self, ask: Ask, value: serde_json::Value, window: &mut Window, cx: &mut Context<Self>) {
         match ask {
             Ask::Completion => {
-                let items = lsp::completions(&value);
+                let mut items = lsp::completions(&value);
+                // Ranges that run backwards can't be meant.
+                items.retain(|item| item.range.iter().chain(item.extra.iter().map(|edit| &edit.range)).all(|range| range.start <= range.end));
                 let document = &self.tab().document;
                 let cursor = document.selections()[0].head;
                 let replaces = items.iter().map(|item| {
@@ -1775,8 +1779,7 @@ impl Workspace {
                 let extra = items.iter().map(|item| {
                     let edits = item.extra.iter().map(|edit| {
                         let (start, end) = (document.offset(edit.range.start), document.offset(edit.range.end));
-                        // A backwards one stays as it is, so that it's noticed later.
-                        let after = start >= cursor && end >= start;
+                        let after = start >= cursor;
                         let range = if after { start - cursor..end - cursor } else { start..end };
                         (after, Edit { range, text: edit.text.clone() })
                     });
@@ -1931,7 +1934,10 @@ impl Workspace {
                 Edit { range: base + edit.range.start..base + edit.range.end, text: edit.text.clone() }
             })
             .collect();
-        let (from, length) = (main.range.start, main.text.len());
+        // Text before it may change too, such as an import that's added, and then it moves.
+        let earlier = edits.iter().filter(|edit| edit.range.end <= main.range.start);
+        let shift: isize = earlier.map(|edit| edit.text.len() as isize - edit.range.len() as isize).sum();
+        let end = main.range.start + main.text.len();
         edits.push(main);
         edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
         // Never apply only part of a completion.
@@ -1941,12 +1947,9 @@ impl Workspace {
             self.message = "That completion doesn't make sense here, so it was ignored".into();
             return;
         }
-        // Text after the cursor may be replaced too, so say where the cursor belongs.
-        let earlier = edits.iter().filter(|edit| edit.range.end <= from && edit.range.start < from);
-        let shift: isize = earlier.map(|edit| edit.text.len() as isize - edit.range.len() as isize).sum();
-        let cursor = (from + length).strict_add_signed(shift);
         document.edit(edits);
-        document.set_selections(vec![Selection::cursor(cursor)]);
+        // Text after the cursor may be replaced too, so say where the cursor belongs.
+        document.set_selections(vec![Selection::cursor(end.strict_add_signed(shift))]);
         self.tab_mut().reveal = true;
         self.changed(self.active);
     }
@@ -2472,7 +2475,7 @@ mod tests {
         let (workspace, cx) = with(cx, "aaaa f");
         workspace.update_in(cx, |w, window, cx| {
             let range = |from: usize, to: usize| json!({ "start": { "line": 0, "character": from }, "end": { "line": 0, "character": to } });
-            for others in [[(0, 5), (0, 5)], [(5, 3), (0, 0)], [(6, 2), (0, 0)], [(5, 6), (0, 0)]] {
+            for others in [[(0, 5), (0, 5)], [(5, 6), (0, 0)]] {
                 w.tab_mut().document.set_selections(vec![Selection::cursor(6)]);
                 let extra: Vec<_> = others.iter().map(|(from, to)| json!({ "range": range(*from, *to), "newText": "" })).collect();
                 w.answered(Ask::Completion, json!([{ "label": "foo", "textEdit": { "newText": "foo", "range": range(5, 6) }, "additionalTextEdits": extra }]), window, cx);
@@ -2480,6 +2483,27 @@ mod tests {
                 assert_eq!(w.text(), "aaaa f", "{others:?}");
                 assert!(w.message().contains("doesn't make sense"));
             }
+            // Backwards ones aren't even offered.
+            for (main, other) in [((6, 5), (0, 0)), ((5, 6), (5, 3)), ((5, 6), (6, 2))] {
+                let extra = json!([{ "range": range(other.0, other.1), "newText": "" }]);
+                w.answered(Ask::Completion, json!([{ "label": "foo", "textEdit": { "newText": "foo", "range": range(main.0, main.1) }, "additionalTextEdits": extra }]), window, cx);
+                assert!(w.popup.is_none(), "{main:?} {other:?}");
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn the_cursor_stays_after_a_completion_that_adds_an_import(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "Pat");
+        workspace.update_in(cx, |w, window, cx| {
+            w.tab_mut().document.set_selections(vec![Selection::cursor(3)]);
+            let range = |from: usize, to: usize| json!({ "start": { "line": 0, "character": from }, "end": { "line": 0, "character": to } });
+            let item = json!([{ "label": "Path", "textEdit": { "newText": "Path", "range": range(0, 3) },
+                "additionalTextEdits": [{ "range": range(0, 0), "newText": "from pathlib import Path\n\n" }] }]);
+            w.answered(Ask::Completion, item, window, cx);
+            w.accept_completion();
+            w.typed("(");
+            assert_eq!(w.text(), "from pathlib import Path\n\nPath(");
         });
     }
 
@@ -2487,9 +2511,10 @@ mod tests {
     fn a_rename_never_touches_text_that_changed(cx: &mut TestAppContext) {
         let folder = std::env::temp_dir().join(format!("editor-rename-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let files = ["a.h", "b.h"].map(|name| folder.canonicalize().unwrap().join(name));
+        let files = ["a.h", "b.h", "c.h"].map(|name| folder.canonicalize().unwrap().join(name));
         std::fs::write(&files[0], "int data;\n").unwrap();
         std::fs::write(&files[1], "int f;\n").unwrap();
+        std::fs::write(&files[2], "int ff;\n").unwrap();
         let (workspace, cx) = with(cx, "f();");
         cx.executor().allow_parking();
         workspace.update_in(cx, |w, window, cx| {
@@ -2500,8 +2525,8 @@ mod tests {
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| {
             let texts: Vec<_> = files.iter().map(|file| w.tabs.iter().find(|tab| tab.path.as_ref() == Some(file)).unwrap().text()).collect();
-            assert_eq!(texts, ["int data;\n", "int g;\n"]);
-            assert!(w.message().contains("a.h changed meanwhile"), "{}", w.message());
+            assert_eq!(texts, ["int data;\n", "int g;\n", "int ff;\n"]);
+            assert!(w.message().contains(".h changed meanwhile"), "{}", w.message());
         });
     }
 
