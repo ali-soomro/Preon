@@ -405,5 +405,13 @@ fn shows_what_led_to_a_failure() {
     let file = tests.join("test_solve.cpp");
     fs::write(&file, format!("#include \"../solve.cpp\"\n#include <cassert>\nvoid test_long() {{\n    solve(3);\n{}}}\n", "    assert(solve(0) == 1);\n".repeat(30))).unwrap();
     let (results, _) = run(&file);
-    assert_eq!((results[0].code.as_str(), results[0].place.clone()), ("solve(3);", Some((main, 3))), "{results:?}");
+    assert_eq!((results[0].code.as_str(), results[0].place.clone()), ("solve(3);", Some((main.clone(), 3))), "{results:?}");
+    // Through helpers in the file with the tests, for both kinds of crash.
+    for (helper, code) in [("solve(x)", "help(3);"), ("*(new int[1]{1} + 1 + x / 9)", "help(3);")] {
+        let fine = "    help(0);\n".replace("0", if helper.starts_with('s') { "0" } else { "-9" }).repeat(20);
+        fs::write(&file, format!("#include \"../solve.cpp\"\nint help(int x) {{\n    volatile int found = {helper};\n    return found;\n}}\nvoid test_long() {{\n{fine}    help(3);\n{fine}}}\n")).unwrap();
+        let (results, _) = run(&file);
+        let shown = &results[0].code;
+        assert!(shown.starts_with('…') && shown.ends_with(code), "{results:?}");
+    }
 }

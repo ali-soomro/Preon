@@ -550,15 +550,15 @@ impl Job {
     fn program_marked(&self, command: &mut Command, marker: &str) -> io::Result<()> {
         let name = self.file.file_name().unwrap_or_default().to_string_lossy().into_owned();
         // A program may be meant to run for a long time, so only you can stop it.
-        if let Some(result) = self.one(name, command, None, marker)? {
+        if let Some(result) = self.one(name, command, None, marker, None)? {
             self.report(result.0, None, None);
         }
         Ok(())
     }
 
-    /// Runs one process as one test. `None` if it was stopped. Also returns the line in this
-    /// file that led to a crash, if the memory checker listed it.
-    fn one(&self, name: String, command: &mut Command, limit: Option<Duration>, marker: &str) -> io::Result<Option<(TestResult, Option<usize>)>> {
+    /// Runs one process as one test. `None` if it was stopped. Also returns the line in
+    /// the test that led to a crash, if the memory checker listed it.
+    fn one(&self, name: String, command: &mut Command, limit: Option<Duration>, marker: &str, origin: Option<&Origin>) -> io::Result<Option<(TestResult, Option<usize>)>> {
         (self.send)(Event::Progress(name.clone()));
         let (started, mut output, mut problem) = (Instant::now(), String::new(), None);
         // Also apart, because lines from the two can arrive in any order.
@@ -587,9 +587,12 @@ impl Job {
             return Ok(Some((TestResult { name, status: Status::Passed, millis, message: String::new(), sides: None, place: None, code: String::new(), output }, None)));
         }
         let (message, place) = self.explain(&errors).or_else(|| self.explain(&output)).unwrap_or_else(|| (describe(status), None));
-        let at = mentions(&self.file).and_then(|place| {
+        let at = origin.and_then(|(file, (first, last))| {
+            let place = mentions(file)?;
             let calls = errors.lines().filter(|line| line.trim_start().starts_with('#'));
-            calls.filter_map(|line| place.captures(line)?[1].parse().ok()).next()
+            let mut lines = calls.filter_map(|line| place.captures(line)?[1].parse().ok());
+            // Not a helper in the same file.
+            lines.find(|line| (first..=last).contains(&line))
         });
         // The memory checker's own report says nothing more that's useful to read. What your
         // code printed does.
@@ -701,7 +704,7 @@ impl Job {
         }
         // One process per test, so a crash in one doesn't hide the others.
         for (name, origin) in found.names.into_iter().zip(origins) {
-            let result = self.one(name.clone(), self.command(&program).arg(&name), Some(self.tools.limit), &marker)?;
+            let result = self.one(name.clone(), self.command(&program).arg(&name), Some(self.tools.limit), &marker, Some(&origin))?;
             let Some(result) = result else { break };
             self.report(result.0, Some(origin), result.1);
         }
