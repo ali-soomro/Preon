@@ -552,6 +552,34 @@ fn setting_the_clock_back_hides_no_change() {
     }
 }
 
+#[test]
+fn setting_the_clock_back_during_a_sync_hides_no_change() {
+    let folder = folder("back-during");
+    let remote = server(&folder);
+    let mut a = Machine::new(&folder, "a");
+    a.set("size", json!(14)); a.sync(&remote).unwrap();
+    a.clock_wrong_by = 3_600_000;
+    a.set("size", json!(16)); a.notice();
+    let shared = std::cell::RefCell::new(a);
+    let calls = Cell::new(0);
+    let engine = shared.borrow().engine();
+    engine.run(&remote, &mut Shared(&shared), &|| {
+        calls.set(calls.get() + 1);
+        if calls.get() == 2 {
+            let mut a = shared.borrow_mut();
+            a.clock_wrong_by = 0;
+            a.set("size", json!(18)); a.notice();
+        }
+        true
+    }).unwrap();
+    let mut a = shared.into_inner();
+    for _ in 0..2 { a.sync(&remote).unwrap(); }
+    assert_eq!(a.get("size"), json!(18));
+    let mut b = Machine::new(&folder, "b");
+    b.sync(&remote).unwrap();
+    assert_eq!(b.get("size"), json!(18));
+}
+
 /// Without notes, as if you've edited the file yourself.
 #[test]
 fn a_value_that_couldnt_arrive_can_be_yours_later() {

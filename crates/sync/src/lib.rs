@@ -661,8 +661,12 @@ impl Sync {
         memory.seen = seen;
         memory.arriving.clear();
         memory.arriving_times.clear();
-        // Each has now arrived, or something newer won.
-        memory.pending.clear();
+        // Each has now arrived, or something newer won. Your next change comes after your last one,
+        // whatever the clock says by then.
+        for (key, record) in std::mem::take(&mut memory.pending) {
+            let time = memory.times.entry(key).or_default();
+            *time = (*time).max(record.time);
+        }
         memory.write(&self.memory_file())?;
         Ok(report)
     }
