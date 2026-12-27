@@ -429,14 +429,14 @@ impl Sync {
                 None => drop(journal.values.remove(&key)),
             }
         }
-        // Those are in the journal now.
-        NOTES.lock().unwrap().retain(|note| note.folder != self.folder || !note.made || notes.get(&note.key).is_none_or(|(id, ..)| note.id > *id));
         journal.looked = now;
         let written = journal.write(&path);
         // Otherwise there's nothing to lose.
         if changed {
             written?;
         }
+        // Those are in the journal now, and not before that has worked.
+        NOTES.lock().unwrap().retain(|note| note.folder != self.folder || !note.made || notes.get(&note.key).is_none_or(|(id, ..)| note.id > *id));
         Ok((local, missing, journal.times))
     }
 

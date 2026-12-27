@@ -380,6 +380,24 @@ fn a_change_after_half_a_sync_is_yours() {
     assert_eq!((a.get("size"), b.get("size"), a.get("z")), (json!(20), json!(20), json!(2)));
 }
 
+#[test]
+fn a_change_is_remembered_until_its_written_down() {
+    let folder = folder("journal");
+    let remote = server(&folder);
+    let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+    a.set("size", json!(14)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    b.set("size", json!(20)); b.sync(&remote).unwrap();
+    let mode = |mode: u32| std::fs::set_permissions(folder.join("a"), std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    mode(0o555);
+    for size in [16, 14] {
+        a.change("size", json!(size));
+        assert!(a.engine().notice(&mut a).is_err());
+    }
+    mode(0o755);
+    a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    assert_eq!((a.get("size"), b.get("size")), (json!(14), json!(14)));
+}
+
 /// Without notes, as if you've edited the file yourself.
 #[test]
 fn a_value_that_couldnt_arrive_can_be_yours_later() {

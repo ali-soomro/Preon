@@ -93,6 +93,7 @@ const TEMPLATE: &str = r#"// Your keybindings. They're added to the defaults and
 //
 // Add "when": "find" for a shortcut that only counts while typing in the find box.
 // Modifiers: cmd, ctrl, alt, shift. Sublime's "super+shift+d" style works too.
+// If one with shift does nothing on your keyboard, record it under Keyboard Shortcuts instead.
 [
 ]
 "#;
@@ -209,7 +210,8 @@ fn capital(key: &str) -> Option<String> {
 /// The one way to write a shortcut, so that two spellings of it can be compared.
 fn canonical(keys: &str) -> Option<String> {
     const MAC: gpui::OperatingSystem = gpui::OperatingSystem::Mac;
-    // Keyboards report shift with a symbol as the other symbol on that key.
+    // Keyboards report shift with a symbol as the other symbol on that key. Which one that is
+    // depends on the layout. These are for the US one. Recording a shortcut works with any.
     const SHIFTED: &str = "`~1!2@3#4$5%6^7&8*9(0)-_=+[{]}\\|;:'\",<.>/?";
     let one = |key: &str| {
         let mut key = gpui::Keystroke::parse_with_os(key, MAC).ok()?;
