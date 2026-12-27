@@ -328,6 +328,29 @@ void test_null() { int x = 1; int* p = &x; assert(p == NULL); }
     assert_eq!(results[3].sides.as_ref().unwrap().1, "nullptr");
 }
 
+#[test]
+fn cpp_tests_after_a_condition_are_run() {
+    let branches = "int sum(int n) {\n    int s = 0;\n#ifdef FAST\n    for (int i = 0; i <= n; i += 1) {\n#else\n    for (int i = n; i >= 0; i--) {\n#endif\n        s += i;\n    }\n    return s;\n}\n";
+    let file = write("branches.cpp", &format!("\u{feff}void testFirst() {{}}\n#include <cassert>\n{branches}{}", r#"
+void test_a() { assert(sum(3) == 7); }
+void test_b() noexcept(true) { assert(sum(3) == 6); }
+__attribute__((noinline)) void testC() { assert(sum(3) == 7); }
+namespace __attribute__((visibility("hidden"))) q { void test_d() { assert(sum(3) == 7); } }
+namespace a::inline b { [[gnu::noinline]] void test_e() __attribute__((aligned(8))) { assert(sum(3) == 7); } }
+extern "C" void test_f() { assert(sum(3) == 7); }
+"#));
+    let (results, note) = run(&file);
+    let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
+    let failed = Status::Failed;
+    assert_eq!(status, [("testFirst", Status::Passed), ("test_a", failed), ("test_b", Status::Passed), ("testC", failed), ("q::test_d", failed), ("a::b::test_e", failed), ("test_f", failed)], "{results:#?}");
+    assert_eq!((note.as_str(), get(&results, "test_a").code.as_str()), ("", "void test_a() { assert(sum(3) == 7); }"));
+    // What can't be followed is mentioned at least.
+    let (results, _) = run(&write("unclear.cpp", "#define BEGIN {\nvoid test_a() {}\nvoid other() BEGIN }\nnamespace x BEGIN }\nvoid half() {\n#ifdef A\n    if (1) {\n#endif\n#ifndef A\n    if (2) {\n#endif\n    }\n}\nvoid test_b() {}\n"));
+    let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
+    assert_eq!(status, [("test_a", Status::Passed), ("test_b", Status::Skipped)], "{results:#?}");
+    assert!(results[1].message.contains("don't match up"), "{results:#?}");
+}
+
 /// Tests in a folder of their own, for a file next to that folder.
 #[test]
 fn tests_apart_from_the_answer() {
