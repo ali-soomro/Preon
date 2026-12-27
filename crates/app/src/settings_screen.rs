@@ -38,7 +38,7 @@ const FONTS: &[&str] = &[
 
 #[derive(Default)]
 pub(crate) struct SyncStatus {
-    pub(crate) remote: Option<Remote>,
+    remote: Option<Remote>,
     running: bool,
     /// Tells apart the answer for this repository from one for an earlier choice.
     number: u64,
@@ -203,11 +203,13 @@ impl Workspace {
         if self.tabs.iter().any(|tab| tab.path.as_ref() == Some(&file) && (tab.document.is_modified() || tab.saving.is_some())) {
             return Err("That settings file is open with unsaved changes. Save or close it first.".into());
         }
-        let synced = self.sync.remote.is_some() && layer == Layer::Everywhere;
-        if synced {
-            engine().note(&setting_key(name), SystemTime::now());
-        }
+        let synced = self.is_synced() && layer == Layer::Everywhere;
+        // Before the change, so that a sync can't see that without this.
+        let note = synced.then(|| engine().note(&setting_key(name), value.clone().unwrap_or_default(), SystemTime::now()));
         look::change(name, value.as_ref(), layer)?;
+        if let Some(note) = note {
+            note.made();
+        }
         // At once, so that what comes next starts from it. The rest is up to `watch_config`.
         self.config_version += 1;
         self.apply_look(look::read(), cx);
@@ -287,7 +289,7 @@ impl Workspace {
                 let now = cx.background_spawn(async move { stamps() }).await;
                 let mut config = None;
                 if now != last {
-                    let Ok((version, tabs, synced)) = this.update(cx, |this, _| (this.config_version, this.saved_tabs(), this.sync.remote.is_some())) else { break };
+                    let Ok((version, tabs, synced)) = this.update(cx, |this, _| (this.config_version, this.saved_tabs(), this.is_synced())) else { break };
                     let reading = cx.background_spawn(async move {
                         if synced {
                             notice();
@@ -330,6 +332,11 @@ impl Workspace {
     }
 
     // ---- Sync ----
+
+    /// Whether changes to the settings matter to a sync, also to the very first one.
+    pub(crate) fn is_synced(&self) -> bool {
+        self.sync.remote.is_some() || self.sync.running
+    }
 
     pub(crate) fn start_sync(&mut self) {
         self.sync.remote = saved_remote();

@@ -230,7 +230,7 @@ impl Workspace {
         }
         // One at a time, because each change starts from what the last one wrote.
         self.changing_shortcut = true;
-        let synced = self.sync.remote.is_some();
+        let synced = self.is_synced();
         let saving = cx.background_spawn(async move {
             let saved = keymap::save_change(&change);
             if synced && saved.is_ok() {

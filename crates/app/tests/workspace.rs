@@ -614,6 +614,18 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     wait("the sync after the settings screen", &w, cx, |w| !w.is_syncing());
     assert_eq!(font_size(), 25);
 
+    // A change that couldn't be saved isn't one.
+    values.0.insert("settings/font_size".into(), json!(41));
+    other.run(&remote, &mut values, &|| true).unwrap();
+    let settings_file = config().join("settings.json");
+    let mode = |mode: u32| fs::set_permissions(&settings_file, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    mode(0o444);
+    w.update(cx, |w, cx| w.set_shared_setting("font_size", json!(18), cx)).unwrap_err();
+    mode(0o644);
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the sync after a failed change", &w, cx, |w| !w.is_syncing());
+    assert_eq!(font_size(), 41);
+
     // A mistake in a file pauses sync, and removes nothing anywhere.
     fs::write(config().join("settings.json"), "{ \"font_size\": 20, oops").unwrap();
     w.update(cx, |w, cx| w.sync_now(cx));
@@ -625,7 +637,7 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     w.update(cx, |w, cx| w.sync_now(cx));
     wait("the restoring sync", &w, cx, |w| !w.is_syncing());
     let (values, _) = SettingsFolder.read().unwrap();
-    assert_eq!((&values["settings/font_size"], &values["settings/theme"], &values["keys/mac//cmd-d"]), (&json!(25), &json!("Sea"), &json!(false)));
+    assert_eq!((&values["settings/font_size"], &values["settings/theme"], &values["keys/mac//cmd-d"]), (&json!(41), &json!("Sea"), &json!(false)));
     assert!(values["themes/sea"].as_str().unwrap().contains("#001122"));
     assert!(!config().join("themes/Evil.json").exists() && !config().join("themes/Odd.json").exists());
     // Not being able to look in the folder must not look like having no themes.

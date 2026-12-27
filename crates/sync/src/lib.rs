@@ -13,7 +13,7 @@ use std::{
     fmt, fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, atomic::{AtomicU64, Ordering}},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -165,8 +165,34 @@ struct Journal {
     looked: u64,
 }
 
-/// Changes that aren't in a journal yet: its folder, the setting, and when.
-static NOTES: Mutex<Vec<(PathBuf, String, u64)>> = Mutex::new(vec![]);
+/// A change of yours that isn't in a journal yet.
+struct Note {
+    id: u64,
+    /// Where the journal is.
+    folder: PathBuf,
+    key: String,
+    value: Value,
+    time: u64,
+    /// Whether it's in the file by now.
+    made: bool,
+}
+
+static NOTES: Mutex<Vec<Note>> = Mutex::new(vec![]);
+
+/// A change that you're about to make. Forgotten again unless it's `made`.
+pub struct Change(u64);
+
+impl Change {
+    pub fn made(self) {
+        NOTES.lock().unwrap().iter_mut().filter(|note| note.id == self.0).for_each(|note| note.made = true);
+    }
+}
+
+impl Drop for Change {
+    fn drop(&mut self) {
+        NOTES.lock().unwrap().retain(|note| note.id != self.0 || note.made);
+    }
+}
 
 impl Journal {
     fn write(&self, path: &Path) -> Result<(), Error> {
@@ -311,12 +337,19 @@ impl Sync {
         self.write_down(&self.journal_turn()?, store, &Values::new()).map(drop)
     }
 
-    /// Remembers that you changed this setting at this time. Call it before the change, so that
-    /// nobody can see that without this. It never waits, so it can be used
+    /// Remembers that you're changing this setting at this time. It never waits, so it can be used
     /// for changes that follow each other faster than the settings can be read. The next look
     /// writes it down.
-    pub fn note(&self, key: &str, time: SystemTime) {
-        NOTES.lock().unwrap().push((self.folder.clone(), key.to_string(), millis(time)));
+    pub fn note(&self, key: &str, value: Value, time: SystemTime) -> Change {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        NOTES.lock().unwrap().push(Note { id, folder: self.folder.clone(), key: key.to_string(), value, time: millis(time), made: false });
+        Change(id)
+    }
+
+    /// Whether you're changing this setting right now, or have since the last look.
+    fn is_noted(&self, key: &str) -> bool {
+        NOTES.lock().unwrap().iter().any(|note| note.folder == self.folder && note.key == key)
     }
 
     /// Only one at a time can look at the settings and write in the journal.
@@ -331,36 +364,53 @@ impl Sync {
         let mut journal = Journal::read(&path);
         let first = journal.looked == 0;
         let now = (self.clock)();
+        // Your latest change to each setting that has a note: which one, the value, and when.
+        let notes = || -> BTreeMap<String, (u64, Value, u64)> {
+            let notes = NOTES.lock().unwrap();
+            let mine = notes.iter().filter(|note| note.folder == self.folder && note.made);
+            mine.map(|note| (note.key.clone(), (note.id, note.value.clone(), note.time))).collect()
+        };
+        let before = notes();
         let (local, missing) = store.read()?;
-        let keys: BTreeSet<String> = local.keys().chain(journal.values.keys()).cloned().collect();
+        let mut notes = notes();
+        let keys: BTreeSet<String> = local.keys().chain(journal.values.keys()).chain(notes.keys()).cloned().collect();
         let mut changed = first;
         for key in keys {
             let value = local.get(&key);
-            if journal.values.get(&key) == value || (value.is_none() && is_missing(&key, &missing)) {
+            if value.is_none() && is_missing(&key, &missing) {
                 continue;
             }
-            // Not before the last look, and not in the future.
-            if applied.get(&key) != Some(value.unwrap_or(&Value::Null)) {
-                let time = store.changed_at(&key).map_or(now, millis).max(journal.looked).min(now);
-                journal.times.insert(key.clone(), time);
+            let differs = journal.values.get(&key) != value;
+            // It came while the settings were being read, so the next look will find it.
+            let too_new = notes.get(&key).is_some_and(|(id, noted, _)| {
+                noted != value.unwrap_or(&Value::Null) && before.get(&key).is_none_or(|(known, ..)| known != id)
+            });
+            if too_new {
+                notes.remove(&key);
             }
+            let made = match notes.get(&key) {
+                // Also if the setting is what it was before, because then you've changed it back.
+                Some((_, noted, time)) if noted == value.unwrap_or(&Value::Null) => Some(*time),
+                None if !differs || applied.get(&key) == Some(value.unwrap_or(&Value::Null)) => None,
+                // Changed in the file, perhaps after a change with a note. Not before the last
+                // look, and not in the future.
+                noted => {
+                    let after = noted.map_or(0, |(.., time)| *time).max(journal.looked);
+                    Some(store.changed_at(&key).map_or(now, millis).max(after).min(now))
+                }
+            };
+            if let Some(made) = made {
+                let last = journal.times.entry(key.clone()).or_default();
+                *last = (*last).max(made);
+            }
+            changed |= differs || made.is_some();
             match value {
                 Some(value) => drop(journal.values.insert(key, value.clone())),
                 None => drop(journal.values.remove(&key)),
             }
-            changed = true;
         }
-        // After reading, so that nothing that's older than what was read is missed. It counts
-        // even if the setting is what it was before, because then you've changed it back.
-        NOTES.lock().unwrap().retain(|(folder, key, time)| {
-            let mine = *folder == self.folder;
-            if mine {
-                let last = journal.times.entry(key.clone()).or_default();
-                *last = (*last).max(*time);
-                changed = true;
-            }
-            !mine
-        });
+        // Those are in the journal now.
+        NOTES.lock().unwrap().retain(|note| note.folder != self.folder || !note.made || notes.get(&note.key).is_none_or(|(id, ..)| note.id > *id));
         journal.looked = now;
         let written = journal.write(&path);
         // Otherwise there's nothing to lose.
@@ -537,11 +587,11 @@ impl Sync {
             // one of these. That stays, also if you've changed it back, and is sent next time.
             let turn = self.journal_turn()?;
             let (_, _, now) = self.write_down(&turn, store, &Values::new())?;
-            incoming.retain(|key, _| now.get(key) == changed.get(key));
+            incoming.retain(|key, _| now.get(key) == changed.get(key) && !self.is_noted(key));
             memory.arriving = incoming.clone();
             memory.arriving_times = incoming.keys().map(|key| (key.clone(), latest_times[key])).collect();
             memory.write(&self.memory_file())?;
-            let noted = |name: &str| NOTES.lock().unwrap().iter().any(|(folder, key, _)| *folder == self.folder && key == name);
+            let noted = |key: &str| self.is_noted(key);
             store.apply(&incoming, &local, &noted)?;
             after = self.write_down(&turn, store, &incoming)?.0;
         }

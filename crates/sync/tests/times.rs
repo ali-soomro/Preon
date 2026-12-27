@@ -77,6 +77,14 @@ impl Store for Machine {
     }
 }
 
+/// A machine that can be used while it syncs.
+struct Shared<'a>(&'a std::cell::RefCell<Machine>);
+impl Store for Shared<'_> {
+    fn read(&mut self) -> Result<(Values, Vec<String>), Error> { self.0.borrow_mut().read() }
+    fn changed_at(&self, key: &str) -> Option<SystemTime> { self.0.borrow().changed_at(key) }
+    fn apply(&mut self, changes: &Values, before: &Values, noted: &dyn Fn(&str) -> bool) -> Result<(), Error> { self.0.borrow_mut().apply(changes, before, noted) }
+}
+
 impl Machine {
     fn new(folder: &Path, name: &str) -> Self {
         Machine { folder: folder.join(name), values: Values::new(), changed: BTreeMap::new(), files_have_times: true, clock_wrong_by: 0, during: None, copies: vec![] }
@@ -94,6 +102,14 @@ impl Machine {
         wait();
         if value.is_null() { self.values.remove(key); } else { self.values.insert(key.into(), value); }
         self.changed.insert(key.into(), CLOCK.get().0.strict_add_signed(self.clock_wrong_by));
+    }
+    /// As on the settings screen: with a note, but nobody looks at the settings yet.
+    fn change(&mut self, key: &str, value: Value) {
+        let note = self.engine().note(key, value.clone(), UNIX_EPOCH + Duration::from_millis(CLOCK.get().0 + 10));
+        self.set(key, value);
+        // All settings are in the same file.
+        for time in self.changed.values_mut() { *time = CLOCK.get().0; }
+        note.made();
     }
     fn get(&self, key: &str) -> Value { self.values.get(key).cloned().unwrap_or_default() }
     /// Makes this look like what versions before this one left behind.
@@ -190,8 +206,7 @@ fn changes_can_be_noted_faster_than_they_can_be_read() {
     b.set("size", json!(20)); b.set("gone", json!(2)); b.sync(&remote).unwrap();
     // Nobody looks in between.
     for (key, value) in [("size", json!(16)), ("size", json!(14)), ("gone", json!(3)), ("gone", Value::Null)] {
-        a.set(key, value);
-        a.engine().note(key, UNIX_EPOCH + Duration::from_millis(CLOCK.get().0));
+        a.change(key, value);
     }
     a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
     assert_eq!((&a.values, &b.values), (&Values::from([("size".into(), json!(14))]), &a.values));
@@ -211,8 +226,7 @@ fn changes_at_the_last_moment_are_kept() {
     impl Slow {
         fn change(&mut self) {
             for size in [15, 14] {
-                self.0.engine().note("size", UNIX_EPOCH + Duration::from_millis(CLOCK.get().0 + 10));
-                self.0.set("size", json!(size));
+                self.0.change("size", json!(size));
             }
         }
     }
@@ -238,6 +252,72 @@ fn changes_at_the_last_moment_are_kept() {
     }
 }
 
+/// A look can take long, for example at a theme. What it says about a setting can be old by then.
+#[test]
+fn a_change_during_a_slow_look_keeps_its_own_time() {
+    let folder = folder("stalled");
+    let remote = server(&folder);
+    let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+    a.set("size", json!(14)); a.set("height", json!(1)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    struct Slow<'a>(&'a mut Machine, Option<Box<dyn FnOnce(&mut Machine) + 'a>>);
+    impl Store for Slow<'_> {
+        fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
+            let found = self.0.read();
+            if let Some(meanwhile) = self.1.take() { meanwhile(self.0); }
+            found
+        }
+        fn changed_at(&self, key: &str) -> Option<SystemTime> { self.0.changed_at(key) }
+        fn apply(&mut self, changes: &Values, before: &Values, noted: &dyn Fn(&str) -> bool) -> Result<(), Error> { self.0.apply(changes, before, noted) }
+    }
+    let engine = a.engine();
+    let meanwhile = Box::new(|a: &mut Machine| {
+        a.change("size", json!(16));
+        b.set("size", json!(20)); b.sync(&remote).unwrap();
+        a.change("height", json!(2));
+    });
+    engine.run(&remote, &mut Slow(&mut a, Some(meanwhile)), &|| true).unwrap();
+    for _ in 0..2 { a.sync(&remote).unwrap(); b.sync(&remote).unwrap(); }
+    assert_eq!((a.get("size"), a.get("height")), (json!(20), json!(2)));
+    assert_eq!(a.values, b.values);
+}
+
+#[test]
+fn a_change_that_failed_isnt_one() {
+    let folder = folder("failed");
+    let remote = server(&folder);
+    let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+    a.set("size", json!(14)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    b.set("size", json!(20)); b.sync(&remote).unwrap();
+    wait();
+    let note = a.engine().note("size", json!(16), UNIX_EPOCH + Duration::from_millis(CLOCK.get().0));
+    // While it's being made, nobody touches it.
+    a.sync(&remote).unwrap();
+    assert_eq!(a.get("size"), json!(14));
+    drop(note);
+    a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    assert_eq!((a.get("size"), b.get("size")), (json!(20), json!(20)));
+}
+
+#[test]
+fn changes_during_the_very_first_sync_are_kept() {
+    let folder = folder("very-first");
+    let remote = server(&folder);
+    let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+    b.set("size", json!(20)); b.sync(&remote).unwrap();
+    a.set("size", json!(14));
+    let shared = std::cell::RefCell::new(a);
+    let calls = Cell::new(0);
+    let engine = shared.borrow().engine();
+    engine.run(&remote, &mut Shared(&shared), &|| {
+        calls.set(calls.get() + 1);
+        if calls.get() == 2 { for size in [16, 14] { shared.borrow_mut().change("size", json!(size)); } }
+        true
+    }).unwrap();
+    let mut a = shared.into_inner();
+    a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    assert_eq!((a.get("size"), b.get("size")), (json!(14), json!(14)));
+}
+
 #[test]
 fn a_sync_never_replaces_what_you_changed_since_it_began() {
     let folder = folder("since");
@@ -247,12 +327,6 @@ fn a_sync_never_replaces_what_you_changed_since_it_began() {
     b.set("size", json!(20)); b.sync(&remote).unwrap();
     // While it fetches the 20, you try 16 and go back to 14.
     let shared = std::cell::RefCell::new(a);
-    struct Shared<'a>(&'a std::cell::RefCell<Machine>);
-    impl Store for Shared<'_> {
-        fn read(&mut self) -> Result<(Values, Vec<String>), Error> { self.0.borrow_mut().read() }
-        fn changed_at(&self, key: &str) -> Option<SystemTime> { self.0.borrow().changed_at(key) }
-        fn apply(&mut self, changes: &Values, before: &Values, noted: &dyn Fn(&str) -> bool) -> Result<(), Error> { self.0.borrow_mut().apply(changes, before, noted) }
-    }
     let calls = Cell::new(0);
     let engine = shared.borrow().engine();
     engine.run(&remote, &mut Shared(&shared), &|| {
@@ -380,10 +454,14 @@ fn random_use_ends_with_the_latest_changes() {
             let changes = machine.get(&key) != value;
             match below(10) {
                 0..=4 if changes => {
-                    machine.set(&key, value.clone());
+                    // While it's running, the editor looks after every change, or makes a note.
+                    if below(2) == 0 {
+                        machine.change(&key, value.clone());
+                    } else {
+                        machine.set(&key, value.clone());
+                        machine.notice();
+                    }
                     latest.insert(key, value);
-                    // While it's running, the editor looks after every change.
-                    machine.notice();
                 }
                 5 => {
                     lose_answers(&folder, true);

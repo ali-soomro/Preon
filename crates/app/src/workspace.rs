@@ -851,7 +851,7 @@ impl Workspace {
         let writing = cx.background_spawn({
             let path = path.clone();
             // The settings, perhaps. Each save counts, also if the next one takes it back.
-            let noticed = self.sync.remote.is_some() && path.extension().is_some_and(|extension| extension == "json");
+            let noticed = self.is_synced() && path.extension().is_some_and(|extension| extension == "json");
             async move {
                 let saved = files::write(&path, replaces, text.chunks());
                 if noticed && saved.is_ok() {
