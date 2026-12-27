@@ -112,6 +112,13 @@ inline std::string note;
 
 template <class T> inline constexpr bool is_number = std::is_arithmetic_v<std::remove_cvref_t<T>> || std::is_enum_v<std::remove_cvref_t<T>>;
 
+// A function, so a comma that isn't inside anything can't make the condition disappear. It takes
+// `const T&` because a bit-field, as in `a ? flags.b : flags.c`, can't be passed in another way.
+template <class T> constexpr bool holds(const T& condition) {
+    if constexpr (requires { static_cast<bool>(condition); }) return static_cast<bool>(condition);
+    else return static_cast<bool>(const_cast<T&>(condition));
+}
+
 template <class L> struct Left {
     const L& value;
 
@@ -133,9 +140,11 @@ template <class L> struct Left {
         if constexpr (std::is_pointer_v<L> && std::is_integral_v<std::remove_cvref_t<R>>) return keep(value op static_cast<L>(nullptr), null); \
         else EDITOR_TEST_PLAIN(op) \
     }
-    // The result of <=> can only be compared with the literal 0.
+    // The result of <=> can only be compared with the literal 0. And an operator may have been
+    // written without const.
 #define EDITOR_TEST_PLAIN(op) \
-        if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<R>>) return keep(value op 0, other); \
+        if constexpr (!requires { value op other; } && requires { const_cast<L&>(value) op other; }) return keep(static_cast<bool>(const_cast<L&>(value) op other), other); \
+        else if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<R>>) return keep(value op 0, other); \
         else if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<L>>) return keep(0 op other, other); \
         else return keep(static_cast<bool>(value op other), other);
     EDITOR_TEST_COMPARE(==)
@@ -158,7 +167,7 @@ template <class L> struct Left {
     EDITOR_TEST_BITS(|)
     EDITOR_TEST_BITS(^)
 #undef EDITOR_TEST_BITS
-    constexpr explicit operator bool() const { return static_cast<bool>(value); }
+    constexpr explicit operator bool() const { return holds(value); }
 };
 
 struct Start {
@@ -197,12 +206,6 @@ constexpr bool begin() {
     return true;
 }
 
-// A function, so a comma that isn't inside anything can't make the condition disappear. It takes
-// `const T&` because a bit-field, as in `a ? flags.b : flags.c`, can't be passed in another way.
-template <class T> constexpr bool holds(const T& condition) {
-    if constexpr (requires { static_cast<bool>(condition); }) return static_cast<bool>(condition);
-    else return static_cast<bool>(const_cast<T&>(condition));
-}
 template <class T> constexpr bool holds(const T& condition, std::string_view text) {
     bool ok = holds(condition);
     if (!ok && !std::is_constant_evaluated()) note = text;
