@@ -625,11 +625,9 @@ impl Job {
         let (started, mut output, mut problem) = (Instant::now(), String::new(), None);
         // Also apart, because lines from the two can arrive in any order.
         let (mut printed, mut errors) = (String::new(), String::new());
-        // Listing the calls that led to a problem takes a while, so only for tests that are too
-        // long to show completely.
-        if origin.is_some_and(|(_, (first, last))| last - first >= MOST) {
-            command.env("UBSAN_OPTIONS", "print_stacktrace=1");
-        }
+        let program = PathBuf::from(command.get_program());
+        let names = if cfg!(target_os = "macos") { "symbolize=0" } else { "symbolize=1" };
+        command.env("ASAN_OPTIONS", names).env("UBSAN_OPTIONS", format!("{names}:print_stacktrace=1"));
         let ended = self.watch(command.env("EDITOR_TEST_MARKER", marker), limit, |line, kind| {
             match event(&line, marker) {
                 Some(event) => problem = Some(event),
@@ -653,11 +651,11 @@ impl Job {
             let output = output.trim_end().to_string();
             return Ok(Some((TestResult { name, status: Status::Passed, millis, message: String::new(), sides: None, place: None, code: String::new(), output }, None)));
         }
-        let (message, place) = self.explain(&errors).or_else(|| self.explain(&output)).unwrap_or_else(|| (describe(status), None));
+        let calls = self.calls(&errors, &program);
+        let (message, place) = self.explain(&errors, &calls).or_else(|| self.explain(&output, &calls)).unwrap_or_else(|| (describe(status), None));
         let at = origin.and_then(|(file, (first, last))| {
             let place = mentions(file)?;
-            let calls = errors.lines().filter(|line| line.trim_start().starts_with('#'));
-            let mut lines = calls.filter_map(|line| place.captures(line)?[1].parse().ok());
+            let mut lines = calls.iter().filter_map(|line| place.captures(line)?[1].parse().ok());
             // Not a helper in the same file.
             lines.find(|line| (first..=last).contains(&line))
         });
@@ -671,8 +669,34 @@ impl Job {
         Ok(Some((TestResult { place, ..failed(name, message, started.elapsed(), output) }, at)))
     }
 
+    /// The calls that led to a crash, with their files and lines, the last one first.
+    fn calls(&self, errors: &str, program: &Path) -> Vec<String> {
+        let is_call = |line: &&str| line.trim_start().starts_with('#');
+        // Other lists can follow, such as where memory was allocated.
+        let calls: Vec<&str> = errors.lines().skip_while(|line| !is_call(line)).take_while(is_call).collect();
+        if !cfg!(target_os = "macos") {
+            return calls.into_iter().map(str::to_string).collect();
+        }
+        // The compiler puts small functions inside the ones that call them. Depending on the
+        // version of Xcode, the memory checker leaves those out, so ask for them directly.
+        static PLACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/([^/]+):(\w+)\+(0x[0-9a-f]+)\)").unwrap());
+        let name = program.file_name().unwrap_or_default().to_string_lossy();
+        let found: Vec<_> = calls.iter().filter_map(|line| PLACE.captures(line)).filter(|found| found[1] == *name).collect();
+        let mut lines = vec![];
+        if let Some(first) = found.first() {
+            let mut command = self.command("/usr/bin/atos");
+            command.args(["-i", "-fullPath", "-arch", &first[2], "-o"]).arg(program).args(found.iter().map(|found| &found[3]));
+            // Without it, the message still helps.
+            let _ = self.watch(&mut command, Some(self.tools.limit), |line, _| {
+                lines.push(line);
+                true
+            });
+        }
+        lines
+    }
+
     /// Finds the reason in what a crashed program printed.
-    fn explain(&self, output: &str) -> Option<(String, Option<(PathBuf, usize)>)> {
+    fn explain(&self, output: &str, calls: &[String]) -> Option<(String, Option<(PathBuf, usize)>)> {
         let mut files = vec![];
         for file in [Some(self.file.clone()), tested_file(&self.file)].into_iter().flatten() {
             files.push((mentions(&file)?, file));
@@ -704,7 +728,7 @@ impl Job {
                 name => name,
             };
             // The first mention in the stack is where it happened.
-            let first = error.lines().filter(|line| line.trim_start().starts_with('#')).find_map(line_in);
+            let first = calls.iter().find_map(|line| line_in(line));
             return Some((message.to_string(), first));
         }
         // Python: the last line is the error, and the last place in this file is where.
