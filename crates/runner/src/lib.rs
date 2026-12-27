@@ -284,9 +284,11 @@ fn mentions(file: &Path) -> Option<Regex> {
 /// Where a test's code is: its file, and the first and last line inside it, from 1.
 type Origin = (PathBuf, (usize, usize));
 
+/// How many lines of a test are shown.
+const MOST: usize = 14;
+
 /// The lines of a test, up to the one that failed if that's known.
 fn code_of(text: &str, (first, last): (usize, usize), failed_at: Option<usize>) -> String {
-    const MOST: usize = 14;
     let lines: Vec<&str> = text.lines().collect();
     let failed_at = failed_at.filter(|line| (first..=last).contains(line));
     let (from, to) = match failed_at {
@@ -400,8 +402,6 @@ impl Job {
             .env("PATH", &self.tools.search_path)
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .env("PYTHONIOENCODING", "utf-8")
-            // Which calls led to the problem, as the memory checker already does.
-            .env("UBSAN_OPTIONS", "print_stacktrace=1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -563,6 +563,11 @@ impl Job {
         let (started, mut output, mut problem) = (Instant::now(), String::new(), None);
         // Also apart, because lines from the two can arrive in any order.
         let (mut printed, mut errors) = (String::new(), String::new());
+        // Listing the calls that led to a problem takes a while, so only for tests that are too
+        // long to show completely.
+        if origin.is_some_and(|(_, (first, last))| last - first >= MOST) {
+            command.env("UBSAN_OPTIONS", "print_stacktrace=1");
+        }
         let ended = self.watch(command.env("EDITOR_TEST_MARKER", marker), limit, |line, kind| {
             match event(&line, marker) {
                 Some(event) => problem = Some(event),
