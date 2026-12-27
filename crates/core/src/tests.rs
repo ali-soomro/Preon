@@ -328,6 +328,10 @@ fn positions_use_utf16() {
     assert_eq!(document.offset(Position { line: 0, utf16: 3 }), 5);
     assert_eq!(document.offset(Position { line: 0, utf16: 99 }), 6);
     assert_eq!(document.offset(Position { line: 9, utf16: 0 }), 9);
+    // A server's changes can start or end inside a Windows line ending.
+    let windows = Document::new("ab\r\ncd");
+    let offsets = |line, utf16| (windows.offset(Position { line, utf16 }), windows.offset_in_ending(Position { line, utf16 }));
+    assert_eq!([offsets(0, 2), offsets(0, 3), offsets(0, 4), offsets(1, 9), offsets(9, 0)], [(2, 2), (2, 3), (2, 3), (6, 6), (6, 6)]);
 }
 
 #[test]

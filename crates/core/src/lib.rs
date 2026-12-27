@@ -222,12 +222,20 @@ impl Document {
 
     /// Positions past the end of a line or of the text are moved back to it.
     pub fn offset(&self, position: Position) -> usize {
+        let at = self.offset_in_ending(position);
+        at.min(self.line_end(self.line_of(at)))
+    }
+
+    /// The same, but it can be inside a Windows line ending. Servers count the "\r" as a part of
+    /// the line, so their changes can start or end after it. No cursor belongs there.
+    pub fn offset_in_ending(&self, position: Position) -> usize {
         if position.line >= self.line_count() {
             return self.len();
         }
         let start = self.text.char_to_utf16_cu(self.text.line_to_char(position.line));
         let unit = start.saturating_add(position.utf16).min(self.text.len_utf16_cu());
-        self.text.char_to_byte(self.text.utf16_cu_to_char(unit)).min(self.line_end(position.line))
+        let end = if position.line + 1 < self.line_count() { self.line_start(position.line + 1) - 1 } else { self.len() };
+        self.text.char_to_byte(self.text.utf16_cu_to_char(unit)).min(end)
     }
 
     // ---- Changing text ----

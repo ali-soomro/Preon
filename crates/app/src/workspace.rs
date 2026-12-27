@@ -886,7 +886,7 @@ impl Workspace {
                 let document = &self.tabs[index].document;
                 let python = self.tabs[index].path.as_ref().and_then(|path| languages::for_path(path)).is_some_and(|language| language.name == "Python");
                 let there = |edit: &TextEdit| {
-                    let range = document.offset(edit.range.start)..document.offset(edit.range.end);
+                    let range = document.offset_in_ending(edit.range.start)..document.offset_in_ending(edit.range.end);
                     // The whole name, and not part of a longer one.
                     let found = name_at(document, range.start);
                     let text = document.slice(found.clone());
@@ -1944,12 +1944,12 @@ impl Workspace {
                 let cursor = document.selections()[0].head;
                 let replaces = items.iter().map(|item| {
                     let range = item.range.as_ref()?;
-                    let (start, end) = (document.offset(range.start), document.offset(range.end));
+                    let (start, end) = (document.offset_in_ending(range.start), document.offset_in_ending(range.end));
                     Some((start.min(cursor), end.saturating_sub(cursor)))
                 });
                 let extra = items.iter().map(|item| {
                     let edits = item.extra.iter().map(|edit| {
-                        let (start, end) = (document.offset(edit.range.start), document.offset(edit.range.end));
+                        let (start, end) = (document.offset_in_ending(edit.range.start), document.offset_in_ending(edit.range.end));
                         let after = start >= cursor;
                         let range = if after { start - cursor..end - cursor } else { start..end };
                         (after, Edit { range, text: edit.text.clone() })
@@ -2047,7 +2047,7 @@ impl Workspace {
         let document = &mut self.tabs[index].document;
         let mut edits: Vec<Edit> = edits
             .into_iter()
-            .map(|edit| Edit { range: document.offset(edit.range.start)..document.offset(edit.range.end), text: edit.text })
+            .map(|edit| Edit { range: document.offset_in_ending(edit.range.start)..document.offset_in_ending(edit.range.end), text: edit.text })
             .collect();
         edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
         let valid = edits.iter().all(|edit| edit.range.start <= edit.range.end)
@@ -2057,6 +2057,10 @@ impl Workspace {
             return false;
         }
         document.edit(edits);
+        // A change that ended inside a line ending can leave a cursor there.
+        let at = |at: usize| at.min(document.line_end(document.line_of(at)));
+        let selections = document.selections().iter().map(|s| Selection { anchor: at(s.anchor), head: at(s.head) }).collect();
+        document.set_selections(selections);
         self.popup = None;
         self.changed(index);
         true

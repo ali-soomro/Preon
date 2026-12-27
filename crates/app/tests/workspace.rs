@@ -306,6 +306,19 @@ fn python_completions_of_several_lines_are_indented(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn formatting_keeps_windows_line_endings(cx: &mut TestAppContext) {
+    let path = folder("crlf").join("main.cpp");
+    fs::write(&path, "#include <vector>\r\n#include <map>\r\nint x;\r\n").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    cx.simulate_keystrokes("down cmd-right alt-shift-f");
+    wait("formatting", &w, cx, |w| w.text().starts_with("#include <map>"));
+    assert_eq!(text(&w, cx), "#include <map>\r\n#include <vector>\r\nint x;\r\n");
+    // Nor does the cursor end up inside one.
+    cx.simulate_input("//");
+    assert_eq!(text(&w, cx).matches("//\r\n").count(), 1, "{:?}", text(&w, cx));
+}
+
+#[gpui::test]
 fn closing_during_a_save_waits_and_asks(cx: &mut TestAppContext) {
     let path = folder("closing").join("a.txt");
     fs::write(&path, "A").unwrap();
