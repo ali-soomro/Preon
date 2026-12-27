@@ -320,8 +320,9 @@ fn is_light(color: u32) -> bool {
     red * 299 + green * 587 + blue * 114 > 127_500
 }
 
-/// Changes one setting in its file. `None` goes back to the layer below.
-pub fn change(name: &str, value: Option<&Value>, layer: Layer) -> Result<(), String> {
+/// Changes one setting in its file. `None` goes back to the layer below. Returns what's in the
+/// file now.
+pub fn change(name: &str, value: Option<&Value>, layer: Layer) -> Result<(String, crate::files::Stamp), String> {
     let path = settings_file(layer);
     let explain = |error: std::io::Error| format!("Couldn't change your settings: {error}");
     let before = crate::files::stamp(&path);
@@ -333,8 +334,8 @@ pub fn change(name: &str, value: Option<&Value>, layer: Layer) -> Result<(), Str
     jsonc::object(&text).map_err(|problem| format!("Your settings file has a mistake, so it can't be changed here: {problem}"))?;
     std::fs::create_dir_all(keymap::folder()).map_err(explain)?;
     let text = jsonc::set(&text, name, value);
-    crate::files::write(&path, before, std::iter::once(text.as_str())).map_err(explain)?;
-    Ok(())
+    let stamp = crate::files::write(&path, before, std::iter::once(text.as_str())).map_err(explain)?;
+    Ok((text, stamp))
 }
 
 #[cfg(test)]

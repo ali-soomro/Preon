@@ -285,8 +285,8 @@ pub trait Store {
         None
     }
 
-    /// This is about to be replaced because the machine joins others that have something else
-    /// under the same name. If it's your own work, keep it under a name that isn't `shared`,
+    /// This is about to be replaced because other machines have something else under the same
+    /// name, and they've never had this. If it's your own work, keep it under a name that isn't `shared`,
     /// because all of those are replaced.
     fn keep_copy(&mut self, _name: &str, _shared: &dyn Fn(&str) -> bool) -> Result<(), Error> {
         Ok(())
@@ -334,7 +334,10 @@ impl Sync {
     /// time. The more often, the better it's known when each setting was changed.
     pub fn notice(&self, store: &mut dyn Store) -> Result<(), Error> {
         self.create_folder()?;
-        self.write_down(&self.journal_turn()?, store, &Values::new()).map(drop)
+        let turn = self.journal_turn()?;
+        // What an interrupted sync did put in place isn't a change of yours.
+        let arriving = Memory::read(&self.memory_file()).map(|memory| memory.arriving).unwrap_or_default();
+        self.write_down(&turn, store, &arriving).map(drop)
     }
 
     /// Remembers that you're changing this setting at this time. It never waits, so it can be used
@@ -426,14 +429,12 @@ impl Sync {
 
     /// Reads the settings, and adds what's different to the changes that have to be sent.
     fn look(&self, memory: &mut Memory, store: &mut dyn Store) -> Result<(Values, BTreeMap<String, u64>), Error> {
-        let (local, missing, changed) = self.write_down(&self.journal_turn()?, store, &Values::new())?;
-        let mut arrived = BTreeSet::new();
+        let (local, missing, changed) = self.write_down(&self.journal_turn()?, store, &memory.arriving)?;
         // What an interrupted sync did put in place isn't a change of yours.
         let mut times = std::mem::take(&mut memory.arriving_times);
         for (key, value) in std::mem::take(&mut memory.arriving) {
             if local.get(&key).unwrap_or(&Value::Null) == &value {
                 memory.pending.remove(&key);
-                arrived.insert(key.clone());
                 if let Some(time) = times.remove(&key) {
                     memory.times.insert(key.clone(), time);
                 }
@@ -453,7 +454,7 @@ impl Sync {
             let pending = memory.pending.get(&key);
             let before = pending.map(|record| &record.value).or(memory.seen.get(&key)).unwrap_or(&Value::Null);
             // Also if you've changed it back, because then that's your latest change.
-            let again = memory.joined && !memory.old && !arrived.contains(&key) && changed.get(&key) != memory.handled.get(&key);
+            let again = memory.joined && !memory.old && changed.get(&key) != memory.handled.get(&key);
             if (*before == value && !again) || (value.is_null() && is_missing(&key, &missing)) {
                 continue;
             }
@@ -502,7 +503,7 @@ impl Sync {
 
         let mut repository = git::Repository::open(&self.folder.join("repository"), remote, allowed)?;
         let mut tries = 0;
-        let (latest, sent) = loop {
+        let (latest, sent, unshared) = loop {
             let base = if tries == 0 { repository.fetch_or_rebuild()? } else { repository.fetch()? };
             let mut machines = BTreeMap::new();
             for (machine, text) in &base.files {
@@ -550,8 +551,12 @@ impl Sync {
             // newer time does count, because something between the two may still arrive.
             let mut changes = memory.pending.clone();
             changes.retain(|key, record| before.get(key).is_none_or(|known| known.time <= record.time && known != record));
+            // What nobody else has ever had from you.
+            let mine = machines.get(&memory.machine);
+            let mut unshared = memory.pending.clone();
+            unshared.retain(|key, record| !memory.seen.contains_key(key) && mine.and_then(|mine| mine.get(key)) != Some(record));
             if changes.is_empty() && base.is_ready() {
-                break (before, 0);
+                break (before, 0, unshared);
             }
             let sent = changes.len();
             machines.entry(memory.machine.clone()).or_default().extend(changes);
@@ -563,7 +568,7 @@ impl Sync {
             read_records(&text)?;
             check()?;
             if repository.push(&base, &memory.machine, &text, &format!("Changes from {}", self.machine_name))? {
-                break (merge(machines.iter()), sent);
+                break (merge(machines.iter()), sent, unshared);
             }
             // Another machine was faster. Look at its changes and try again.
             tries += 1;
@@ -591,9 +596,13 @@ impl Sync {
             memory.arriving = incoming.clone();
             memory.arriving_times = incoming.keys().map(|key| (key.clone(), latest_times[key])).collect();
             memory.write(&self.memory_file())?;
-            let noted = |key: &str| self.is_noted(key);
-            store.apply(&incoming, &local, &noted)?;
+            for key in incoming.keys().filter(|key| unshared.contains_key(*key) && local.contains_key(*key)) {
+                store.keep_copy(key, &|name| wanted.contains_key(name))?;
+            }
+            let applied = store.apply(&incoming, &local, &|key| self.is_noted(key));
+            // Also if it only got half-way.
             after = self.write_down(&turn, store, &incoming)?.0;
+            applied?;
         }
         let mut report = Report { sent, received: 0 };
         let keys: BTreeSet<&String> = local.keys().chain(after.keys()).chain(wanted.keys()).collect();

@@ -319,6 +319,65 @@ fn changes_during_the_very_first_sync_are_kept() {
 }
 
 #[test]
+fn what_nobody_else_had_is_never_lost() {
+    let folder = folder("unshared");
+    let remote = server(&folder);
+    let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+    a.set("size", json!(1)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    // It can be fetched from, but not sent to.
+    let mut c = Machine::new(&folder, "c");
+    c.set("theme", json!("c's"));
+    let objects = folder.join("server/objects");
+    let mode = |mode: u32| std::fs::set_permissions(&objects, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    mode(0o555);
+    assert!(c.sync(&remote).is_err());
+    mode(0o755);
+    assert_eq!(c.get("size"), Value::Null);
+    b.set("theme", json!("b's")); b.sync(&remote).unwrap();
+    c.sync(&remote).unwrap();
+    assert_eq!((c.get("theme"), c.copies.as_slice()), (json!("b's"), &["theme".to_string()][..]));
+    // Once everyone has had it, the latest is enough.
+    c.set("theme", json!("c's again")); a.sync(&remote).unwrap();
+    b.set("theme", json!("b's again")); b.sync(&remote).unwrap(); c.sync(&remote).unwrap();
+    assert_eq!((c.get("theme"), c.copies.len()), (json!("b's again"), 1));
+}
+
+#[test]
+fn a_change_after_half_a_sync_is_yours() {
+    let folder = folder("half");
+    let remote = server(&folder);
+    let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+    a.set("size", json!(14)); a.set("z", json!(1)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    b.set("size", json!(20)); b.set("z", json!(2)); b.sync(&remote).unwrap();
+    // The size arrives, and then the disk is full.
+    struct Full(Machine);
+    impl Store for Full {
+        fn read(&mut self) -> Result<(Values, Vec<String>), Error> { self.0.read() }
+        fn changed_at(&self, key: &str) -> Option<SystemTime> { self.0.changed_at(key) }
+        fn apply(&mut self, changes: &Values, before: &Values, noted: &dyn Fn(&str) -> bool) -> Result<(), Error> {
+            self.0.apply(&changes.clone().into_iter().filter(|(key, _)| key == "size").collect(), before, noted)?;
+            Err(Error("disk full".into()))
+        }
+    }
+    let mut full = Full(a);
+    wait();
+    assert!(full.0.engine().run(&remote, &mut full, &|| true).is_err());
+    let mut a = full.0;
+    assert_eq!((a.get("size"), a.get("z")), (json!(20), json!(1)));
+    a.notice();
+    b.set("size", json!(25)); b.sync(&remote).unwrap();
+    let mut quiet = a.clone();
+    quiet.folder = folder.join("quiet");
+    let _ = Command::new("cp").arg("-R").args([&a.folder, &quiet.folder]).status().unwrap();
+    // One changes it and changes it back. The other does nothing, so it gets the 25.
+    quiet.sync(&remote).unwrap();
+    assert_eq!((quiet.get("size"), quiet.get("z")), (json!(25), json!(2)));
+    for size in [21, 20] { a.change("size", json!(size)); }
+    a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    assert_eq!((a.get("size"), b.get("size"), a.get("z")), (json!(20), json!(20), json!(2)));
+}
+
+#[test]
 fn a_sync_never_replaces_what_you_changed_since_it_began() {
     let folder = folder("since");
     let remote = server(&folder);

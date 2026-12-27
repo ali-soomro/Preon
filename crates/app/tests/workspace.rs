@@ -513,6 +513,18 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     assert_eq!(look().font_size, 14.);
     fs::write(config().join("settings.json"), "{\n  \"font_size\": 20 // big\n}\n").unwrap();
 
+    // Zooming changes a file that's open here at once.
+    w.update_in(cx, |w, window, cx| w.open(config().join("this-machine.json"), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-=");
+    assert!(text(&w, cx).contains("\"font_size\": 15") && !w.read_with(cx, |w, _| w.is_modified()), "{}", text(&w, cx));
+    cx.simulate_input(" ");
+    tick(cx);
+    cx.simulate_keystrokes("cmd-s");
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt() && !w.read_with(cx, |w, _| w.is_modified()));
+    cx.simulate_keystrokes("cmd-0 cmd-w");
+
     // Another machine has settings of its own.
     let folder = folder("two-machines");
     let git = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(&folder).args(args).status().unwrap().success());

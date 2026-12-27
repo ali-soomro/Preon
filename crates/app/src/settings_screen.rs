@@ -206,7 +206,11 @@ impl Workspace {
         let synced = self.is_synced() && layer == Layer::Everywhere;
         // Before the change, so that a sync can't see that without this.
         let note = synced.then(|| engine().note(&setting_key(name), value.clone().unwrap_or_default(), SystemTime::now()));
-        look::change(name, value.as_ref(), layer)?;
+        let (text, stamp) = look::change(name, value.as_ref(), layer)?;
+        // It has nothing unsaved, or this wouldn't have got here.
+        if let Some(index) = self.tabs.iter().position(|tab| tab.path.as_ref() == Some(&file)) {
+            self.show_new_contents(index, &text, stamp);
+        }
         if let Some(note) = note {
             note.made();
         }
