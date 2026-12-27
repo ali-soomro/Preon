@@ -506,6 +506,11 @@ fn changing_shortcuts_on_the_screen(cx: &mut TestAppContext) {
     // Keys being recorded must not do anything: cmd-z would undo and "q" would be typed.
     cx.simulate_keystrokes("down enter");
     assert!(w.read_with(cx, |w, _| w.is_recording_shortcut()));
+    // What a Turkish keyboard sends for ⌃⇧ı can't be written down. Saving it as ⌃I would be another one.
+    let odd = gpui::Keystroke { modifiers: gpui::Modifiers { control: true, ..Default::default() }, key: "I".into(), key_char: None };
+    cx.update(|window, cx| window.dispatch_keystroke(odd, cx));
+    cx.simulate_keystrokes("enter");
+    assert!(w.read_with(cx, |w, _| w.is_recording_shortcut()) && !config().join("keybindings.json").exists());
     cx.simulate_keystrokes("q cmd-z backspace cmd-shift-9 enter");
     assert_eq!(text(&w, cx), "abc");
     assert_eq!(lines(&w, cx)[1].1, "⌘(");
@@ -863,6 +868,8 @@ fn a_mistake_doesnt_make_other_changes_newer(_: &mut TestAppContext) {
     let mistakes = [
         ("settings.json", "{ \"font_size\": 16, \"tab_size\": 0 }".to_string(), "settings/font_size", json!(20)),
         ("keybindings.json", format!("[{}, {}]", key("cmd-7", "edit.redo"), key("cmd-8", "no such")), "keys/mac//cmd-7", json!("edit.copy")),
+        // The mistake is in F1, and F10 was removed.
+        ("keybindings.json", format!("[{}, {}]", key("cmd-7", "edit.undo"), key("f1", "no such")), "keys/mac//f10", json!("edit.copy")),
         ("themes/Two.json", "{ oops".to_string(), "themes/one", json!("{ \"colors\": { \"background\": \"#000002\" } }")),
     ];
     for (i, (file, broken, name, theirs)) in mistakes.into_iter().enumerate() {
@@ -870,6 +877,7 @@ fn a_mistake_doesnt_make_other_changes_newer(_: &mut TestAppContext) {
             let _ = fs::remove_dir_all(&themes);
             fs::create_dir_all(&themes).unwrap();
             for (file, text) in &good { fs::write(config().join(file), text).unwrap(); }
+            if i == 2 { fs::write(config().join(file), format!("[{}, {}, {}]", key("cmd-7", "edit.undo"), key("f1", "edit.undo"), key("f10", "edit.undo"))).unwrap(); }
             let folder = folder(&format!("mistake-{i}-{theirs_later}"));
             assert!(std::process::Command::new("git").current_dir(&folder).args(["init", "--quiet", "--bare", "server"]).status().unwrap().success());
             let remote = Remote::new(folder.join("server").to_str().unwrap(), None, std::env::var_os("PATH").unwrap()).unwrap();
@@ -885,22 +893,21 @@ fn a_mistake_doesnt_make_other_changes_newer(_: &mut TestAppContext) {
                 pause();
             };
             if !theirs_later { change_there(); }
-            if i == 2 { fs::write(themes.join("One.json"), one).unwrap(); }
+            if i == 3 { fs::write(themes.join("One.json"), one).unwrap(); }
             fs::write(config().join(file), &broken).unwrap();
             let problem = here.notice(&mut SettingsFolder::default()).unwrap_err();
             assert!(problem.0.contains("paused until"), "{}", problem.0);
             if theirs_later { change_there(); }
             // Only the mistake is fixed.
-            let fixed = if i == 0 { broken.replace("0 }", "4 }") } else if i == 1 { broken.replace("no such", "edit.undo") } else { "{}".into() };
+            let fixed = if i == 0 { broken.replace("0 }", "4 }") } else if i <= 2 { broken.replace("no such", "edit.undo") } else { "{}".into() };
             fs::write(config().join(file), &fixed).unwrap();
             let mine = SettingsFolder::default().read().unwrap().0;
             here.run(&remote, &mut SettingsFolder::default(), &|| true).unwrap();
             let after = SettingsFolder::default().read().unwrap().0;
-            assert_ne!(mine[name], theirs);
-            assert_eq!(after[name], if theirs_later { theirs.clone() } else { mine[name].clone() }, "{file} {theirs_later}");
-            // And nothing was taken for removed.
-            assert_eq!(after.keys().collect::<Vec<_>>(), mine.keys().collect::<Vec<_>>());
-            assert_eq!(after.len(), 6);
+            assert_ne!(mine.get(name), Some(&theirs));
+            assert_eq!(after.get(name), if theirs_later { Some(&theirs) } else { mine.get(name) }, "{name} {theirs_later}");
+            // And nothing else was taken for removed.
+            assert_eq!(after.len(), if i == 2 && theirs_later { 7 } else { 6 }, "{name} {theirs_later}: {after:?}");
         }
     }
     fs::remove_dir_all(&themes).unwrap();

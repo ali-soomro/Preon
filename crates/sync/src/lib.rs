@@ -309,7 +309,7 @@ fn times_from_json(value: &Value) -> Times {
 
 /// Whether the whole file or folder with this setting is gone, which isn't the same as removing it.
 fn is_missing(key: &str, missing: &[String]) -> bool {
-    missing.iter().any(|start| key.starts_with(start.as_str()))
+    missing.iter().any(|name| key == name || (name.is_empty() || name.ends_with('/')) && key.starts_with(name.as_str()))
 }
 
 fn write_safely(path: &Path, text: &str) -> std::io::Result<()> {
@@ -322,14 +322,14 @@ fn write_safely(path: &Path, text: &str) -> std::io::Result<()> {
 
 /// The settings on this machine, wherever they're kept.
 pub trait Store {
-    /// The current settings, and the starts of names for which there's nothing to go on,
-    /// because the file that holds them is gone. Those are restored instead of removed
-    /// everywhere. An error if a file can't be understood, because then a mistake in it
-    /// would look like you had removed your settings.
+    /// The current settings, and the names for which there's nothing to go on, because the file
+    /// that holds them is gone. Those are restored instead of removed everywhere. A name that's
+    /// empty or ends in `/` stands for all that start with it. An error if a file can't be
+    /// understood, because then a mistake in it would look like you had removed your settings.
     fn read(&mut self) -> Result<(Values, Vec<String>), Error>;
 
-    /// After an error from `read`: what can be understood, and the starts of the names of all the
-    /// rest. That way, a mistake doesn't keep your other changes from being written down.
+    /// After an error from `read`: what can be understood, and the names of all the rest, as
+    /// above. That way, a mistake doesn't keep your other changes from being written down.
     fn read_partly(&mut self) -> (Values, Vec<String>) {
         (Values::new(), vec![String::new()])
     }

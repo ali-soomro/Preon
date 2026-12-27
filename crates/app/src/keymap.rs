@@ -266,6 +266,12 @@ pub fn pressed(key: &gpui::Keystroke) -> Option<String> {
     canonical(&key.unparse(gpui::OperatingSystem::Mac))
 }
 
+/// On a Turkish keyboard, shift with ı arrives as an I without shift. There's no way to write that
+/// down, because in a shortcut a capital from A to Z means that shift is held.
+pub fn can_be_recorded(key: &gpui::Keystroke) -> bool {
+    key.modifiers.shift || !matches!(key.key.as_bytes(), [b'A'..=b'Z'])
+}
+
 /// Whether typing would become impossible with this as a shortcut.
 pub fn is_plain_typing(key: &str) -> bool {
     let special = key.chars().count() > 1 && key != "space" && key != "shift-space";

@@ -182,6 +182,10 @@ impl Workspace {
         let Some(screen) = &mut self.shortcuts else { return };
         let Some(recording) = &mut screen.recording else { return };
         cx.notify();
+        if !keymap::can_be_recorded(key) {
+            screen.problem = "That key can't be used in a shortcut on this keyboard. Try another one.".into();
+            return;
+        }
         let Some(key) = keymap::pressed(key) else { return };
         screen.problem.clear();
         match key.as_str() {

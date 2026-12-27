@@ -210,7 +210,7 @@ fn read_theme(name: &str, path: &Path) -> Result<Option<(String, Option<SystemTi
 }
 
 impl SettingsFolder {
-    /// Everything that's clear, the starts of the names of all the rest, and the first problem.
+    /// Everything that's clear, the names of all the rest, and the first problem.
     fn look(&mut self) -> (Values, Vec<String>, Option<Error>) {
         let (mut values, mut missing, mut problems) = (Values::new(), vec![], vec![]);
         self.changed.clear();
