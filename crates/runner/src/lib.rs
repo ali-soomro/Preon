@@ -186,13 +186,14 @@ fn c_tests(text: &str) -> CTests {
     // How deep the test that's being read is, and where its brace is.
     let mut test: Option<(usize, usize)> = None;
     let mut chars = text.chars().peekable();
-    let mut line_start = true;
+    let (mut line_start, mut previous) = (true, ' ');
     // For each open #if: whether this part of it may be compiled, and whether an earlier part
     // or this one surely is. Only 0 and 1 are understood.
     let mut ifs: Vec<(bool, bool)> = vec![];
     while let Some(c) = chars.next() {
         let first = line_start;
         line_start = c == '\n' || (line_start && c.is_whitespace());
+        let before = std::mem::replace(&mut previous, c);
         let skipped = ifs.iter().any(|(on, _)| !on);
         match c {
             '/' if chars.peek() == Some(&'/') => skip_line(&mut chars),
@@ -208,6 +209,16 @@ fn c_tests(text: &str) -> CTests {
                 head.push(' ');
                 // A # can follow it.
                 line_start = first;
+            }
+            '"' if before == 'R' => {
+                let mark: String = std::iter::from_fn(|| chars.next_if(|c| *c != '(')).collect();
+                let (end, mut seen) = (format!("){mark}\""), String::new());
+                for c in chars.by_ref() {
+                    seen.push(c);
+                    if seen.ends_with(&end) {
+                        break;
+                    }
+                }
             }
             // Not compiled. But something in quotes still can't start a comment, and can be
             // left open, as in "don't".
@@ -259,16 +270,6 @@ fn c_tests(text: &str) -> CTests {
                         }
                     }
                     _ => {}
-                }
-            }
-            '"' if head.ends_with('R') => {
-                let mark: String = std::iter::from_fn(|| chars.next_if(|c| *c != '(')).collect();
-                let (end, mut seen) = (format!("){mark}\""), String::new());
-                for c in chars.by_ref() {
-                    seen.push(c);
-                    if seen.ends_with(&end) {
-                        break;
-                    }
                 }
             }
             // An apostrophe can also separate digits: 1'000.
@@ -1135,8 +1136,8 @@ mod tests {
         let parts = "#if 0\nvoid test_a() {}\n#elif 0\nvoid test_b() {}\n#elif X\nvoid test_c() {}\n#else\nvoid test_d() {}\n#endif\n#if (1)\nvoid test_e() {}\n#elif X\nvoid test_f() {}\n#else\nvoid test_g() {}\n#endif\n#ifdef X\n#if 0\n#else\nvoid test_h() {}\n#endif\n#else\nvoid test_i() {}\n#endif\n#else\n#endif\n#if 10\nvoid test_j() {}\n#endif\n";
         let comments = "#if 0 /* x */ || 1\nvoid test_a() {}\n#endif\n#if /* 1 */ 0 // 1\nvoid test_b() {}\n#endif /* over\nvoid test_c() {}\ntwo lines */\n#define ALL \"/*\"\nvoid test_d() {}\n#if \\\n 0\nvoid test_e() {}\n#endif\n";
         assert_eq!(c_tests(comments).names, ["test_a", "test_d"]);
-        let skipped = "#if 0\n/*\n#if 0\n*/\n// #if 0 /*\ndon't /* \n\"/*\" '\\'' '\"' /* \" */\n#endif\nvoid test_a() {}\n/*\n*/ #if 0\nvoid test_b() {}\n/* */ #else\nvoid test_c() {}\n#endif\n// a \\\r\n#if 0\nvoid test_d() {}\n#define A \"/*\" // b /* c\nvoid test_e() {}\n";
-        assert_eq!(c_tests(skipped).names, ["test_a", "test_c", "test_d", "test_e"]);
+        let skipped = "#if 0\n/*\n#if 0\n*/\n// #if 0 /*\ndon't /* \n\"/*\" '\\'' '\"' /* \" */\n#endif\nvoid test_a() {}\n/*\n*/ #if 0\nvoid test_b() {}\n/* */ #else\nvoid test_c() {}\n#endif\n// a \\\r\n#if 0\nvoid test_d() {}\n#define A \"/*\" // b /* c\nvoid test_e() {}\n#if 0\nauto a = R\"(\n/*\n#endif\n)\";\n#endif\nvoid test_f() {}\n";
+        assert_eq!(c_tests(skipped).names, ["test_a", "test_c", "test_d", "test_e", "test_f"]);
         assert_eq!(c_tests(parts).names, ["test_c", "test_d", "test_e", "test_h", "test_i", "test_j"]);
         let long: String = (1..=50).map(|i| format!("    x({i})\n")).collect();
         let shown = |at| code_of(&long, (1, 50), at);

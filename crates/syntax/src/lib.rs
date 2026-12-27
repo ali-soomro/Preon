@@ -98,36 +98,52 @@ impl Grammar {
     }
 
     /// What a Python file gives a name to, outside of its functions and classes. `*` is for
-    /// importing everything.
-    pub fn python_names(text: &str) -> HashSet<String> {
+    /// importing everything. With what's imported by that name, such as `math.inf`, or nothing if
+    /// it's something new.
+    pub fn python_names(text: &str) -> HashSet<(String, String)> {
         let grammar = Grammar::for_path(Path::new("a.py")).unwrap();
         let (text, mut names) = (Rope::from_str(text), HashSet::new());
         let Some(tree) = grammar.parse(&text, None) else { return names };
+        let read = |node: tree_sitter::Node| text.get_byte_slice(node.byte_range()).map(|part| part.to_string()).unwrap_or_default();
         // The parts of the file, and whether what they mention gets its name there.
         let mut waiting = vec![(tree.root_node(), false)];
         while let Some((node, named)) = waiting.pop() {
             let part = |name: &str| node.child_by_field_name(name).map(|node| node.id());
             // Which of its parts name something, and which of them count at all.
             let (names_it, inside): (Vec<Option<usize>>, bool) = match node.kind() {
-                "identifier" | "wildcard_import" if named || node.kind() == "wildcard_import" => {
-                    names.extend(text.get_byte_slice(node.byte_range()).map(|name| name.to_string()));
+                "identifier" if named => {
+                    names.insert((read(node), String::new()));
                     continue;
                 }
                 "function_definition" | "class_definition" => (vec![part("name")], false),
                 "lambda" | "attribute" | "subscript" => continue,
                 "assignment" | "augmented_assignment" | "for_statement" => (vec![part("left")], true),
                 "named_expression" => (vec![part("name")], true),
-                "aliased_import" => (vec![part("alias")], false),
                 "import_statement" | "import_from_statement" => {
+                    let from = node.child_by_field_name("module_name").map(|module| read(module) + ".");
                     let mut cursor = node.walk();
-                    waiting.extend(node.children_by_field_name("name", &mut cursor).map(|name| (name, true)));
+                    for name in node.children_by_field_name("name", &mut cursor) {
+                        let what = name.child_by_field_name("name").map_or_else(|| read(name), read);
+                        let (name, what) = match (name.child_by_field_name("alias"), &from) {
+                            (Some(alias), from) => (read(alias), from.clone().unwrap_or_default() + &what),
+                            (None, Some(from)) => (what.clone(), format!("{from}{what}")),
+                            // `import a.b` only names `a`.
+                            (None, None) => {
+                                let first = what.split('.').next().unwrap_or("").trim().to_string();
+                                (first.clone(), first)
+                            }
+                        };
+                        names.insert((name, what));
+                    }
                     let mut cursor = node.walk();
-                    waiting.extend(node.children(&mut cursor).filter(|part| part.kind() == "wildcard_import").map(|part| (part, true)));
+                    if node.children(&mut cursor).any(|part| part.kind() == "wildcard_import") {
+                        names.insert(("*".into(), String::new()));
+                    }
                     continue;
                 }
-                // `import a.b` only names `a`. Elsewhere it's something that has a name already.
-                "dotted_name" if named => (vec![node.child(0).map(|node| node.id())], false),
-                "dotted_name" => continue,
+                // Something that has a name already, or see below.
+                "dotted_name" if !named => continue,
+                "dotted_name" => (vec![node.child(0).map(|node| node.id())], false),
                 // After `case`, a name by itself is a new one, but `a.b` and the `a` in `a()` aren't.
                 "case_pattern" | "keyword_pattern" => {
                     let new = |part: &tree_sitter::Node| part.kind() == "dotted_name" && part.child_count() == 1;
@@ -260,10 +276,16 @@ mod tests {
             ("match x:\n    case E() as f: pass\n    case (3 | 4) as g: pass", "f g"), ("match x:\n    case k.v: y = 1\n    case _: pass\n    case w: pass", "w y"),
             ("[a := b for b in c]", "a"),
         ] {
-            let mut found: Vec<_> = Grammar::python_names(code).into_iter().collect();
+            let mut found: Vec<_> = Grammar::python_names(code).into_iter().map(|(name, _)| name).collect();
             found.sort();
             assert_eq!(found.join(" "), expected, "{code}");
         }
+        let from = |code: &str| {
+            let mut found: Vec<_> = Grammar::python_names(code).into_iter().map(|(name, what)| format!("{name}={what}")).collect();
+            found.sort();
+            found.join(" ")
+        };
+        assert_eq!(from("import a.b, c.d as e\nfrom f.g import h, i as j\nfrom . import k\nl = 1"), "a=a e=c.d h=f.g.h j=f.g.i k=..k l=");
     }
 
     #[test]

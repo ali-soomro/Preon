@@ -325,8 +325,10 @@ impl Version {
         let mut theirs = if self.language == Language::Python { names(self.tests) } else { HashSet::new() };
         // Such as `all` and `sorted`.
         let used = self.tests.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| !theirs.is_empty() && BUILT_IN.contains(word));
-        theirs.extend(used.map(str::to_string).collect::<Vec<_>>());
-        theirs.is_empty() || [before, after].iter().flat_map(|own| names(own)).all(|name| name != "*" && !theirs.contains(&name))
+        theirs.extend(used.map(|word| (word.to_string(), String::new())).collect::<Vec<_>>());
+        // Importing the same thing again changes nothing.
+        let replaces = |(name, what): &(String, String)| name == "*" || theirs.iter().any(|(other, from)| name == other && (what.is_empty() || what != from));
+        theirs.is_empty() || [before, after].iter().flat_map(|own| names(own)).all(|name| !replaces(&name))
     }
 
     /// Whether these results mean it's solved: all the tests it came with have passed, so
@@ -902,7 +904,7 @@ mod tests {
     fn a_problem_isnt_solved_by_other_tests_with_the_same_names() {
         let version = PROBLEMS.iter().find(|problem| problem.title == "Invert Binary Tree").unwrap().version(Language::Python);
         let with = |own: &str| version.has_its_tests(&format!("{}\n\n{own}\n", version.tests));
-        for own in ["def test_mine():\n    assert invert(None) is None", "from math import sqrt\nx = invert(None)", "assert invert(None) == None", "class TestMine:\n    def test_example(self): pass", "from invert_binary_tree import invert as candidate\ndef test_mine(): assert candidate(None) is None", "# def test_example():"] {
+        for own in ["def test_mine():\n    assert invert(None) is None", "from invert_binary_tree import invert\n\ndef test_mine():\n    assert invert(None) is None", "from math import sqrt\nx = invert(None)", "assert invert(None) == None", "class TestMine:\n    def test_example(self): pass", "from invert_binary_tree import invert as candidate\ndef test_mine(): assert candidate(None) is None", "# def test_example():"] {
             assert!(with(own), "{own}");
         }
         for own in ["def test_example():\n    pass", "async def test_example(): pass", "test_example = print", "a, tree = 1, 2", "def level_order(x): return 1", "from other import invert", "from other import (\n    invert,\n)", "from other import *",
