@@ -196,3 +196,26 @@ fn errors_go_when_their_server_does(cx: &mut TestAppContext) {
     assert!(message(&w, cx).starts_with("Couldn't start"), "{}", message(&w, cx));
     assert!(w.read_with(cx, |w, _| w.problems().is_empty()));
 }
+
+#[gpui::test]
+fn a_server_that_starts_later_gets_every_open_file(cx: &mut TestAppContext) {
+    let (_turn, folder) = project("later", json!({}), &[("a.py", "a = 1\n"), ("b.py", "b = 1\n"), ("c.py", "c = 1\n")]);
+    allow(&programs().join("pyright-langserver"), false);
+    let (w, cx) = start(cx, &[folder.join("a.py")]);
+    allow(&programs().join("pyright-langserver"), true);
+    assert!(message(&w, cx).starts_with("Couldn't start"), "{}", message(&w, cx));
+    // What changes before it starts is part of the text that it gets.
+    cx.simulate_input("x");
+    open(&w, cx, &folder.join("b.py"));
+    open(&w, cx, &folder.join("c.py"));
+    let opened = |last: &str, times: usize| {
+        let mut names: Vec<_> = told(&folder, last, times).into_iter().filter(|line| line.starts_with("textDocument/did")).collect();
+        names.sort();
+        names
+    };
+    let each = ["a.py", "b.py", "c.py"].map(|name| format!("textDocument/didOpen {name}"));
+    assert_eq!(opened(&each[2], 1), each);
+    fs::remove_file(folder.join("fake.log")).unwrap();
+    run(&w, cx, Command::RestartServer);
+    assert_eq!(opened(&each[2], 1), each);
+}

@@ -1277,13 +1277,13 @@ impl Workspace {
             RestartServer => {
                 if let Some(key) = self.tab().server.clone() {
                     self.servers.remove(&key);
-                    for index in 0..self.tabs.len() {
-                        if self.tabs[index].server.as_ref() == Some(&key) {
-                            self.tabs[index].server = None;
-                            self.tabs[index].clear_problems();
-                            self.connect(index);
-                        }
+                    let its: Vec<usize> = (0..self.tabs.len()).filter(|index| self.tabs[*index].server.as_ref() == Some(&key)).collect();
+                    // All of them first, because the first one to connect brings the others along.
+                    for index in &its {
+                        self.tabs[*index].server = None;
+                        self.tabs[*index].clear_problems();
                     }
+                    its.into_iter().for_each(|index| self.connect(index));
                 }
             }
             command => {
@@ -1797,15 +1797,22 @@ impl Workspace {
             return;
         }
         let key = (language.name, language.root(&path));
-        if !self.servers.contains_key(&key) {
+        let running = self.servers.contains_key(&key);
+        if !running {
             self.start_server(language, key.clone());
         }
-        self.tabs[index].server = Some(key);
-        self.tabs[index].document.take_changes();
-        self.sent += 1;
-        self.tabs[index].sent = self.sent;
-        if let Some((client, path)) = self.client(index) {
-            client.did_open(path, language.id(path), self.sent, self.tabs[index].document.snapshot());
+        self.tabs[index].server = Some(key.clone());
+        // One that couldn't start before hasn't heard of the files that were opened then.
+        for other in 0..self.tabs.len() {
+            if other != index && (running || self.tabs[other].server.as_ref() != Some(&key)) {
+                continue;
+            }
+            self.tabs[other].document.take_changes();
+            self.sent += 1;
+            self.tabs[other].sent = self.sent;
+            if let Some((client, path)) = self.client(other) {
+                client.did_open(path, language.id(path), self.sent, self.tabs[other].document.snapshot());
+            }
         }
     }
 
