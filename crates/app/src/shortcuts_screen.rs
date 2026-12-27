@@ -5,7 +5,8 @@ use crate::{
     keymap::{self, Binding, Change, Command, Shortcut},
     look::look,
     paint::*,
-    settings_screen::notice_save,
+    settings_screen::{note_save, notice},
+    synced::Shared,
     workspace::*,
 };
 use editor_core::Document;
@@ -233,25 +234,24 @@ impl Workspace {
         self.changing_shortcut = true;
         let synced = self.is_synced();
         let saving = cx.background_spawn(async move {
-            let saved = keymap::save_change(&change);
-            if let Ok((before, text, _)) = &saved
-                && synced
-            {
-                let path = keymap::user_file();
-                notice_save(&std::fs::canonicalize(&path).unwrap_or(path), before, text);
-            }
-            saved
+            let notes = |before: &str, text: &str| if synced { note_save(&Shared::Shortcuts, before, text) } else { vec![] };
+            let (text, stamp, notes) = keymap::save_change(&change, notes)?;
+            notes.into_iter().for_each(editor_sync::Change::made);
+            Ok((text, stamp))
         });
         let version = self.config_version;
         cx.spawn(async move |this, cx| {
             let result = saving.await;
             this.update(cx, |this, cx| this.shortcut_saved(&file, result, version, cx)).ok();
+            if synced {
+                cx.background_spawn(async { notice() }).await;
+            }
         })
         .detach();
     }
 
     /// `version` is that of the settings when this began.
-    pub(crate) fn shortcut_saved(&mut self, file: &Path, result: Result<(String, String, Stamp), String>, version: u64, cx: &mut Context<Self>) {
+    pub(crate) fn shortcut_saved(&mut self, file: &Path, result: Result<(String, Stamp), String>, version: u64, cx: &mut Context<Self>) {
         self.changing_shortcut = false;
         let problem = match result {
             // Something newer has been applied since, so this may be out of date.
@@ -259,7 +259,7 @@ impl Workspace {
                 self.config_outdated = true;
                 String::new()
             }
-            Ok((_, text, stamp)) => {
+            Ok((text, stamp)) => {
                 // If you started editing the file meanwhile, saving it will ask what to keep.
                 let open = self.tabs.iter().position(|tab| tab.path.as_deref() == Some(file));
                 if let Some(index) = open.filter(|index| !self.tabs[*index].document.is_modified()) {

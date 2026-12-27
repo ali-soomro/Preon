@@ -3,7 +3,7 @@
 use crate::{files, keymap, look::{self, Layer}, jsonc};
 use editor_sync::{Error, Store, Values};
 use serde_json::Value;
-use std::{collections::BTreeSet, io, path::Path, time::SystemTime};
+use std::{collections::BTreeSet, io, path::{Path, PathBuf}, time::SystemTime};
 
 /// Reads and changes the files in the settings folder. `this-machine.json` is left out.
 pub struct SettingsFolder;
@@ -52,29 +52,61 @@ fn shortcuts(text: &str) -> Result<Values, Error> {
     keymap::synced_values(text).map_err(|problem| mistake("keybindings.json", problem))
 }
 
-/// The settings that a file's text has, by their names for syncing, if it's one from the settings
-/// folder and has no mistakes.
-fn values_in(path: &Path, text: &str) -> Option<Values> {
-    let is = |other: &Path| std::fs::canonicalize(other).is_ok_and(|other| other == path);
-    if is(&look::settings_file(Layer::Everywhere)) {
-        return settings(text).ok();
-    }
-    if is(&keymap::user_file()) {
-        return shortcuts(text).ok();
-    }
-    let (name, _) = look::theme_files().ok()?.into_iter().find(|(_, other)| is(other))?;
-    look::parse_theme(text).ok()?;
-    Some([(theme_key(&name), Value::from(text))].into())
+/// One of the files in the settings folder that are synced.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shared {
+    Settings,
+    Shortcuts,
+    Theme(String),
 }
 
-/// What a save changed: each setting, and its value now. The other files don't matter for this,
-/// so it also works while one of them has a mistake.
-pub fn changes(path: &Path, before: &str, after: &str) -> Vec<(String, Value)> {
-    // With a mistake in either, there's no telling. The next look at everything will.
-    let Some((before, now)) = values_in(path, before).zip(values_in(path, after)) else { return vec![] };
-    let names: BTreeSet<&String> = before.keys().chain(now.keys()).collect();
-    let changed = names.into_iter().filter(|name| before.get(*name) != now.get(*name));
-    changed.map(|name| (name.clone(), now.get(name).cloned().unwrap_or_default())).collect()
+/// Where the synced files really are, because they can be links. Finding out can take a while, so
+/// that's done now and then, in the background.
+#[derive(Default)]
+pub struct SharedFiles(Vec<(PathBuf, Shared)>);
+
+impl SharedFiles {
+    pub fn find() -> Self {
+        let mut files = vec![(look::settings_file(Layer::Everywhere), Shared::Settings), (keymap::user_file(), Shared::Shortcuts)];
+        files.extend(look::theme_files().unwrap_or_default().into_iter().map(|(name, path)| (path, Shared::Theme(name))));
+        for (path, _) in &mut files {
+            // It may not be there yet.
+            let folder = path.parent().and_then(|folder| std::fs::canonicalize(folder).ok());
+            let there = folder.zip(path.file_name()).map(|(folder, name)| folder.join(name));
+            if let Some(real) = std::fs::canonicalize(&path).ok().or(there) {
+                *path = real;
+            }
+        }
+        SharedFiles(files)
+    }
+
+    pub fn get(&self, path: &Path) -> Option<Shared> {
+        self.0.iter().find(|(other, _)| other == path).map(|(_, shared)| shared.clone())
+    }
+}
+
+impl Shared {
+    /// The settings in a text, by their names for syncing, if there are no mistakes in it.
+    fn values(&self, text: &str) -> Option<Values> {
+        match self {
+            Shared::Settings => settings(text).ok(),
+            Shared::Shortcuts => shortcuts(text).ok(),
+            Shared::Theme(name) => {
+                look::parse_theme(text).ok()?;
+                Some([(theme_key(name), Value::from(text))].into())
+            }
+        }
+    }
+
+    /// What a save changes: each setting, and its value then. The other files don't matter for
+    /// this, so it also works while one of them has a mistake.
+    pub fn changes(&self, before: &str, after: &str) -> Vec<(String, Value)> {
+        // With a mistake in either, there's no telling. The next look at everything will.
+        let Some((before, now)) = self.values(before).zip(self.values(after)) else { return vec![] };
+        let names: BTreeSet<&String> = before.keys().chain(now.keys()).collect();
+        let changed = names.into_iter().filter(|name| before.get(*name) != now.get(*name));
+        changed.map(|name| (name.clone(), now.get(name).cloned().unwrap_or_default())).collect()
+    }
 }
 
 impl Store for SettingsFolder {

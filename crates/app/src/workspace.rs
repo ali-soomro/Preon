@@ -9,8 +9,9 @@ use crate::{
     problems::ProblemsScreen,
     search::{MAX_MATCHES, Matches, Search},
     session::{SavedTab, Session, Store},
-    settings_screen::{SettingsScreen, SyncStatus, notice_save},
+    settings_screen::{SettingsScreen, SyncStatus, note_save, notice},
     shortcuts_screen::Shortcuts,
+    synced::SharedFiles,
     tests_panel::Tests,
 };
 use editor_core::{Change, Document, Edit, Indent as Indentation, Motion, Position, Selection};
@@ -210,6 +211,7 @@ pub struct Workspace {
     pub(crate) window_screen: Option<String>,
     /// Goes up when the settings are applied, so that nothing older is applied later.
     pub(crate) config_version: u64,
+    pub(crate) shared_files: SharedFiles,
     /// What's applied may not be the latest, so `watch_config` has to read it again.
     pub(crate) config_outdated: bool,
     /// The folder you chose to work in.
@@ -322,6 +324,7 @@ impl Workspace {
             window_bounds: None,
             window_screen: screen_of(window, cx),
             config_version: 0,
+            shared_files: SharedFiles::default(),
             config_outdated: false,
             folder: None,
             recent: vec![],
@@ -857,21 +860,24 @@ impl Workspace {
         }
         tab.saving = Some(path.clone());
         let (id, state, text) = (tab.id, tab.document.begin_save(), tab.document.snapshot());
+        // Of the synced settings, each save counts, also if the next one takes it back.
+        let shared = self.shared_files.get(&path).filter(|_| self.is_synced());
         let writing = cx.background_spawn({
             let path = path.clone();
-            // The settings, perhaps. Each save counts, also if the next one takes it back.
-            let noticed = self.is_synced() && path.extension().is_some_and(|extension| extension == "json");
+            let shared = shared.clone();
             async move {
-                let before = if noticed { files::read_config(&path).unwrap_or_default() } else { String::new() };
-                let saved = files::write(&path, replaces, text.chunks());
-                if noticed && saved.is_ok() {
-                    notice_save(&path, &before, &text.to_string());
-                }
-                saved
+                let notes = shared.map(|shared| note_save(&shared, &files::read_config(&path).unwrap_or_default(), &text.to_string()));
+                let saved = files::write(&path, replaces, text.chunks())?;
+                notes.into_iter().flatten().for_each(editor_sync::Change::made);
+                Ok::<_, std::io::Error>(saved)
             }
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = writing.await;
+            if shared.is_some() {
+                // Can wait for a sync, so nothing waits for it.
+                cx.background_spawn(async { notice() }).detach();
+            }
             this.update_in(cx, |this, window, cx| {
                 let Some(index) = this.index_of(id) else { return };
                 this.tabs[index].saving = None;
@@ -2352,7 +2358,7 @@ mod tests {
         let (workspace, cx) = with(cx, "");
         let file = std::env::temp_dir().join(format!("editor-late-{}", std::process::id()));
         std::fs::write(&file, "").unwrap();
-        let saved = |keys: &str| Ok((String::new(), format!("[{{ \"keys\": \"{keys}\", \"command\": \"edit.undo\" }}]"), files::stamp(&file).unwrap()));
+        let saved = |keys: &str| Ok((format!("[{{ \"keys\": \"{keys}\", \"command\": \"edit.undo\" }}]"), files::stamp(&file).unwrap()));
         workspace.update(cx, |w, cx| {
             w.shortcut_saved(&file, saved("f8"), w.config_version, cx);
             assert!(!w.config_outdated);

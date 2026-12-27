@@ -668,6 +668,20 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     wait("the sync after the settings screen", &w, cx, |w| !w.is_syncing());
     assert_eq!(font_size(), 25);
 
+    // Saving anything else has nothing to do with it, even while a sync is busy.
+    let lock = fs::File::create(PathBuf::from(std::env::var_os("EDITOR_DATA_DIR").unwrap()).join("sync/changes.lock")).unwrap();
+    lock.lock().unwrap();
+    let data = folder.join("data.json");
+    fs::write(&data, "[1]").unwrap();
+    w.update_in(cx, |w, window, cx| w.open(data.clone(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_input(" ");
+    cx.simulate_keystrokes("cmd-s");
+    cx.run_until_parked();
+    assert_eq!((fs::read_to_string(&data).unwrap().as_str(), w.read_with(cx, |w, _| w.is_modified())), (" [1]", false));
+    cx.simulate_keystrokes("cmd-w");
+    lock.unlock().unwrap();
+
     // A change that couldn't be saved isn't one.
     values.0.insert("settings/font_size".into(), json!(41));
     other.run(&remote, &mut values, &|| true).unwrap();

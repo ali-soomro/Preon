@@ -5,16 +5,16 @@ use crate::{
     languages,
     look::{self, Layer, look},
     paint::*,
-    synced::{self, SettingsFolder, setting_key},
+    synced::{SettingsFolder, Shared, SharedFiles, setting_key},
     workspace::*,
 };
 use editor_core::Document;
-use editor_sync::{Error, Remote, Report, Sync, TURNED_OFF, github};
+use editor_sync::{Change, Error, Remote, Report, Sync, TURNED_OFF, github};
 use gpui::{Context, MouseButton, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, atomic::{AtomicBool, Ordering}},
     time::{Duration, Instant, SystemTime},
 };
@@ -67,6 +67,7 @@ struct Config {
     shortcuts: Vec<keymap::Binding>,
     look: look::Loaded,
     themes: Vec<String>,
+    shared: SharedFiles,
     /// Files from the folder that are open and have changed: the version shown, and what's new.
     tabs: Vec<(PathBuf, Option<Stamp>, String, Stamp)>,
     problems: Vec<String>,
@@ -83,7 +84,7 @@ impl Config {
             let (text, disk) = files::read(&path).ok()?;
             Some((path, shown, text, disk?))
         });
-        Config { shortcuts, look, themes: theme_names(), tabs: tabs.collect(), problems }
+        Config { shortcuts, look, themes: theme_names(), shared: SharedFiles::find(), tabs: tabs.collect(), problems }
     }
 }
 
@@ -126,16 +127,14 @@ fn engine() -> Sync {
 
 /// Writes down when you changed a setting, also while a sync is running. With a mistake in a file,
 /// it waits until that's fixed.
-fn notice() {
+pub(crate) fn notice() {
     let _ = engine().notice(&mut SettingsFolder);
 }
 
-/// The same for a file that you've just saved, which is known to have had this in it.
-pub(crate) fn notice_save(path: &Path, before: &str, after: &str) {
-    for (name, value) in synced::changes(path, before, after) {
-        engine().note(&name, value, SystemTime::now()).made();
-    }
-    notice();
+/// Notes for what saving one of these files is about to change. It never waits.
+pub(crate) fn note_save(shared: &Shared, before: &str, after: &str) -> Vec<Change> {
+    let now = SystemTime::now();
+    shared.changes(before, after).into_iter().map(|(name, value)| engine().note(&name, value, now)).collect()
 }
 
 /// `new` is for a repository you've just chosen, which isn't remembered until it works.
@@ -261,6 +260,7 @@ impl Workspace {
         self.config_version += 1;
         self.apply_look(config.look, cx);
         self.apply_shortcuts(config.shortcuts, cx);
+        self.shared_files = config.shared;
         if let Some(screen) = &mut self.settings {
             screen.themes = config.themes;
         }
@@ -294,7 +294,8 @@ impl Workspace {
             files.into_iter().map(|path| (files::stamp(&path), path)).collect::<Vec<_>>()
         };
         cx.spawn(async move |this, cx| {
-            let mut last = cx.background_spawn(async move { stamps() }).await;
+            let (mut last, shared) = cx.background_spawn(async move { (stamps(), SharedFiles::find()) }).await;
+            this.update(cx, |this, _| this.shared_files = shared).ok();
             let mut remote = files::stamp(&remote_file());
             loop {
                 cx.background_executor().timer(Duration::from_millis(500)).await;

@@ -540,17 +540,18 @@ fn add(text: &str, binding: &Binding) -> String {
     text
 }
 
-/// Changes your keybindings file. The caller still has to `load` it. Returns what was in it, and
-/// what is now.
-pub fn save_change(change: &Change) -> Result<(String, String, crate::files::Stamp), String> {
+/// Changes your keybindings file. The caller still has to `load` it. Returns what's in it now, and
+/// what `about_to` made of its old and new text just before.
+pub fn save_change<T>(change: &Change, about_to: impl FnOnce(&str, &str) -> T) -> Result<(String, crate::files::Stamp, T), String> {
     let path = user_file();
     let explain = |error: std::io::Error| format!("Couldn't change your keybindings: {error}");
     let expected = crate::files::stamp(&path);
     let before = read_user_file().map_err(explain)?;
     let text = rewrite(&before, change)?;
     std::fs::create_dir_all(path.parent().unwrap()).map_err(explain)?;
+    let made = about_to(&before, &text);
     let stamp = crate::files::write(&path, expected, std::iter::once(text.as_str())).map_err(explain)?;
-    Ok((before, text, stamp))
+    Ok((text, stamp, made))
 }
 
 /// Replaces all keybindings with the defaults plus yours. Returns any problems found.
