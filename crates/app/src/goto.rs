@@ -78,13 +78,20 @@ fn list(root: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// How well `query` fits, or `None` if its letters aren't all there in order. Higher is better.
+/// The same letters in the same form. Some files store the accents in their names separately.
+fn plain(text: &str) -> String {
+    if text.is_ascii() { text.to_string() } else { normal(text) }
+}
+
+/// How well `query`, which is `plain`, fits, or `None` if its letters aren't all there in order. Higher is better.
 fn score(query: &str, text: &str) -> Option<i32> {
     // Names of any normal length. Longer ones would take too long.
-    let text: Vec<char> = text.chars().take(1000).collect();
+    let text: Vec<char> = plain(text).chars().take(1000).collect();
     let name = text.iter().rposition(|c| *c == '/').map_or(0, |at| at + 1);
-    let query: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect();
-    let same = |a: char, b: char| a.to_lowercase().eq([b]);
+    // One letter for each, also for the İ, which gets a dot of its own in lowercase.
+    let lower = |c: char| c.to_lowercase().next();
+    let query: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).filter_map(lower).collect();
+    let same = |a: char, b: char| lower(a) == Some(b);
     // Trying each place for the first letter finds "two sum" in "two_sum" and not spread out.
     let from = |start: usize| {
         let (mut total, mut last, mut at) = (0, None, start);
@@ -153,7 +160,7 @@ impl Workspace {
 
     pub(crate) fn update_goto(&mut self) {
         let Some(goto) = &self.goto else { return };
-        let query = goto.input.slice(0..goto.input.len());
+        let query = plain(&goto.input.slice(0..goto.input.len()));
         let tab = self.tab();
         let document = &tab.document;
         let mut rows: Vec<(i32, Row)> = vec![];
@@ -389,6 +396,11 @@ mod tests {
         assert_eq!(best("tree", &["trees/invert.py", "misc/tree.py"]), "misc/tree.py");
         assert_eq!(best("ts", &["tests.py", "two_sum.py"]), "two_sum.py");
         assert_eq!(best("é漢", &["e.py", "É漢.py"]), "É漢.py");
+        // However the letters are stored, and in Turkish too.
+        for (query, text) in [("caf\u{e9}", "cafe\u{301}.py"), ("cafe\u{301}", "Caf\u{e9}.py"), ("İ", "İ"), ("İstanbul", "İstanbul.py"), ("istanbul", "İstanbul.py")] {
+            assert!(score(&plain(query), text).is_some(), "{query} {text}");
+        }
+        assert!(score(&plain("cafe\u{301}"), "cafe.py").is_none());
         let started = std::time::Instant::now();
         for text in ["a".repeat(200_000), format!("{}b", "a".repeat(200_000))] { score("ab", &text); }
         assert!(started.elapsed().as_secs() < 2);

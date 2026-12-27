@@ -67,7 +67,7 @@ fn name_at(document: &Document, at: usize) -> Range<usize> {
 
 /// The usual way to write the same letters (NFKC).
 #[cfg(target_os = "macos")]
-fn normal(text: &str) -> String {
+pub(crate) fn normal(text: &str) -> String {
     use std::ffi::c_void;
     #[repr(C)]
     struct Part {
@@ -102,7 +102,7 @@ fn normal(text: &str) -> String {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn normal(text: &str) -> String {
+pub(crate) fn normal(text: &str) -> String {
     text.to_string()
 }
 
