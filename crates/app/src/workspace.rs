@@ -269,17 +269,52 @@ pub(crate) struct Popup {
     extra: Vec<Vec<(bool, Edit)>>,
     /// Indices into `items` that match what's typed.
     pub(crate) shown: Vec<usize>,
+    /// How each of those fits.
+    fits: Vec<Fit>,
     pub(crate) selected: usize,
     /// Part of a word was typed since it opened, or before.
     begun: bool,
     /// You moved in it. Otherwise it only offers something, and must not get in the way of
     /// starting a new line.
     moved: bool,
-    /// You asked for everything, without typing anything first.
+    /// You asked for this list. It didn't open by itself.
     asked: bool,
 }
 
+/// How a name fits what you've typed, the best first. The exact name has to come before others, or
+/// Enter would turn `node` into `Node`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Fit {
+    Same,
+    /// The same but for capitals.
+    SameLetters,
+    GoesOn,
+    GoesOnInOtherCapitals,
+    /// Only has the letters in this order.
+    InOrder,
+}
+
+impl Fit {
+    fn of(name: &str, typed: &str) -> Option<Fit> {
+        if name.starts_with(typed) {
+            return Some(if name == typed { Fit::Same } else { Fit::GoesOn });
+        }
+        let (name, typed) = (name.to_lowercase(), typed.to_lowercase());
+        if name.starts_with(&typed) {
+            return Some(if name == typed { Fit::SameLetters } else { Fit::GoesOnInOtherCapitals });
+        }
+        let mut letters = name.chars();
+        typed.chars().all(|c| letters.any(|l| l == c)).then_some(Fit::InOrder)
+    }
+}
+
 impl Popup {
+    /// Whether taking what's selected would leave the text as it is.
+    fn changes_nothing(&self, typed: &str) -> bool {
+        let index = self.shown[self.selected];
+        self.items[index].text == typed && self.extra[index].is_empty() && self.replaces[index].is_none_or(|(_, after)| after == 0)
+    }
+
     pub(crate) fn item(&self, row: usize) -> &Completion {
         &self.items[self.shown[row]]
     }
@@ -310,8 +345,9 @@ pub struct Workspace {
     pub(crate) marked: Option<Range<usize>>,
     /// Where that text starts at every cursor, the first one included.
     marked_at: Vec<usize>,
-    /// You asked for the next list of completions, instead of it opening while you type.
-    list_wanted: bool,
+    /// You asked for completions of the word that begins here in this tab, instead of the list
+    /// opening while you type. That goes for every answer until you're done with the word.
+    list_wanted: Option<(u64, usize)>,
     pub(crate) bounds: Bounds<Pixels>,
     /// Where the main cursor was last drawn.
     pub(crate) caret: Point<Pixels>,
@@ -445,7 +481,7 @@ impl Workspace {
             changing_shortcut: false,
             marked: None,
             marked_at: vec![],
-            list_wanted: false,
+            list_wanted: None,
             bounds: Bounds::default(),
             caret: Point::default(),
             box_caret: Point::default(),
@@ -843,12 +879,19 @@ impl Workspace {
         tab.document.edit(smallest_edit(&tab.text(), text).into_iter().collect());
         let state = tab.document.begin_save();
         tab.document.mark_saved(state);
-        self.popup = None;
+        self.end_completion();
         self.changed(index);
     }
 
-    pub(crate) fn close_popups(&mut self) {
+    fn end_completion(&mut self) {
         self.popup = None;
+        self.list_wanted = None;
+        // Nor may an answer that's still on its way open it again.
+        self.pending.retain(|_, pending| !matches!(pending.ask, Ask::Completion));
+    }
+
+    pub(crate) fn close_popups(&mut self) {
+        self.end_completion();
         self.hover = None;
         self.rename = None;
         self.goto = None;
@@ -1206,8 +1249,8 @@ impl Workspace {
             return;
         }
         if *command == Cancel {
-            // Nor what's still on its way.
-            self.pending.retain(|_, pending| !matches!(pending.ask, Ask::Completion | Ask::Hover));
+            // Also the hover that's still on its way.
+            self.pending.retain(|_, pending| !matches!(pending.ask, Ask::Hover));
         }
         if let Some(popup) = &mut self.popup {
             let count = popup.shown.len();
@@ -1220,15 +1263,15 @@ impl Workspace {
                 // Otherwise it starts a new line, as if the list weren't there.
                 Newline if self.is_choosing() => return self.accept_completion(),
                 Indent => return self.accept_completion(),
-                Cancel => return self.popup = None,
+                Cancel => return self.end_completion(),
                 _ => {}
             }
         }
         let had_hover = self.hover.take().is_some();
         // Deleting narrows or widens the list. Anything else closes it.
         let keep_popup = *command == DeleteLeft && self.popup.is_some();
-        if !keep_popup {
-            self.popup = None;
+        if *command != DeleteLeft {
+            self.end_completion();
         }
         self.marked = None;
         let page = ((f32::from(self.bounds.size.height) / look().line_height) as isize - 2).max(1);
@@ -1292,7 +1335,7 @@ impl Workspace {
 
             Complete if document.selections().len() > 1 => self.message = "Completing works with one cursor only".into(),
             Complete => {
-                self.list_wanted = true;
+                self.list_wanted = Some((self.tab().id, self.typed_word().start));
                 self.ask(Ask::Completion);
             }
             Hover => self.ask(Ask::Hover),
@@ -1345,6 +1388,10 @@ impl Workspace {
         // Selecting everything shouldn't jump to the end of the file.
         self.tab_mut().reveal |= *command != SelectAll && *command != Copy;
         self.changed(self.active);
+        if *command == DeleteLeft && self.typed_word().is_empty() {
+            // Whatever comes next here is another word.
+            self.list_wanted = None;
+        }
         if keep_popup {
             self.filter_popup();
         }
@@ -1559,7 +1606,7 @@ impl Workspace {
                     Err(error) => return this.message = error,
                 };
                 let count = edits.len();
-                this.popup = None;
+                this.end_completion();
                 this.tab_mut().document.edit(edits);
                 this.changed(this.active);
                 if all {
@@ -1732,14 +1779,13 @@ impl Workspace {
         self.changed(self.active);
         let last = text.chars().last().unwrap_or(' ');
         let word = is_in_names(last);
-        self.list_wanted = false;
         if word || self.is_after_member_sign() {
-            if word { self.filter_popup() } else { self.popup = None }
+            if word { self.filter_popup() } else { self.end_completion() }
             if self.tab().document.selections().len() == 1 {
                 self.ask(Ask::Completion);
             }
         } else {
-            self.popup = None;
+            self.end_completion();
         }
     }
 
@@ -1756,13 +1802,10 @@ impl Workspace {
     fn is_choosing(&self) -> bool {
         let Some(popup) = &self.popup else { return false };
         let typed = self.tab().document.slice(self.typed_word());
-        let index = popup.shown[popup.selected];
-        // Taking what's there already would change nothing.
-        let same = popup.items[index].text == typed && popup.extra[index].is_empty() && popup.replaces[index].is_none_or(|(_, after)| after == 0);
-        // Of a list that opened by itself, only something that goes on from what you've typed.
-        let (name, begun) = (popup.items[index].filter.to_lowercase(), typed.to_lowercase());
-        let begins = !typed.is_empty() && name.starts_with(&begun) && name != begun;
-        (popup.moved || popup.asked || begins) && !same
+        // Of a list that opened by itself, only something that goes on from what you've typed,
+        // and only if that isn't a name already.
+        let goes_on = !typed.is_empty() && popup.fits[0] > Fit::SameLetters && popup.fits[popup.selected] < Fit::InOrder;
+        (popup.moved || popup.asked || goes_on) && !popup.changes_nothing(&typed)
     }
 
     /// How this file is indented: the language's rules, and one step.
@@ -2061,8 +2104,12 @@ impl Workspace {
                     edits.collect()
                 });
                 let (replaces, extra) = (replaces.collect(), extra.collect());
-                let asked = self.list_wanted && self.typed_word().is_empty();
-                self.popup = Some(Popup { items, replaces, extra, shown: vec![], selected: 0, begun: false, moved: false, asked });
+                let asked = self.list_wanted == Some((self.tab().id, self.typed_word().start));
+                // This may only bring the list up to date, so what you've picked stays.
+                let picked = self.popup.as_ref().filter(|popup| popup.moved).map(|popup| popup.item(popup.selected).clone());
+                let picked = picked.and_then(|picked| items.iter().position(|item| item.is_like(&picked)));
+                let (shown, moved) = (picked.into_iter().collect(), picked.is_some());
+                self.popup = Some(Popup { items, replaces, extra, shown, fits: vec![], selected: 0, begun: false, moved, asked });
                 self.filter_popup();
             }
             Ask::Hover => {
@@ -2138,7 +2185,7 @@ impl Workspace {
                 match (result, this.index_of(id)) {
                     (Ok(Some(edit)), Some(index)) if this.tabs[index].document.version() == version => {
                         this.tabs[index].document.edit(vec![edit]);
-                        this.popup = None;
+                        this.end_completion();
                         this.changed(index);
                     }
                     (Err(error), _) => this.message = format!("Couldn't format: {error}"),
@@ -2170,7 +2217,7 @@ impl Workspace {
         let at = |at: usize| at.min(document.line_end(document.line_of(at)));
         let selections = document.selections().iter().map(|s| Selection { anchor: at(s.anchor), head: at(s.head) }).collect();
         document.set_selections(selections);
-        self.popup = None;
+        self.end_completion();
         self.changed(index);
         true
     }
@@ -2184,10 +2231,9 @@ impl Workspace {
 
     fn filter_popup(&mut self) {
         let word = self.typed_word();
-        let exact = self.tab().document.slice(word.clone());
-        let typed = exact.to_lowercase();
+        let typed = self.tab().document.slice(word.clone());
         let after_member_sign = self.is_after_member_sign();
-        let Some(popup) = &mut self.popup else { return };
+        let Some(mut popup) = self.popup.take() else { return };
         popup.begun |= !typed.is_empty();
         let offers = !typed.is_empty() || (!popup.begun && (popup.asked || after_member_sign));
         // After deleting everything that was typed, there's nothing to complete. And after
@@ -2195,36 +2241,32 @@ impl Workspace {
         let starts = popup.replaces.iter().flatten().map(|(start, _)| *start);
         let changes = popup.extra.iter().flatten().filter(|(after, _)| !after).map(|(_, edit)| edit.range.end);
         if !offers || starts.chain(changes).any(|at| at > word.end) {
-            self.popup = None;
+            self.end_completion();
             return;
         }
-        let rank = |item: &Completion| {
-            // The exact name comes first, or Enter would turn `node` into `Node`.
-            if item.filter.starts_with(&exact) {
-                return Some(if item.filter == exact { 0 } else { 1 });
-            }
-            let name = item.filter.to_lowercase();
-            if name.starts_with(&typed) {
-                return Some(2);
-            }
-            // Otherwise the letters must at least appear in order.
-            let mut letters = name.chars();
-            typed.chars().all(|c| letters.any(|l| l == c)).then_some(3)
-        };
-        let mut shown: Vec<(i32, usize)> =
-            popup.items.iter().enumerate().filter_map(|(i, item)| Some((rank(item)?, i))).collect();
-        shown.sort();
-        popup.shown = shown.into_iter().map(|(_, i)| i).collect();
-        popup.selected = 0;
+        let picked = popup.moved.then(|| popup.shown[popup.selected]);
+        let document = &self.tab().document;
+        let fits = popup.items.iter().zip(&popup.replaces).enumerate().filter_map(|(i, (item, replaces))| {
+            // What it replaces can be more than the word, such as the quotes around it.
+            let more = replaces.into_iter().flat_map(|&(start, after)| [word.end, document.floor(word.end + after)].map(|end| document.slice(start..end)));
+            let fit = std::iter::once(typed.clone()).chain(more).filter_map(|typed| Fit::of(&item.filter, &typed)).min();
+            Some((fit?, i))
+        });
+        let mut fits: Vec<(Fit, usize)> = fits.collect();
+        fits.sort();
+        (popup.fits, popup.shown) = fits.into_iter().unzip();
+        // What you've picked stays, as long as it fits.
+        let row = picked.and_then(|picked| popup.shown.iter().position(|i| *i == picked));
+        (popup.selected, popup.moved) = (row.unwrap_or(0), row.is_some());
         // Nothing to offer, or the word is already complete.
-        let done = popup.shown.len() == 1 && popup.item(0).text == exact;
-        if popup.shown.is_empty() || done {
-            self.popup = None;
+        if popup.shown.len() > 1 || popup.shown.len() == 1 && !popup.changes_nothing(&typed) {
+            self.popup = Some(popup);
         }
     }
 
     fn accept_completion(&mut self) {
         let Some(popup) = self.popup.take() else { return };
+        self.end_completion();
         // It was asked for at one place only.
         if self.tab().document.selections().len() > 1 {
             return;
@@ -2644,7 +2686,7 @@ impl EntityInputHandler for Workspace {
     }
 
     fn replace_and_mark_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, selected: Option<Range<usize>>, window: &mut Window, cx: &mut Context<Self>) {
-        self.popup = None;
+        self.end_completion();
         let ranges = self.input_ranges(range);
         // Where each one is once the ones before it are replaced.
         let mut starts = vec![];
@@ -2783,7 +2825,7 @@ mod tests {
         assert_eq!(enter_after(cx, "/a.py", "Fal", "False", nothing), "False");
         assert_eq!(enter_after(cx, "/a.py", "x.", "real", |w, window, cx| w.run(&Run(Command::Down), window, cx)), "x.real");
         assert_eq!(enter_after(cx, "/a.py", "x.", "real", |w, window, cx| {
-            w.list_wanted = true;
+            w.run(&Run(Command::Complete), window, cx);
             w.answered(Ask::Completion, json!([{ "label": "imag" }]), window, cx);
         }), "x.imag");
         // Deleting everything that was typed leaves nothing to complete.
@@ -2800,7 +2842,7 @@ mod tests {
         }), "x.\n");
         // Also of a list that you asked for before typing anything.
         assert_eq!(enter_after(cx, "/a.py", "", "ValueError", |w, window, cx| {
-            w.list_wanted = true;
+            w.run(&Run(Command::Complete), window, cx);
             w.answered(Ask::Completion, json!([{ "label": "ValueError" }]), window, cx);
             assert!(w.popup.is_some());
             w.typed("v");
@@ -3091,6 +3133,7 @@ mod tests {
                 (&["Counter", "counter", "counters"], "counter", "counter\n"),
                 (&["NodeList", "nodes", "node_count"], "node", "node_count"),
                 (&["False"], "false", "false\n"),
+                (&["False", "false_count"], "false", "false\n"),
                 // Only has the same letters somewhere, so it's not what you've begun to type.
                 (&["bad_optional_access"], "optional", "optional\n"),
             ] {
@@ -3100,6 +3143,88 @@ mod tests {
                 w.answered(Ask::Completion, json!(items), window, cx);
                 w.run(&Run(Command::Newline), window, cx);
                 assert_eq!(w.text(), expected, "{typed} from {offered:?}");
+            }
+            // If you've asked for the list, Enter takes what's selected.
+            for (before, after) in [("", ""), ("", "a"), ("a", ""), ("a", "r")] {
+                w.tab_mut().document = Document::new("");
+                w.typed("fb");
+                w.run(&Run(Command::Complete), window, cx);
+                // Typing on brings a new answer, but it's still the list you've asked for.
+                for more in [before, after] {
+                    if !more.is_empty() { w.typed(more); }
+                    w.answered(Ask::Completion, json!([{ "label": "foo_bar" }]), window, cx);
+                }
+                w.run(&Run(Command::Newline), window, cx);
+                assert_eq!(w.text(), "foo_bar", "{before} {after}");
+            }
+            // The same with what you've picked, however the list changes meanwhile.
+            for refreshed in [false, true] {
+                w.tab_mut().document = Document::new("");
+                w.typed("f");
+                w.answered(Ask::Completion, json!([{ "label": "fab" }, { "label": "foo_bar" }]), window, cx);
+                w.run(&Run(Command::Down), window, cx);
+                w.typed("b");
+                if refreshed { w.answered(Ask::Completion, json!([{ "label": "fab" }, { "label": "fb_a" }, { "label": "foo_bar" }]), window, cx); }
+                w.run(&Run(Command::Newline), window, cx);
+                assert_eq!(w.text(), "foo_bar", "{refreshed}");
+            }
+            // It ends with the word, with Escape, and when nothing is left of it.
+            for (keys, text) in [
+                (&[" ", "fb"][..], "fb fb\n"),
+                (&["escape", "a"], "fba\n"),
+                (&["delete", "delete", "fb"], "fb\n"),
+                (&["take", "select", "fb"], "fb\n"),
+                (&["select", "fb"], "fb\n"),
+            ] {
+                for answered in [true, false] {
+                    w.tab_mut().document = Document::new("");
+                    w.typed("fb");
+                    w.run(&Run(Command::Complete), window, cx);
+                    if answered { w.answered(Ask::Completion, json!([{ "label": "foo_bar" }]), window, cx); }
+                    for key in keys {
+                        match *key {
+                            "escape" => w.run(&Run(Command::Cancel), window, cx),
+                            "delete" => w.run(&Run(Command::DeleteLeft), window, cx),
+                            "take" => w.run(&Run(Command::Indent), window, cx),
+                            "select" => w.run(&Run(Command::SelectAll), window, cx),
+                            text => w.typed(text),
+                        }
+                    }
+                    w.answered(Ask::Completion, json!([{ "label": "foo_bar" }]), window, cx);
+                    w.run(&Run(Command::Newline), window, cx);
+                    assert_eq!(w.text(), text, "{keys:?} {answered}");
+                }
+            }
+            // Two can only differ in what they import.
+            let from = |module: &str, end: usize| {
+                let at = |c: usize| json!({ "line": 1, "character": c });
+                let import = json!([{ "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } }, "newText": format!("from {module} import Pattern\n") }]);
+                json!({ "label": "Pattern", "additionalTextEdits": import, "textEdit": { "range": { "start": at(0), "end": at(end) }, "newText": "Pattern" } })
+            };
+            w.tab_mut().document = Document::new("\n");
+            w.tab_mut().document.set_selections(vec![Selection::cursor(1)]);
+            w.typed("Pa");
+            w.answered(Ask::Completion, json!([from("re", 2), from("typing", 2)]), window, cx);
+            w.run(&Run(Command::Down), window, cx);
+            w.typed("t");
+            w.answered(Ask::Completion, json!([from("re", 3), from("typing", 3)]), window, cx);
+            w.run(&Run(Command::Newline), window, cx);
+            assert_eq!(w.text(), "from typing import Pattern\n\nPattern");
+            // The next one that opens by itself isn't.
+            w.tab_mut().document = Document::new("");
+            w.typed("fb");
+            w.answered(Ask::Completion, json!([{ "label": "foo_bar" }]), window, cx);
+            w.run(&Run(Command::Newline), window, cx);
+            assert_eq!(w.text(), "fb\n");
+            // Pyright offers what fits in a string with its quotes, and replaces them too.
+            for (typed, expected) in [("fo", "f(\"foobar\")"), ("fb", "f(\"fb\n\")"), ("foobar", "f(\"foobar\n\")"), ("Foobar", "f(\"Foobar\n\")")] {
+                w.tab_mut().document = Document::new("f(\"\")");
+                w.tab_mut().document.set_selections(vec![Selection::cursor(3)]);
+                w.typed(typed);
+                let range = json!({ "start": { "line": 0, "character": 2 }, "end": { "line": 0, "character": 4 + typed.len() } });
+                w.answered(Ask::Completion, json!([{ "label": "\"foobar\"", "textEdit": { "range": range, "newText": "\"foobar\"" } }]), window, cx);
+                w.run(&Run(Command::Newline), window, cx);
+                assert_eq!(w.text().replace("    ", ""), expected);
             }
             // They're still on the list, for the arrow keys and Tab.
             for (offered, typed) in [("bad_optional_access", "optional"), ("False", "false")] {
@@ -3123,6 +3248,24 @@ mod tests {
             w.tab_mut().document.set_selections(vec![Selection::cursor(5)]);
             w.server_event(key, 9, Event::Response { id: 1, result: Ok(list([0, 2], "foo")) }, window, cx);
             assert!(w.popup.is_none());
+        });
+    }
+
+    /// The answer can still be on its way when you press Escape or do something else.
+    #[gpui::test]
+    fn completion_that_you_ended_doesnt_come_back(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "pri");
+        workspace.update_in(cx, |w, window, cx| {
+            let key: ServerKey = ("Python", PathBuf::from("/"));
+            w.servers.insert(key.clone(), Server::new(9, None));
+            for (id, end) in [None, Some(Command::Cancel), Some(Command::SelectAll)].into_iter().enumerate() {
+                w.tab_mut().document.set_selections(vec![Selection::cursor(3)]);
+                let pending = Pending { ask: Ask::Completion, tab: w.tab().id, edits: w.edits, cursor: w.cursor() };
+                w.pending.insert((9, id as u64), pending);
+                if let Some(command) = end { w.run(&Run(command), window, cx); }
+                w.server_event(key.clone(), 9, Event::Response { id: id as u64, result: Ok(json!([{ "label": "print" }])) }, window, cx);
+                assert_eq!(w.popup.is_some(), end.is_none(), "{end:?}");
+            }
         });
     }
 
