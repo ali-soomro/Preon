@@ -38,7 +38,7 @@ const FONTS: &[&str] = &[
 
 #[derive(Default)]
 pub(crate) struct SyncStatus {
-    remote: Option<Remote>,
+    pub(crate) remote: Option<Remote>,
     running: bool,
     /// Tells apart the answer for this repository from one for an earlier choice.
     number: u64,
@@ -124,6 +124,12 @@ fn engine() -> Sync {
     Sync::new(data_folder().join("sync"), kind)
 }
 
+/// Writes down when you changed a setting, also while a sync is running. With a mistake in a file,
+/// it waits until that's fixed.
+pub(crate) fn notice() {
+    let _ = engine().notice(&mut SettingsFolder);
+}
+
 /// `new` is for a repository you've just chosen, which isn't remembered until it works.
 fn sync(remote: &Remote, new: bool, cancelled: &AtomicBool) -> Result<Report, Error> {
     let engine = engine();
@@ -201,6 +207,9 @@ impl Workspace {
         // At once, so that what comes next starts from it. The rest is up to `watch_config`.
         self.config_version += 1;
         self.apply_look(look::read(), cx);
+        if self.sync.remote.is_some() {
+            cx.background_spawn(async { notice() }).detach();
+        }
         cx.notify();
         Ok(())
     }
@@ -272,9 +281,7 @@ impl Workspace {
                     let Ok((version, tabs, synced)) = this.update(cx, |this, _| (this.config_version, this.saved_tabs(), this.sync.remote.is_some())) else { break };
                     let reading = cx.background_spawn(async move {
                         if synced {
-                            // Also while a sync is running. With a mistake in a file, it waits
-                            // until that's fixed.
-                            let _ = engine().notice(&mut SettingsFolder);
+                            notice();
                         }
                         Config::read(tabs)
                     });

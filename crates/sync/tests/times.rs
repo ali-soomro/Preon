@@ -157,6 +157,30 @@ fn the_same_value_again_is_still_a_newer_change() {
     assert_eq!(machines.map(|machine| machine.get("size")), [json!(20), json!(20), json!(20)]);
 }
 
+#[test]
+fn changing_something_back_is_your_latest_change() {
+    for tried in [true, false] {
+        let folder = folder("back");
+        let remote = server(&folder);
+        let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+        a.set("size", json!(14)); a.set("other", json!(1)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        if tried {
+            a.set("size", json!(20));
+            disconnect(&folder, true);
+            assert!(a.sync(&remote).is_err());
+            disconnect(&folder, false);
+        }
+        let last = a.get("size");
+        b.set("size", json!(25)); b.sync(&remote).unwrap();
+        a.set("size", json!(22)); a.notice();
+        a.set("size", last.clone()); a.notice();
+        a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        assert_eq!((a.get("size"), b.get("size")), (last.clone(), last), "{tried}");
+        // What arrived isn't a change of yours, and nothing is sent again and again.
+        assert_eq!((a.sync(&remote).unwrap(), b.sync(&remote).unwrap()), (Report::default(), Report::default()));
+    }
+}
+
 /// All settings are in one file, so its time isn't enough. What matters is that each change is
 /// written down when it's made, even while a sync is waiting for the network.
 #[test]
@@ -261,9 +285,9 @@ fn random_use_ends_with_the_latest_changes() {
         let mut machines: Vec<Machine> = (0..3).map(|i| Machine::new(&folder, &format!("m{i}"))).collect();
         for machine in &mut machines { machine.sync(&remote).unwrap(); }
         let mut latest = Values::new();
-        for step in 0..30 {
+        for _ in 0..30 {
             let machine = &mut machines[below(3) as usize];
-            let (key, value) = (format!("k{}", below(4)), if below(5) == 0 { Value::Null } else { json!(step) });
+            let (key, value) = (format!("k{}", below(4)), if below(5) == 0 { Value::Null } else { json!(below(3)) });
             let changes = machine.get(&key) != value;
             match below(10) {
                 0..=4 if changes => {

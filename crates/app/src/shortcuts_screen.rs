@@ -4,6 +4,7 @@ use crate::{
     keymap::{self, Binding, Change, Command, Shortcut},
     look::look,
     paint::*,
+    settings_screen::notice,
     workspace::*,
 };
 use editor_core::Document;
@@ -229,7 +230,14 @@ impl Workspace {
         }
         // One at a time, because each change starts from what the last one wrote.
         self.changing_shortcut = true;
-        let saving = cx.background_spawn(async move { keymap::save_change(&change) });
+        let synced = self.sync.remote.is_some();
+        let saving = cx.background_spawn(async move {
+            let saved = keymap::save_change(&change);
+            if synced && saved.is_ok() {
+                notice();
+            }
+            saved
+        });
         cx.spawn(async move |this, cx| {
             let result = saving.await;
             this.update(cx, |this, cx| {

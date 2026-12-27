@@ -143,6 +143,9 @@ struct Memory {
     /// Your changes that aren't known to have arrived, each with the time it was made. The time
     /// never changes again, so sending one twice does no harm.
     pending: Records,
+    /// The time in the journal of the last change to each setting that was looked at. If it's
+    /// another one now, you've changed it again, perhaps back to what it was.
+    handled: BTreeMap<String, u64>,
     /// The time of the change behind each value you've seen, also for removed settings.
     times: Times,
     /// Written by a version that didn't remember times yet, and not synced since.
@@ -151,7 +154,7 @@ struct Memory {
 
 type Times = BTreeMap<String, Time>;
 
-/// When each setting was last seen to change. It has a file of its own, so that a change can be
+/// When you last changed each setting. What a sync changes doesn't count. It has a file of its own, so that a change can be
 /// written down at once, also while a sync is waiting for the network.
 #[derive(Default)]
 struct Journal {
@@ -165,10 +168,9 @@ impl Journal {
     fn read(path: &Path) -> Journal {
         // Without it, the files still say roughly when something changed.
         let value: Value = fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-        let times = value["times"].as_object().into_iter().flatten().filter_map(|(key, time)| Some((key.clone(), time.as_u64()?)));
         Journal {
             values: value["values"].as_object().into_iter().flatten().map(|(key, value)| (key.clone(), value.clone())).collect(),
-            times: times.collect(),
+            times: numbers_from_json(&value["times"]),
             looked: value["looked"].as_u64().unwrap_or(0),
         }
     }
@@ -191,6 +193,7 @@ impl Memory {
             arriving_times: times_from_json(&value["arriving_times"]),
             // Versions before this one called it `leaving`.
             pending: changes_from_json(&value["pending"]).or_else(|_| changes_from_json(&value["leaving"])).unwrap_or_default(),
+            handled: numbers_from_json(&value["handled"]),
             times: times_from_json(&value["times"]),
             old: value["old"].as_bool().unwrap_or(value.get("pending").is_none()),
             joined: value["joined"].as_bool().unwrap_or(false),
@@ -202,7 +205,7 @@ impl Memory {
             "machine": self.machine, "remote": self.remote, "joined": self.joined,
             "seen": self.seen, "arriving": self.arriving, "pending": changes_to_json(&self.pending),
             "arriving_times": times_to_json(&self.arriving_times), "times": times_to_json(&self.times),
-            "old": self.old,
+            "handled": self.handled, "old": self.old,
         });
         write_safely(path, &value.to_string()).map_err(|problem| Error(format!("couldn't save the sync state: {problem}")))
     }
@@ -210,6 +213,10 @@ impl Memory {
 
 fn times_to_json(times: &Times) -> Value {
     times.iter().map(|(key, time)| (key.clone(), json!([time.millis, time.count]))).collect::<Map<_, _>>().into()
+}
+
+fn numbers_from_json(value: &Value) -> BTreeMap<String, u64> {
+    value.as_object().into_iter().flatten().filter_map(|(key, number)| Some((key.clone(), number.as_u64()?))).collect()
 }
 
 fn times_from_json(value: &Value) -> Times {
@@ -288,13 +295,18 @@ impl Sync {
     /// Writes down what you changed, and when. Needs no connection, and can be called at any
     /// time. The more often, the better it's known when each setting was changed.
     pub fn notice(&self, store: &mut dyn Store) -> Result<(), Error> {
-        self.write_down(store).map(drop)
+        self.create_folder()?;
+        self.write_down(&self.journal_turn()?, store, &Values::new()).map(drop)
     }
 
-    /// The settings, what's missing, and when each was last changed, if that's known.
-    fn write_down(&self, store: &mut dyn Store) -> Result<(Values, Vec<String>, BTreeMap<String, u64>), Error> {
-        self.create_folder()?;
-        let _turn = Lock::wait(&self.folder.join("changes.lock"))?;
+    /// Only one at a time can look at the settings and write in the journal.
+    fn journal_turn(&self) -> Result<Lock, Error> {
+        Lock::wait(&self.folder.join("changes.lock"))
+    }
+
+    /// The settings, what's missing, and when you last changed each, if that's known. Those that
+    /// a sync has just `applied` weren't changed by you.
+    fn write_down(&self, _turn: &Lock, store: &mut dyn Store, applied: &Values) -> Result<(Values, Vec<String>, BTreeMap<String, u64>), Error> {
         let path = self.folder.join("changes.json");
         let mut journal = Journal::read(&path);
         let first = journal.looked == 0;
@@ -308,8 +320,10 @@ impl Sync {
                 continue;
             }
             // Not before the last look, and not in the future.
-            let time = store.changed_at(&key).map_or(now, millis).max(journal.looked).min(now);
-            journal.times.insert(key.clone(), time);
+            if applied.get(&key) != Some(value.unwrap_or(&Value::Null)) {
+                let time = store.changed_at(&key).map_or(now, millis).max(journal.looked).min(now);
+                journal.times.insert(key.clone(), time);
+            }
             match value {
                 Some(value) => drop(journal.values.insert(key, value.clone())),
                 None => drop(journal.values.remove(&key)),
@@ -332,12 +346,14 @@ impl Sync {
 
     /// Reads the settings, and adds what's different to the changes that have to be sent.
     fn look(&self, memory: &mut Memory, store: &mut dyn Store) -> Result<(Values, BTreeMap<String, u64>), Error> {
-        let (local, missing, changed) = self.write_down(store)?;
+        let (local, missing, changed) = self.write_down(&self.journal_turn()?, store, &Values::new())?;
+        let mut arrived = BTreeSet::new();
         // What an interrupted sync did put in place isn't a change of yours.
         let mut times = std::mem::take(&mut memory.arriving_times);
         for (key, value) in std::mem::take(&mut memory.arriving) {
             if local.get(&key).unwrap_or(&Value::Null) == &value {
                 memory.pending.remove(&key);
+                arrived.insert(key.clone());
                 if let Some(time) = times.remove(&key) {
                     memory.times.insert(key.clone(), time);
                 }
@@ -350,13 +366,15 @@ impl Sync {
         let mut keys: BTreeSet<String> = memory.pending.keys().cloned().collect();
         // Before joining, nothing counts as a change yet.
         if memory.joined {
-            keys.extend(local.keys().chain(memory.seen.keys()).cloned());
+            keys.extend(local.keys().chain(memory.seen.keys()).chain(changed.keys()).cloned());
         }
         for key in keys {
             let value = local.get(&key).cloned().unwrap_or(Value::Null);
             let pending = memory.pending.get(&key);
             let before = pending.map(|record| &record.value).or(memory.seen.get(&key)).unwrap_or(&Value::Null);
-            if *before == value || (value.is_null() && is_missing(&key, &missing)) {
+            // Also if you've changed it back, because then that's your latest change.
+            let again = memory.joined && !memory.old && !arrived.contains(&key) && changed.get(&key) != memory.handled.get(&key);
+            if (*before == value && !again) || (value.is_null() && is_missing(&key, &missing)) {
                 continue;
             }
             // Later than what you saw, whatever the clocks say.
@@ -364,6 +382,7 @@ impl Sync {
             let time = known.after(self.changed_at(&changed, &key))?;
             memory.pending.insert(key, Record { value, time });
         }
+        memory.handled = changed.clone();
         Ok((local, changed))
     }
 
@@ -481,14 +500,19 @@ impl Sync {
             .filter(|(key, value)| local.get(*key).unwrap_or(&Value::Null) != *value)
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
+        let mut after = local.clone();
         if !incoming.is_empty() {
             check()?;
             memory.arriving = incoming.clone();
             memory.arriving_times = incoming.keys().map(|key| (key.clone(), latest_times[key])).collect();
             memory.write(&self.memory_file())?;
+            // Nobody may mistake these for changes of yours, nor what you've changed meanwhile for
+            // one of these.
+            let turn = self.journal_turn()?;
+            self.write_down(&turn, store, &Values::new())?;
             store.apply(&incoming, &local)?;
+            after = self.write_down(&turn, store, &incoming)?.0;
         }
-        let after = if incoming.is_empty() { local.clone() } else { self.write_down(store)?.0 };
         let mut report = Report { sent, received: 0 };
         let keys: BTreeSet<&String> = local.keys().chain(after.keys()).chain(wanted.keys()).collect();
         let mut seen = Values::new();
