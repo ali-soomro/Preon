@@ -9,7 +9,7 @@ use crate::{
     problems::ProblemsScreen,
     search::{MAX_MATCHES, Matches, Search},
     session::{SavedTab, Session, Store},
-    settings_screen::{SettingsScreen, SyncStatus, notice},
+    settings_screen::{SettingsScreen, SyncStatus, notice_save},
     shortcuts_screen::Shortcuts,
     tests_panel::Tests,
 };
@@ -853,9 +853,10 @@ impl Workspace {
             // The settings, perhaps. Each save counts, also if the next one takes it back.
             let noticed = self.is_synced() && path.extension().is_some_and(|extension| extension == "json");
             async move {
+                let before = if noticed { files::read_config(&path).unwrap_or_default() } else { String::new() };
                 let saved = files::write(&path, replaces, text.chunks());
                 if noticed && saved.is_ok() {
-                    notice();
+                    notice_save(&path, &before, &text.to_string());
                 }
                 saved
             }

@@ -613,6 +613,22 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     w.update(cx, |w, cx| w.sync_now(cx));
     wait("the sync after taking it back", &w, cx, |w| !w.is_syncing());
     assert_eq!(font_size(), 25);
+    // Also while another file has a mistake in it, which stops syncing.
+    let keys = config().join("keybindings.json");
+    let good = fs::read_to_string(&keys).unwrap();
+    fs::write(&keys, "[ oops").unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    values.0.insert("settings/font_size".into(), json!(36));
+    other.run(&remote, &mut values, &|| true).unwrap();
+    for (keystrokes, text) in [("cmd-shift-z cmd-shift-z cmd-s", "16"), ("cmd-z cmd-z cmd-s", "25")] {
+        cx.simulate_keystrokes(keystrokes);
+        cx.run_until_parked();
+        assert!(fs::read_to_string(config().join("settings.json")).unwrap().contains(text));
+    }
+    fs::write(&keys, good).unwrap();
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the sync after the mistake", &w, cx, |w| !w.is_syncing());
+    assert_eq!(font_size(), 25);
     cx.simulate_keystrokes("cmd-w");
 
     // The same on the settings screen, where changes can be faster than reading the files.

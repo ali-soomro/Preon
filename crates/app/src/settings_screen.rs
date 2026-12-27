@@ -5,7 +5,7 @@ use crate::{
     languages,
     look::{self, Layer, look},
     paint::*,
-    synced::{SettingsFolder, setting_key},
+    synced::{self, SettingsFolder, setting_key},
     workspace::*,
 };
 use editor_core::Document;
@@ -14,7 +14,7 @@ use gpui::{Context, MouseButton, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, atomic::{AtomicBool, Ordering}},
     time::{Duration, Instant, SystemTime},
 };
@@ -128,6 +128,14 @@ fn engine() -> Sync {
 /// it waits until that's fixed.
 pub(crate) fn notice() {
     let _ = engine().notice(&mut SettingsFolder);
+}
+
+/// The same for a file that you've just saved, which is known to have had this in it.
+pub(crate) fn notice_save(path: &Path, before: &str, after: &str) {
+    for (name, value) in synced::changes(path, before, after) {
+        engine().note(&name, value, SystemTime::now()).made();
+    }
+    notice();
 }
 
 /// `new` is for a repository you've just chosen, which isn't remembered until it works.

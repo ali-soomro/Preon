@@ -3,7 +3,7 @@
 use crate::{files, keymap, look::{self, Layer}, jsonc};
 use editor_sync::{Error, Store, Values};
 use serde_json::Value;
-use std::{io, path::Path, time::SystemTime};
+use std::{collections::BTreeSet, io, path::Path, time::SystemTime};
 
 /// Reads and changes the files in the settings folder. `this-machine.json` is left out.
 pub struct SettingsFolder;
@@ -50,6 +50,31 @@ fn settings(text: &str) -> Result<Values, Error> {
 
 fn shortcuts(text: &str) -> Result<Values, Error> {
     keymap::synced_values(text).map_err(|problem| mistake("keybindings.json", problem))
+}
+
+/// The settings that a file's text has, by their names for syncing, if it's one from the settings
+/// folder and has no mistakes.
+fn values_in(path: &Path, text: &str) -> Option<Values> {
+    let is = |other: &Path| std::fs::canonicalize(other).is_ok_and(|other| other == path);
+    if is(&look::settings_file(Layer::Everywhere)) {
+        return settings(text).ok();
+    }
+    if is(&keymap::user_file()) {
+        return shortcuts(text).ok();
+    }
+    let (name, _) = look::theme_files().ok()?.into_iter().find(|(_, other)| is(other))?;
+    look::parse_theme(text).ok()?;
+    Some([(theme_key(&name), Value::from(text))].into())
+}
+
+/// What a save changed: each setting, and its value now. The other files don't matter for this,
+/// so it also works while one of them has a mistake.
+pub fn changes(path: &Path, before: &str, after: &str) -> Vec<(String, Value)> {
+    // With a mistake in either, there's no telling. The next look at everything will.
+    let Some((before, now)) = values_in(path, before).zip(values_in(path, after)) else { return vec![] };
+    let names: BTreeSet<&String> = before.keys().chain(now.keys()).collect();
+    let changed = names.into_iter().filter(|name| before.get(*name) != now.get(*name));
+    changed.map(|name| (name.clone(), now.get(name).cloned().unwrap_or_default())).collect()
 }
 
 impl Store for SettingsFolder {
