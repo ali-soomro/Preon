@@ -185,7 +185,7 @@ fn indentation_with_odd_text() {
 
 #[test]
 fn knows_what_is_in_a_string_or_comment() {
-    let inside = |text: &str, language| Document::new(text).is_in_text(text.len(), language);
+    let inside = |text: &str, language| Document::new(text).is_in_text(text.len(), language) == Some(true);
     for text in ["print(\"use ", "x = 'a", "\"\"\"a\nb ", "'a\\'", "# don't ", "x = 1 # é", "s = \"first\\\nsecond ", "s = 'a\\\r\nb\\\r\nc"] { assert!(inside(text, Indent::Python), "{text}"); }
     for text in ["print(\"use\"", "x = ", "'#' ", "# a\nx = ", "s = 'a\\\nb' ", "x = 1 + \\\n ", "\"\"\"a\nb\"\"\" "] { assert!(!inside(text, Indent::Python), "{text}"); }
     for text in ["f\"{a[\"key", "f\"\"\"{val}", "f\"\"\"a {{", "f\"\"\"{x:", "f\"\"\"{x\ny} z", "f\"\"\"a {\nb c\nd\"\"\" + \"e", "f\"{a[\"key\"]} b ", "f'{{ ", "f'{x:#", "rf'\\{x} ", "f'{x:>{n}} ", "f\"{(\n    42 # don't ", "f\"{(\n    42\n)}run ", "f\"{\n    x:.2f} run ", "f\"{\n    x:{\n  w}.2f} run ", "f\"{x:", "f'{(\n    a\n  ):>10", "f'{f\"{\n    a\n}b", "f\"{'''one\ntwo ", "f\"{'''one\ntwo'''} three ", "f\"{\n  x[\"a", "f'{x} \\\n{y} "] { assert!(inside(text, Indent::Python), "{text}"); }
@@ -193,6 +193,10 @@ fn knows_what_is_in_a_string_or_comment() {
     for text in ["// run: \\\n  echo ", "// a \\\r\nb \\\r\nc", "// a \\ \t\n b", "s = \"a\\ \n b", "s = \"a\\\\\nn b", "s = \"a\\\\ \r\n\" b", "c = '\\\\\n\\\n'"] { assert!(inside(text, Indent::Braces), "{text}"); }
     for text in ["// a\nb", "s = \"\\\n\\\n\" b", "s = \"a\\\\\nn\" + ", "s = \"a\\\n\" + ", "// a \\\nb\nc", "# a \\\nb"] { assert!(!inside(text, Indent::Braces), "{text}"); }
     assert!(!inside("# a \\\nb", Indent::Python));
+    // Something far above could be a string that's still open.
+    let long = "x = 1\n".repeat(6000);
+    assert_eq!([100, long.len()].map(|at| Document::new(&long).is_in_text(at, Indent::Python)), [Some(false), None]);
+    assert_eq!(Document::new("'a").is_in_text(2, Indent::Keep), None);
     assert!(inside("// é", Indent::Braces) && inside("/* a\n b", Indent::Braces) && !inside("/* a */ ", Indent::Braces) && !inside("a / b", Indent::Braces));
     assert!(inside("auto s = R\"(a\n", Indent::Braces) && !inside("int n = 1'0", Indent::Braces) && !inside("\"a", Indent::Keep));
 }

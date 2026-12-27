@@ -1621,12 +1621,15 @@ impl Workspace {
         }
         let [cursor] = tab.document.selections() else { return false };
         let at = cursor.range().start;
+        if let Some(in_text) = tab.document.is_in_text(at, self.indentation().0) {
+            return !in_text;
+        }
+        // Otherwise the colours know.
         let before = at.checked_sub(1).and_then(|at| self.style_at(tab.document.floor(at)));
         let after = if at < tab.document.len() { self.style_at(at) } else { None };
         let string = |style| matches!(style, Some(editor_syntax::Style::String | editor_syntax::Style::Escape));
         // Right after a comment still belongs to it. Right after a string doesn't.
-        let in_text = string(before) && string(after) || tab.document.is_in_text(at, self.indentation().0);
-        before != Some(editor_syntax::Style::Comment) && !in_text
+        before != Some(editor_syntax::Style::Comment) && !(string(before) && string(after))
     }
 
     /// Must follow every change to a document, so its language server stays in step.

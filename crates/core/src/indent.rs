@@ -349,13 +349,14 @@ impl Document {
     }
 
     /// Whether something typed here is part of a string or a comment, also if that isn't closed
-    /// yet.
-    pub fn is_in_text(&self, at: usize, language: Indent) -> bool {
+    /// yet. `None` if it can't know, because it doesn't know the language or can't look at
+    /// everything that's above.
+    pub fn is_in_text(&self, at: usize, language: Indent) -> Option<bool> {
         let line = self.line_of(at);
-        let Some((_, found)) = self.withins(line, line, language) else { return false };
+        let (_, found) = self.withins(line, line, language).filter(|(top, _)| *top == 0)?;
         let mut within = found[found.len() - 1];
         let read = read(&self.slice(self.line_start(line)..at), language, &mut within);
-        read.in_comment || !read.in_value && (read.in_string || within != Within::Code)
+        Some(read.in_comment || !read.in_value && (read.in_string || within != Within::Code))
     }
 
     /// Starts a new line with the indentation that the code asks for. `unit` is one step.

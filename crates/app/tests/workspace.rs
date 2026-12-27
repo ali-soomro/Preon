@@ -1052,6 +1052,23 @@ fn backticks_are_typed_in_text(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn backticks_show_the_tests_in_code(cx: &mut TestAppContext) {
+    let folder = folder("backticks-in-code");
+    // At each |, also inside a value in a string. The colours call some of that a string.
+    for (i, marked) in ["s = f\"{ | x}\"", "s = f\"{x|y}\"", "s = f\"\"\"a\n{| x}\"\"\"", "s = \"a\"|", "# a\n| x = 1"].into_iter().enumerate() {
+        let file = folder.join(format!("{i}.py"));
+        let (before, after) = marked.split_once('|').unwrap();
+        fs::write(&file, format!("{before}{after}")).unwrap();
+        let (w, cx) = start(cx, &[&file]);
+        for _ in 0..8 { std::thread::sleep(Duration::from_millis(10)); cx.run_until_parked(); }
+        cx.simulate_keystrokes("cmd-up");
+        for _ in before.chars() { cx.simulate_keystrokes("right"); }
+        cx.simulate_input("`");
+        assert_eq!((text(&w, cx), w.read_with(cx, |w, _| w.is_panel_open())), (format!("{before}{after}"), true), "{marked}");
+    }
+}
+
+#[gpui::test]
 fn cutting_leaves_other_cursors_alone(cx: &mut TestAppContext) {
     let file = folder("cutting").join("a.txt");
     fs::write(&file, "foo\nbar\nbaz").unwrap();
