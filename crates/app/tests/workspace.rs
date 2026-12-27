@@ -521,7 +521,7 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     struct Other(Values);
     impl Store for Other {
         fn read(&mut self) -> Result<(Values, Vec<String>), editor_sync::Error> { Ok((self.0.clone(), vec![])) }
-        fn apply(&mut self, changes: &Values, _: &Values) -> Result<(), editor_sync::Error> {
+        fn apply(&mut self, changes: &Values, _: &Values, _: &dyn Fn(&str) -> bool) -> Result<(), editor_sync::Error> {
             for (name, value) in changes { if value.is_null() { self.0.remove(name); } else { self.0.insert(name.clone(), value.clone()); } }
             Ok(())
         }

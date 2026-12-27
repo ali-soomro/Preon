@@ -203,13 +203,15 @@ impl Workspace {
         if self.tabs.iter().any(|tab| tab.path.as_ref() == Some(&file) && (tab.document.is_modified() || tab.saving.is_some())) {
             return Err("That settings file is open with unsaved changes. Save or close it first.".into());
         }
+        let synced = self.sync.remote.is_some() && layer == Layer::Everywhere;
+        if synced {
+            engine().note(&setting_key(name), SystemTime::now());
+        }
         look::change(name, value.as_ref(), layer)?;
-        let made = SystemTime::now();
         // At once, so that what comes next starts from it. The rest is up to `watch_config`.
         self.config_version += 1;
         self.apply_look(look::read(), cx);
-        if self.sync.remote.is_some() && layer == Layer::Everywhere {
-            engine().note(&setting_key(name), made);
+        if synced {
             cx.background_spawn(async { notice() }).detach();
         }
         cx.notify();

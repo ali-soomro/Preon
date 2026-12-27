@@ -61,7 +61,7 @@ impl Store for Machine {
         if let Some(mut during) = self.during.take() { during(&mut self.values); }
         Ok((now, self.missing.clone()))
     }
-    fn apply(&mut self, changes: &Values, before: &Values) -> Result<(), Error> {
+    fn apply(&mut self, changes: &Values, before: &Values, _: &dyn Fn(&str) -> bool) -> Result<(), Error> {
         for (i, (key, value)) in changes.iter().enumerate() {
             if self.fails_after == Some(i) { return Err(Error("disk full".into())); }
             if self.unknown.contains(key) || self.values.get(key) != before.get(key) { continue; }

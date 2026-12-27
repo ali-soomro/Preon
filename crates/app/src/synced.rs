@@ -117,8 +117,9 @@ impl Store for SettingsFolder {
         write(&look::themes_folder().join(format!("{title}.json")), None, &text)
     }
 
-    fn apply(&mut self, changes: &Values, before: &Values) -> Result<(), Error> {
-        let unchanged = |now: &Values, name: &String| now.get(name) == before.get(name);
+    fn apply(&mut self, changes: &Values, before: &Values, noted: &dyn Fn(&str) -> bool) -> Result<(), Error> {
+        // Always after taking the stamp. A change from then on makes the writing fail.
+        let unchanged = |now: &Values, name: &String| now.get(name) == before.get(name) && !noted(name);
 
         let path = look::settings_file(Layer::Everywhere);
         let stamp = files::stamp(&path);

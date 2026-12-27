@@ -269,7 +269,10 @@ pub trait Store {
     /// Changes these settings. `Null` removes one. A setting that no longer has the value it
     /// had in `before` was changed meanwhile, and must be left alone. So must anything this
     /// version of the editor doesn't understand.
-    fn apply(&mut self, changes: &Values, before: &Values) -> Result<(), Error>;
+    ///
+    /// `noted` says whether you've changed one just now, perhaps back to what it was. It has to be
+    /// asked after making sure that another change can't go unnoticed.
+    fn apply(&mut self, changes: &Values, before: &Values, noted: &dyn Fn(&str) -> bool) -> Result<(), Error>;
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -308,7 +311,8 @@ impl Sync {
         self.write_down(&self.journal_turn()?, store, &Values::new()).map(drop)
     }
 
-    /// Remembers that you changed this setting at this time. It never waits, so it can be used
+    /// Remembers that you changed this setting at this time. Call it before the change, so that
+    /// nobody can see that without this. It never waits, so it can be used
     /// for changes that follow each other faster than the settings can be read. The next look
     /// writes it down.
     pub fn note(&self, key: &str, time: SystemTime) {
@@ -537,7 +541,8 @@ impl Sync {
             memory.arriving = incoming.clone();
             memory.arriving_times = incoming.keys().map(|key| (key.clone(), latest_times[key])).collect();
             memory.write(&self.memory_file())?;
-            store.apply(&incoming, &local)?;
+            let noted = |name: &str| NOTES.lock().unwrap().iter().any(|(folder, key, _)| *folder == self.folder && key == name);
+            store.apply(&incoming, &local, &noted)?;
             after = self.write_down(&turn, store, &incoming)?.0;
         }
         let mut report = Report { sent, received: 0 };

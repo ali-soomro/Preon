@@ -58,14 +58,7 @@ impl Remote {
         if self.address.starts_with('/') {
             return Ok(None);
         }
-        let ask = |program: &str, args: &[&str]| {
-            let mut command = Command::new(program);
-            command.args(args).env("PATH", &self.search_path).env("LC_ALL", "C").current_dir("/");
-            for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("GIT_")) {
-                command.env_remove(name);
-            }
-            tool(command)
-        };
+        let ask = |program: &str, args: &[&str]| self.ask(program, args);
         let unsure = "couldn't find out where that address leads, so nothing was sent";
         // Git can be told to send to a different place than it reads from.
         if let Ok(rules) = ask("git", &["config", "--get-regexp", r"^url\..*\.pushinsteadof$"])?
@@ -76,13 +69,38 @@ impl Remote {
         let Ok(address) = ask("git", &["ls-remote", "--get-url", "--", &self.address])? else { return error(unsure) };
         let Some((host, path, ssh)) = parts(&address) else { return Ok(None) };
         let host = if ssh {
-            let Ok(settings) = ask("ssh", &["-G", "--", &host])? else { return error(unsure) };
+            // The same way as Git will connect, because that can have settings of its own.
+            let connect = self.ssh()?;
+            let Ok(settings) = ask("sh", &["-c", &format!("{connect} \"$@\""), "ssh", "-G", "--", &host])? else { return error(unsure) };
             let Some(real) = settings.lines().find_map(|line| line.strip_prefix("hostname ")) else { return error(unsure) };
             real.to_ascii_lowercase()
         } else {
             host
         };
         Ok((host == "github.com" || host.ends_with(".github.com")).then_some(path))
+    }
+
+    /// Asks a tool something that has nothing to do with a repository.
+    fn ask(&self, program: &str, args: &[&str]) -> Result<Result<String, String>, Error> {
+        let mut command = Command::new(program);
+        command.args(args).env("PATH", &self.search_path).env("LC_ALL", "C").current_dir("/");
+        for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("GIT_")) {
+            command.env_remove(name);
+        }
+        tool(command)
+    }
+
+    /// How to run SSH: your own way if you have one, such as with another key.
+    fn ssh(&self) -> Result<String, Error> {
+        let mut ssh = self.ask("git", &["config", "--get", "core.sshCommand"])?.unwrap_or_default();
+        if ssh.is_empty() {
+            ssh = "ssh".into();
+        }
+        // Never wait for a question that nobody can see. Other programs don't know these options.
+        if ssh.split(' ').next().is_some_and(|program| program.trim_matches(['"', '\'']).rsplit('/').next() == Some("ssh")) {
+            ssh += " -o BatchMode=yes -o ConnectTimeout=15";
+        }
+        Ok(ssh)
     }
 }
 
@@ -128,19 +146,10 @@ struct Output {
 
 impl<'a> Repository<'a> {
     pub(crate) fn open(folder: &Path, remote: &'a Remote, allowed: &'a dyn Fn() -> bool) -> Result<Self, Error> {
-        let mut repository = Repository { folder: folder.to_path_buf(), remote, allowed, ssh: "ssh".into() };
+        let repository = Repository { folder: folder.to_path_buf(), remote, allowed, ssh: remote.ssh()? };
         if !folder.join("HEAD").is_file() {
             std::fs::create_dir_all(folder).map_err(|problem| Error(format!("couldn't create the sync folder: {problem}")))?;
             repository.must(&["init", "--quiet", "--bare", "."], None)?;
-        }
-        // Your own way of connecting, such as with another key.
-        let yours = repository.git(&["config", "--get", "core.sshCommand"], None)?;
-        if yours.ok {
-            repository.ssh = String::from_utf8_lossy(&yours.out).trim().to_string();
-        }
-        // Never wait for a question that nobody can see. Other programs don't know these options.
-        if repository.ssh.split(' ').next().is_some_and(|program| program.trim_matches(['"', '\'']).rsplit('/').next() == Some("ssh")) {
-            repository.ssh += " -o BatchMode=yes -o ConnectTimeout=15";
         }
         Ok(repository)
     }
@@ -399,8 +408,13 @@ mod tests {
             std::fs::write(folder.join(name), format!("#!/bin/sh\n{text}\n")).unwrap();
             std::fs::set_permissions(folder.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
         };
-        script("ssh", "case \"$3\" in personal) echo 'hostname github.com' ;; broken) exit 1 ;; *) echo \"hostname $3\" ;; esac");
-        script("git", "case \"$1 $4\" in config*) echo 'url.x.pushinsteadof https://moved.example/' ;; *' https://short.example/'*) echo git@personal:a/b.git ;; *) echo \"$4\" ;; esac");
+        // It's asked in the same way as it's used to connect. Only one knows the name `mine`.
+        script("ssh", "for host; do :; done; case \"$1 $2 $host\" in '-F mine mine') echo 'hostname github.com' ;; *' personal') echo 'hostname github.com' ;; *' broken') exit 1 ;; *) echo \"hostname $host\" ;; esac");
+        script("other", "exit 0");
+        let connect = |how: &str| std::fs::write(folder.join("how"), how).unwrap();
+        connect("");
+        let how = folder.join("how").display().to_string();
+        script("git", &(format!("[ \"$2\" = --get ] && exec cat '{how}'\n") + "case \"$1 $4\" in config*) echo 'url.x.pushinsteadof https://moved.example/' ;; *' https://short.example/'*) echo git@personal:a/b.git ;; *) echo \"$4\" ;; esac"));
         let path: OsString = format!("{}:/usr/bin:/bin", folder.display()).into();
         let on_github = |address: &str| Remote::new(address, None, path.clone()).unwrap().on_github();
         for address in ["https://github.com/a/b.git", "https://GitHub.com/a/b/", "https://www.github.com/a/b", "git@github.com:a/b.git",
@@ -410,6 +424,12 @@ mod tests {
         for address in ["https://notgithub.com/a/b", "/tmp/github.com/a/b", "git@example.com:github.com/a"] {
             assert_eq!(on_github(address).unwrap(), None, "{address}");
         }
+        assert_eq!(on_github("git@mine:a/b").unwrap(), None);
+        connect("ssh -F mine");
+        assert_eq!(on_github("git@mine:a/b").unwrap().as_deref(), Some("a/b"));
+        connect("other");
+        assert!(on_github("git@personal:a/b").is_err(), "it doesn't say where it leads");
+        connect("");
         assert!(on_github("git@broken:a/b").is_err() && on_github("https://moved.example/a/b").is_err());
     }
 }

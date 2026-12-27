@@ -68,9 +68,9 @@ impl Store for Machine {
         self.copies.push(name.into());
         Ok(())
     }
-    fn apply(&mut self, changes: &Values, before: &Values) -> Result<(), Error> {
+    fn apply(&mut self, changes: &Values, before: &Values, noted: &dyn Fn(&str) -> bool) -> Result<(), Error> {
         for (key, value) in changes {
-            if self.values.get(key) != before.get(key) { continue; }
+            if self.values.get(key) != before.get(key) || noted(key) { continue; }
             if value.is_null() { self.values.remove(key); } else { self.values.insert(key.clone(), value.clone()); }
         }
         Ok(())
@@ -198,36 +198,44 @@ fn changes_can_be_noted_faster_than_they_can_be_read() {
     assert_eq!((a.sync(&remote).unwrap(), b.sync(&remote).unwrap()), (Report::default(), Report::default()));
 }
 
-/// The same in the middle of the last look before a sync puts something in place.
+/// The same in the middle of the last look before a sync puts something in place, and after it.
 #[test]
-fn changes_during_the_last_look_are_kept() {
-    let folder = folder("last");
+fn changes_at_the_last_moment_are_kept() {
+    for moment in ["look", "apply"] {
+    let folder = folder(moment);
     let remote = server(&folder);
     let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
     a.set("size", json!(14)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
     b.set("size", json!(20)); b.sync(&remote).unwrap();
-    struct Slow(Machine, usize);
+    struct Slow(Machine, usize, &'static str);
+    impl Slow {
+        fn change(&mut self) {
+            for size in [15, 14] {
+                self.0.engine().note("size", UNIX_EPOCH + Duration::from_millis(CLOCK.get().0 + 10));
+                self.0.set("size", json!(size));
+            }
+        }
+    }
     impl Store for Slow {
         fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
             let found = self.0.read();
             self.1 += 1;
-            if self.1 == 2 {
-                for size in [15, 14] {
-                    self.0.set("size", json!(size));
-                    self.0.engine().note("size", UNIX_EPOCH + Duration::from_millis(CLOCK.get().0));
-                }
-            }
+            if self.1 == 2 && self.2 == "look" { self.change(); }
             found
         }
         fn changed_at(&self, key: &str) -> Option<SystemTime> { self.0.changed_at(key) }
-        fn apply(&mut self, changes: &Values, before: &Values) -> Result<(), Error> { self.0.apply(changes, before) }
+        fn apply(&mut self, changes: &Values, before: &Values, noted: &dyn Fn(&str) -> bool) -> Result<(), Error> {
+            if self.2 == "apply" { self.change(); }
+            self.0.apply(changes, before, noted)
+        }
     }
-    let mut slow = Slow(a, 0);
+    let mut slow = Slow(a, 0, moment);
     slow.0.engine().run(&remote, &mut slow, &|| true).unwrap();
     assert!(slow.1 >= 2);
     let mut a = slow.0;
     a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
     assert_eq!((a.get("size"), b.get("size")), (json!(14), json!(14)));
+    }
 }
 
 #[test]
@@ -243,7 +251,7 @@ fn a_sync_never_replaces_what_you_changed_since_it_began() {
     impl Store for Shared<'_> {
         fn read(&mut self) -> Result<(Values, Vec<String>), Error> { self.0.borrow_mut().read() }
         fn changed_at(&self, key: &str) -> Option<SystemTime> { self.0.borrow().changed_at(key) }
-        fn apply(&mut self, changes: &Values, before: &Values) -> Result<(), Error> { self.0.borrow_mut().apply(changes, before) }
+        fn apply(&mut self, changes: &Values, before: &Values, noted: &dyn Fn(&str) -> bool) -> Result<(), Error> { self.0.borrow_mut().apply(changes, before, noted) }
     }
     let calls = Cell::new(0);
     let engine = shared.borrow().engine();
