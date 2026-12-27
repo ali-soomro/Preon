@@ -445,6 +445,13 @@ fn shows_all_of_a_long_assertion() {
     assert_eq!(code("test_a"), "x = 1\nassert (\n    x + 1\n    == 3\n)");
     assert_eq!(code("test_b"), "assert sorted(\n    [2, 1],\n) == [1]");
     assert_eq!(code("test_c"), "for i in range(3):\n    assert i < 2, (\n        'too big'\n    )");
-    let (results, _) = run(&write("long.cpp", "#include <cassert>\nvoid test_a() {\n    int x = 1;\n    assert(\n        x + 1\n        == 3\n    );\n    x = 2;\n}\n"));
-    assert_eq!(results[0].code, "int x = 1;\nassert(\n    x + 1\n    == 3\n);");
+    let (results, _) = run(&write("long.cpp", "#include <cassert>\nvoid test_a() {\n    int x = 1;\n    assert(\n        x + 1\n        == 3\n    ); // why; {\n    x = 2;\n}\n"));
+    assert_eq!(results[0].code, "int x = 1;\nassert(\n    x + 1\n    == 3\n); // why; {");
+}
+
+#[test]
+fn deep_recursion_is_fine_in_cpp_but_not_endless_recursion() {
+    let (results, _) = run(&write("deep.cpp", "#include <cassert>\nint deep(int n) { volatile char room[100]; room[0] = 1; return n == 0 ? 0 : room[0] + deep(n - 1); }\nint endless(int n) { volatile char room[100]; room[0] = 1; return room[0] + endless(n + 1); }\nvoid test_deep() { assert(deep(300'000) == 300'000); }\nvoid test_endless() { endless(0); }\n"));
+    assert_eq!(results[0].status, Status::Passed, "{results:?}");
+    assert!(results[1].message.contains("stack space") && results[1].millis < 3000., "{results:?}");
 }

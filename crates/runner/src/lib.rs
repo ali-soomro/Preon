@@ -288,6 +288,56 @@ fn mentions(file: &Path) -> Option<Regex> {
 /// Where a test's code is: its file, and the first and last line inside it, from 1.
 type Origin = (PathBuf, (usize, usize));
 
+/// The line where the C or C++ statement that starts on this one ends. Lines count from 1.
+fn statement_end(text: &str, line: usize) -> usize {
+    let start = text.split_inclusive('\n').take(line.saturating_sub(1)).map(str::len).sum::<usize>();
+    let (mut at, mut depth) = (line, 0);
+    let mut chars = text[start..].chars().peekable();
+    // The last one that isn't a space.
+    let mut before = ' ';
+    while let Some(c) = chars.next() {
+        // A block, such as a loop's, starts after its condition.
+        let block = c == '{' && before == ')';
+        // An apostrophe can also separate digits: 1'000.
+        let separator = c == '\'' && before.is_ascii_hexdigit();
+        if !c.is_whitespace() {
+            before = c;
+        }
+        match c {
+            _ if separator => {}
+            '\n' => at += 1,
+            '/' if chars.peek() == Some(&'/') => while chars.next_if(|c| *c != '\n').is_some() {},
+            '/' if chars.peek() == Some(&'*') => {
+                let mut last = ' ';
+                for c in chars.by_ref().skip(1) {
+                    at += usize::from(c == '\n');
+                    if last == '*' && c == '/' {
+                        break;
+                    }
+                    last = c;
+                }
+            }
+            '"' | '\'' => {
+                while let Some(next) = chars.next_if(|next| *next != '\n') {
+                    match next {
+                        '\\' => drop(chars.next()),
+                        next if next == c => break,
+                        _ => {}
+                    }
+                }
+            }
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            _ => {}
+        }
+        // The end of a loop's or function's first line, or of whatever is around it, counts too.
+        if depth < 0 || (depth == 0 && c == ';') || (depth == 1 && block) {
+            return at;
+        }
+    }
+    line
+}
+
 /// How many lines of a test are shown.
 const MOST: usize = 14;
 
@@ -385,8 +435,7 @@ impl Job {
             let (text, mut at) = (self.text(&file), at.or(line));
             // All of the statement, if it's written over several lines. Python says so itself.
             if kind(&file) != Some(Kind::Python) {
-                let ends = |line: &usize| *line >= body.1 || text.lines().nth(line - 1).is_none_or(|line| line.trim_end().ends_with([';', '{', '}']));
-                at = at.map(|line| (line..).find(ends).unwrap_or(line));
+                at = at.map(|line| statement_end(text, line).min(body.1.max(line)));
             }
             result.code = code_of(text, body, at);
         }
@@ -700,6 +749,8 @@ impl Job {
             .arg(&scratch.0)
             .arg("-iquote")
             .arg(self.file.parent().unwrap_or(Path::new("/")))
+            // Room for deep recursion, which is often a good answer. Without it, there's 8 MB.
+            .args(cfg!(target_os = "macos").then_some("-Wl,-stack_size,0x10000000"))
             .arg(&source)
             .arg("-o")
             .arg(&program);
@@ -914,6 +965,9 @@ mod tests {
         ];
         assert_eq!(code, wanted.map(|(name, code)| (name, code.to_string())));
         assert_eq!(code_of(cpp, found.bodies[1], Some(5)), "f({1});");
+        let text = "a(1); // one; {\nassert(\n  f(\"};\", 1'000) /* ;\n ; */ == g({1, 2})\n); // two\nfor (int i = 0; i < 3; i++) {\n  h(';');\n}\n";
+        assert_eq!([1, 2, 6, 7].map(|line| statement_end(text, line)), [1, 5, 6, 7]);
+        assert_eq!(statement_end("vector<int> v = {\n  1,\n  2};\nf(v);\n", 1), 3);
         let long: String = (1..=50).map(|i| format!("    x({i})\n")).collect();
         let shown = |at| code_of(&long, (1, 50), at);
         assert!(shown(Some(40)).starts_with("…\nx(27)\n") && shown(Some(40)).ends_with("x(40)"), "{}", shown(Some(40)));

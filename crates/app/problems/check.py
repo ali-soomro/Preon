@@ -47,6 +47,7 @@ def run_cpp(folder, stem, once):
         out.writelines(f'    if (!strcmp(argv[1], "{name}")) {{ {name}(); return 0; }}\n' for name in names)
         out.write("}\n")
     flags = "-std=c++20 -g -O1 -w -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -I".split()
+    if sys.platform == "darwin": flags.insert(0, "-Wl,-stack_size,0x10000000")
     done = subprocess.run(["clang++", *flags, HEADERS, main, "-o", program], capture_output=True, text=True)
     if done.returncode: return {"compiling": ["it broke: " + "\n".join(line for line in done.stderr.splitlines() if "error" in line)[:900], 0]}
     found = {}
