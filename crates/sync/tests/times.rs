@@ -62,6 +62,8 @@ struct Machine {
     fails_after: Option<usize>,
     /// This version doesn't understand it.
     unreadable: Option<Value>,
+    /// The file with all settings can be gone, which isn't the same as having none.
+    can_be_gone: bool,
 }
 
 impl Store for Machine {
@@ -71,7 +73,8 @@ impl Store for Machine {
         self.changed_then = self.changed.clone();
         if let Some((key, value)) = self.during.take() { self.set(&key, value); }
         for (key, value) in std::mem::take(&mut self.changes_during) { self.change(&key, value); }
-        Ok((values, vec![]))
+        let gone = self.can_be_gone && values.is_empty();
+        Ok((values, if gone { vec!["".into()] } else { vec![] }))
     }
     fn changed_at(&self, key: &str) -> Option<SystemTime> {
         self.files_have_times.then(|| UNIX_EPOCH + Duration::from_millis(*self.changed_then.get(key).unwrap_or(&0)))
@@ -110,7 +113,7 @@ impl Store for Shared<'_> {
 
 impl Machine {
     fn new(folder: &Path, name: &str) -> Self {
-        Machine { folder: folder.join(name), values: Values::new(), changed: BTreeMap::new(), changed_then: BTreeMap::new(), files_have_times: true, clock_wrong_by: 0, during: None, changes_during: vec![], copies: vec![], broken: false, fails_after: None, unreadable: None }
+        Machine { folder: folder.join(name), values: Values::new(), changed: BTreeMap::new(), changed_then: BTreeMap::new(), files_have_times: true, clock_wrong_by: 0, during: None, changes_during: vec![], copies: vec![], broken: false, fails_after: None, unreadable: None, can_be_gone: false }
     }
     fn engine(&self) -> Sync {
         CLOCK.set((CLOCK.get().0, self.clock_wrong_by));
@@ -805,6 +808,27 @@ fn changing_back_counts_before_the_first_sync_of_a_new_version() {
             assert_eq!((a.sync(&remote).unwrap(), b.sync(&remote).unwrap()), (Report::default(), Report::default()));
         }
     }); });
+}
+
+/// Whatever you did just before that. A file that's gone is made again, without restarting.
+#[test]
+fn a_file_deleted_right_after_a_change_comes_back() {
+    for (noticed, ways) in [(false, 1), (true, 1), (false, 3)] {
+        let folder = folder("gone");
+        let remote = server(&folder);
+        let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+        a.can_be_gone = true;
+        a.set("size", json!(22)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        for i in 0..ways { a.change("size", json!(24 + i)); }
+        a.values.clear();
+        if noticed { a.notice(); }
+        a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        assert_eq!((a.get("size"), &a.values), (json!(22), &b.values), "{noticed} {ways}");
+        assert_eq!((a.sync(&remote).unwrap(), b.sync(&remote).unwrap()), (Report::default(), Report::default()));
+        // And your next change is an ordinary one.
+        a.change("size", json!(30)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        assert_eq!((a.get("size"), b.get("size")), (json!(30), json!(30)));
+    }
 }
 
 /// Without the journal, nothing says that a setting was changed, so it wasn't.

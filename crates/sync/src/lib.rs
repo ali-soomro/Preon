@@ -495,13 +495,19 @@ impl Sync {
         let mut done = BTreeMap::new();
         for key in keys {
             let value = local.get(&key);
+            let mine = notes.get(&key).map_or(&[][..], Vec::as_slice);
+            let old = before.get(&key).map_or(0, Vec::len);
             if value.is_none() && is_missing(&key, &missing) {
+                // What you changed before the file went is over, so the file can come back.
+                if let Some((id, value, time)) = mine[..old.min(mine.len())].last() {
+                    journal.record(&key, value, *time);
+                    done.insert(key, *id);
+                    changed = true;
+                }
                 continue;
             }
             let differs = journal.values.get(&key) != value;
             // What was found has to be the last change from before the reading, or a later one.
-            let mine = notes.get(&key).map_or(&[][..], Vec::as_slice);
-            let old = before.get(&key).map_or(0, Vec::len);
             let since = &mine[old.saturating_sub(1).min(mine.len())..];
             let found = since.iter().rev().find(|(_, noted, _)| noted == value.unwrap_or(&Value::Null));
             let made = if let Some((id, _, time)) = found {
