@@ -1185,6 +1185,9 @@ impl Workspace {
         // Answers still on their way may describe text that only this tab had.
         self.edits += 1;
         self.disconnect(index);
+        if index == self.active {
+            self.find.jump = None;
+        }
         self.tabs.remove(index);
         if self.tabs.is_empty() {
             self.add_tab(None, Document::new(""), None);
@@ -3245,16 +3248,19 @@ mod tests {
                 assert_eq!(w.text(), after);
             });
         }
-        let (workspace, cx) = with(cx, "foo foo");
-        workspace.update_in(cx, |w, window, cx| {
-            w.add_tab(None, Document::new("a foo foo"), None);
-            w.run(&Run(Command::Find), window, cx);
-            w.typed("foo");
-            w.run(&Run(Command::FindAll), window, cx);
-            w.activate(1, cx);
-        });
-        cx.run_until_parked();
-        workspace.read_with(cx, |w, _| assert_eq!((w.selected(), w.match_count()), (vec![String::new()], 2)));
+        for close in [false, true] {
+            let (workspace, cx) = with(cx, "foo foo");
+            workspace.update_in(cx, |w, window, cx| {
+                w.add_tab(None, Document::new("a foo foo"), None);
+                w.run(&Run(Command::Find), window, cx);
+                w.typed("foo");
+                w.run(&Run(Command::FindAll), window, cx);
+                // With the mouse, so it's no command.
+                if close { w.remove_tab(w.tab().id, cx) } else { w.activate(1, cx) }
+            });
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| assert_eq!((w.selected(), w.match_count()), (vec![String::new()], 2), "{close}"));
+        }
     }
 
     #[gpui::test]

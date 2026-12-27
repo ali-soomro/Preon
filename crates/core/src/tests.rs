@@ -586,6 +586,9 @@ fn text_isnt_mistaken_for_code() {
     assert_eq!(typing("auto s = R\"(\n)x\n)\"; f() {|", "⏎", Indent::Braces), "auto s = R\"(\n)x\n)\"; f() {\n    |");
     // The longest name there can be, and what only starts like a raw string.
     assert_eq!(typing("f(R\"0123456789abcdef(\n)x\n)0123456789abcdef\", {|", "⏎", Indent::Braces), "f(R\"0123456789abcdef(\n)x\n)0123456789abcdef\", {\n    |");
+    // The name can have a quote in it.
+    let raw = "auto s = R\"\"(\n    (\n        |\n)\"\";";
+    assert_eq!(typing(raw, ")", Indent::Braces), raw.replace('|', ")|"));
     assert_eq!(typing("R\"\" (x) {|", "⏎", Indent::Braces), "R\"\" (x) {\n    |");
     assert_eq!(typing("x = \"\"\"\n        |\n\"\"\"", "⏎", Indent::Python), "x = \"\"\"\n        \n        |\n\"\"\"");
     assert_eq!(typing("void f() {\n    use(0xFF'FFFF);\n    |", "}", Indent::Braces), "void f() {\n    use(0xFF'FFFF);\n}|");
