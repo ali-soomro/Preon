@@ -220,7 +220,7 @@ impl Store for SettingsFolder {
                 None => None,
             };
             // Changed meanwhile, so the next sync looks at it again.
-            if old.as_deref() != before.get(name).and_then(Value::as_str) {
+            if old.as_deref() != before.get(name).and_then(Value::as_str) || noted(name) {
                 continue;
             }
             match (value, path, stamp) {

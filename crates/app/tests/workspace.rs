@@ -682,6 +682,20 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("cmd-w");
     lock.unlock().unwrap();
 
+    // A sync leaves everything alone that you're changing at that moment.
+    let before = SettingsFolder.read().unwrap().0;
+    let theirs = before["themes/sea"].as_str().unwrap().replace("#001122", "#221100");
+    let incoming: Values = [("settings/font_size", json!(33)), ("keys/mac//f9", json!("edit.undo")), ("themes/sea", json!(theirs)), ("themes/sand 2", json!(null))]
+        .into_iter().map(|(name, value)| (name.to_string(), value)).collect();
+    SettingsFolder.apply(&incoming, &before, &|name| incoming.contains_key(name)).unwrap();
+    assert_eq!(SettingsFolder.read().unwrap().0, before);
+    SettingsFolder.apply(&incoming, &before, &|_| false).unwrap();
+    let after = SettingsFolder.read().unwrap().0;
+    assert!(incoming.iter().all(|(name, value)| after.get(name).unwrap_or(&json!(null)) == value), "{after:?}");
+    let back = incoming.keys().map(|name| (name.clone(), before[name].clone())).collect();
+    SettingsFolder.apply(&back, &after, &|_| false).unwrap();
+    assert_eq!(SettingsFolder.read().unwrap().0, before);
+
     // A change that couldn't be saved isn't one.
     values.0.insert("settings/font_size".into(), json!(41));
     other.run(&remote, &mut values, &|| true).unwrap();
