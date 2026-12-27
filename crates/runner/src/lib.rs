@@ -6,6 +6,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs,
     io::{self, Read},
+    iter,
     os::unix::{ffi::OsStringExt, process::{CommandExt, ExitStatusExt}},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
@@ -90,20 +91,22 @@ impl Run {
     /// Runs the tests that belong to `file`, which may be in another one.
     pub fn start(
         file: PathBuf,
-        tools: impl FnOnce(&Path) -> Tools + Send + 'static,
+        tools: impl Fn(&Path) -> Tools + Send + 'static,
         on_event: impl Fn(Event) + Send + 'static,
     ) -> Run {
         let state = Arc::new(State::default());
         let shared = state.clone();
         thread::spawn(move || {
             // Looking for files can be slow, so that's done here too.
-            let file = test_file(&file);
-            let tools = tools(&file);
-            // In C and C++, a macro can hide them.
-            let other = tested_file(&file).filter(|other| tools.both && (kind(other) != Some(Kind::Python) || has_tests(other)));
-            let texts = [Some(file.clone()), other.clone()].into_iter().flatten();
-            let texts = texts.map(|file| (fs::read_to_string(&file).unwrap_or_default(), file)).collect();
-            let job = Job { tools, file, other, texts, state: shared, send: Box::new(on_event) };
+            let mut job = Job { tools: tools(&file), file: file.clone(), other: None, texts: vec![], state: shared, send: Box::new(on_event) };
+            // The file whose tests to run: this one, or if it has none, a test file named after it.
+            let with_tests = iter::once(file.clone()).chain(test_files(&file)).any(|file| {
+                job.open(file, &tools);
+                has_tests(&job.file) || job.has_hidden_tests()
+            });
+            if !with_tests {
+                job.open(file, &tools);
+            }
             (job.send)(Event::File(job.file.clone()));
             let note = match job.run() {
                 _ if job.stopped() => "Stopped".to_string(),
@@ -473,21 +476,13 @@ fn has_tests(file: &Path) -> bool {
     if kind(file) == Some(Kind::Python) { PYTHON_TESTS.is_match(&text) } else { !c_tests(&text).is_empty() }
 }
 
-/// The file whose tests to run: this one, or if it has none, a test file named after it.
-pub fn test_file(file: &Path) -> PathBuf {
-    let (Some(folder), Some(stem), Some(extension)) = (file.parent(), file.file_stem(), file.extension()) else {
-        return file.to_path_buf();
-    };
-    if has_tests(file) {
-        return file.to_path_buf();
-    }
+/// The test files that are named after this one.
+fn test_files(file: &Path) -> Vec<PathBuf> {
+    let (Some(folder), Some(stem), Some(extension)) = (file.parent(), file.file_stem(), file.extension()) else { return vec![] };
     let (stem, extension) = (stem.to_string_lossy(), extension.to_string_lossy());
     let names = [format!("test_{stem}.{extension}"), format!("{stem}_test.{extension}")];
-    [folder.to_path_buf(), folder.join("tests")]
-        .iter()
-        .flat_map(|folder| names.iter().map(|name| folder.join(name)))
-        .find(|file| has_tests(file))
-        .unwrap_or_else(|| file.to_path_buf())
+    let files = [folder.to_path_buf(), folder.join("tests")].into_iter().flat_map(|folder| names.each_ref().map(|name| folder.join(name)));
+    files.filter(|file| file.is_file()).collect()
 }
 
 /// The file that a test file is named after: `two_sum.py` for `tests/test_two_sum.py`.
@@ -684,6 +679,16 @@ impl Job {
             result.code = code_of(text, body, at);
         }
         (self.send)(Event::Result(result));
+    }
+
+    fn open(&mut self, file: PathBuf, tools: impl Fn(&Path) -> Tools) {
+        self.tools = tools(&file);
+        // In C and C++, a macro can hide them.
+        let has_tests = |other: &PathBuf| kind(other) != Some(Kind::Python) || has_tests(other);
+        self.other = tested_file(&file).filter(|other| self.tools.both && has_tests(other));
+        let files = iter::once(file.clone()).chain(self.other.clone());
+        self.texts = files.map(|file| (fs::read_to_string(&file).unwrap_or_default(), file)).collect();
+        self.file = file;
     }
 
     fn run(&self) -> io::Result<String> {
@@ -1008,10 +1013,52 @@ impl Job {
         Some((assertion.to_string(), line.map(|line| (self.file.clone(), line))))
     }
 
+    /// Whether only the compiler can see that the file has tests.
+    fn has_hidden_tests(&self) -> bool {
+        let (compiler, extension) = match kind(&self.file) {
+            Some(Kind::C) => (&self.tools.c, "c"),
+            Some(Kind::Cpp) => (&self.tools.cpp, "cpp"),
+            _ => return false,
+        };
+        let files = [self.file.clone()];
+        if self.can_hide_tests(&files)
+            && let Some(compiler) = compiler
+            && let Ok(scratch) = self.scratch()
+            && let Ok(Some((tests, _))) = self.seen(compiler, extension, &scratch.0, &files)
+        {
+            return !tests[0].is_empty();
+        }
+        false
+    }
+
+    /// What the compiler sees in each file, and the tests that an #if leaves out. `None` if stopped.
+    fn seen(&self, compiler: &Path, extension: &str, scratch: &Path, files: &[PathBuf]) -> io::Result<Option<(Vec<CTests>, Vec<String>)>> {
+        fs::write(scratch.join("assert.h"), include_str!("cpp/assert.h"))?;
+        let written: Vec<CTests> = files.iter().map(|file| c_tests(self.text(file))).collect();
+        if !self.can_hide_tests(files) {
+            return Ok(Some((written, vec![])));
+        }
+        let source = scratch.join(format!("run.{extension}"));
+        fs::write(&source, format!("#include \"{}\"\n", self.file.display()))?;
+        let Some((worked, texts)) = self.preprocessed(compiler, extension, scratch, &source, files)? else { return Ok(None) };
+        if !worked {
+            // Compiling will say what's wrong.
+            return Ok(Some((written, vec![])));
+        }
+        let read: Vec<CTests> = texts.iter().map(|text| c_tests(text)).collect();
+        let mut left_out = vec![];
+        for (written, there) in written.into_iter().zip(&read) {
+            // By its place, because its namespace can be another one.
+            let is_there = |name: &String, (line, _): (usize, usize)| there.names.contains(name) || there.bodies.iter().any(|body| body.0 == line);
+            let tests = written.names.into_iter().zip(written.bodies);
+            left_out.extend(tests.filter(|(name, body)| !is_there(name, *body)).map(|(name, _)| name));
+        }
+        Ok(Some((read, left_out)))
+    }
+
     fn compiled(&self, compiler: &Path, extension: &str) -> io::Result<String> {
         let (scratch, marker) = (self.scratch()?, marker());
         let (source, program) = (scratch.0.join(format!("run.{extension}")), scratch.0.join("run"));
-        fs::write(scratch.0.join("assert.h"), include_str!("cpp/assert.h"))?;
         let path = self.file.to_string_lossy();
         if path.contains(['"', '\n', '\\']) {
             return Err(io::Error::other("The file's path contains characters that the compiler can't handle"));
@@ -1020,22 +1067,7 @@ impl Job {
         // Its tests can only be called if it's included.
         let includes = |file: &&PathBuf| self.text(&self.file).contains(&format!("{}\"", file.file_name().unwrap_or_default().to_string_lossy()));
         files.extend(self.other.iter().filter(includes).cloned());
-        let mut read: Vec<CTests> = files.iter().map(|file| c_tests(self.text(file))).collect();
-        let mut left_out = vec![];
-        if self.can_hide_tests(&files) {
-            fs::write(&source, format!("#include \"{path}\"\n"))?;
-            let Some((worked, texts)) = self.preprocessed(compiler, extension, &scratch.0, &source, &files)? else { return Ok(String::new()) };
-            // Otherwise compiling will say what's wrong.
-            if worked {
-                let written = std::mem::replace(&mut read, texts.iter().map(|text| c_tests(text)).collect());
-                for (written, there) in written.into_iter().zip(&read) {
-                    // By its place, because its namespace can be another one.
-                    let is_there = |name: &String, (line, _): (usize, usize)| there.names.contains(name) || there.bodies.iter().any(|body| body.0 == line);
-                    let tests = written.names.into_iter().zip(written.bodies);
-                    left_out.extend(tests.filter(|(name, body)| !is_there(name, *body)).map(|(name, _)| name));
-                }
-            }
-        }
+        let Some((read, left_out)) = self.seen(compiler, extension, &scratch.0, &files)? else { return Ok(String::new()) };
         let (mut found, mut origins) = (CTests::default(), Vec::<Origin>::new());
         for (file, more) in files.iter().zip(read) {
             origins.extend(more.bodies.iter().map(|body| (file.clone(), *body)));

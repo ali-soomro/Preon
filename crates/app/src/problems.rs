@@ -106,6 +106,16 @@ const OLD_TESTS: &str = "# ---- Tests ----";
 /// The helpers for C++ used to be in a namespace called `test`. Your own tests may use that.
 const OLD_SPACE: &str = "// Your tests below use this name for the helpers.\nnamespace test { using namespace preon_test; }";
 
+/// Whether it includes a file that isn't one of C++'s own, such as `<vector>` or `<math.h>`.
+fn includes_own_file(code: &str) -> bool {
+    static INCLUDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*#\s*(?:include|import)\b\s*(.*)").unwrap());
+    static STANDARD: LazyLock<Regex> = LazyLock::new(|| {
+        let old = "assert|complex|ctype|errno|fenv|float|inttypes|iso646|limits|locale|math|setjmp|signal|stdalign|stdarg|stdatomic|stdbool|stddef|stdint|stdio|stdlib|string|tgmath|threads|time|uchar|wchar|wctype";
+        Regex::new(&format!(r"^<(?:[a-z_0-9]+|bits/stdc\+\+\.h|(?:{old})\.h)>")).unwrap()
+    });
+    INCLUDE.captures_iter(code).any(|found| !STANDARD.is_match(&found[1]))
+}
+
 /// C++ code without its comments, strings and characters.
 fn without_text(code: &str) -> String {
     static TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"//[^\n]*|/\*[\s\S]*?\*/|R"([^()\\\s]{0,16})\(|'(?:\\.|[^'\\\n])'|"(?:\\.|[^"\\\n])*""#).unwrap());
@@ -304,16 +314,20 @@ impl Version {
     }
 
     /// The tests file with the latest tests, and with yours below them.
-    fn renewed_tests(&self, text: &str) -> String {
+    fn renewed_tests(&self, text: &str, answer: &str) -> String {
         let latest = self.tests.trim_end();
         if text.trim().is_empty() {
             self.tests.to_string()
         } else if let Some(end) = known_part(text, &self.earlier_tests, self.tests).filter(|_| !text.starts_with(latest)) {
             let own = &text[end..];
             static OLD_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\btest\s*::|\bnamespace\s+(?:\w+\s*=\s*)?(?:::\s*)?test\b").unwrap());
-            // A file of yours that they include may use it too.
-            static INCLUDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*#\s*(?:include|import)\b").unwrap());
-            if text[..end].contains("namespace test {") && (OLD_NAME.is_match(&without_text(own)) || INCLUDE.is_match(own)) {
+            // A macro or a file of yours may use it too. But then your answer can't have something
+            // else with that name, or it wouldn't have worked before.
+            static MACRO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*#\s*define\b(?:.*\\\r?\n)*.*\btest\b").unwrap());
+            static TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\btest\b").unwrap());
+            let (code, answer) = (without_text(own), without_text(answer));
+            let maybe = || (MACRO.is_match(&code) || includes_own_file(own)) && !TEST.is_match(&answer);
+            if text[..end].contains("namespace test {") && (OLD_NAME.is_match(&code) || maybe()) {
                 return format!("{latest}\n\n{OLD_SPACE}{own}");
             }
             format!("{latest}{own}")
@@ -547,7 +561,7 @@ impl Workspace {
             Some(index) => self.tabs[index].document.snapshot().to_string(),
             None => files::read_config(&tests_path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) })?,
         };
-        let new_tests = version.renewed_tests(&old_tests);
+        let new_tests = version.renewed_tests(&old_tests, &text);
 
         std::fs::create_dir_all(tests_path.parent().unwrap())?;
         // The new tests first, before the old ones go.
@@ -860,28 +874,32 @@ mod tests {
         assert_eq!(version.renewed(&changed), changed);
         // Your tests stay below the latest ones.
         let with_own = format!("{tests}\n\n{own}\n");
-        assert_eq!(version.renewed_tests(""), tests);
-        assert_eq!(version.renewed_tests(tests), tests);
-        assert_eq!(version.renewed_tests(&with_own), with_own);
-        assert_eq!(version.renewed_tests(earlier_tests), tests.trim_end());
-        assert_eq!(version.renewed_tests(&format!("{earlier_tests}\n\n\n{own}\n")), with_own);
+        assert_eq!(version.renewed_tests("", ""), tests);
+        assert_eq!(version.renewed_tests(tests, ""), tests);
+        assert_eq!(version.renewed_tests(&with_own, ""), with_own);
+        assert_eq!(version.renewed_tests(earlier_tests, ""), tests.trim_end());
+        assert_eq!(version.renewed_tests(&format!("{earlier_tests}\n\n\n{own}\n"), ""), with_own);
         // Tests that you've changed are left alone.
         for changed in [tests.replace("== 0", "== 9").replace("def test_b", "def  test_b"), format!("{earlier_tests}\n\n    print('more')\n")] {
-            assert_eq!(version.renewed_tests(&changed), changed);
+            assert_eq!(version.renewed_tests(&changed, ""), changed);
         }
         // Your own C++ tests can still use the helpers by their old name, and aren't changed.
         let (old, tests) = ("namespace test {\nint two();\n}\n\nvoid test_a() {}", "namespace preon_test {\nint two();\n}\n\nvoid test_a() {}\n");
         let version = Version { language: Language::Cpp, file: "sum.cpp".into(), start: "", tests, earlier: vec![], earlier_tests: vec![fingerprint(old)] };
         let own = "\n\nvoid test_mine() { assert(test::two() == 2); }\n";
         let new = format!("{}\n\n{OLD_SPACE}{own}", tests.trim_end());
-        assert_eq!(version.renewed_tests(&format!("{old}{own}")), new);
-        assert!(version.renewed_tests(&new) == new && version.has_its_tests(&new));
-        for own in ["using test::two;", "using namespace test;", "namespace test { int three(); }", "namespace h = ::test;", "int x = test ::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "#include \"mine.h\"", "#include <mine.h>"] {
-            assert!(version.renewed_tests(&format!("{old}\n\n{own}\n")).contains(OLD_SPACE), "{own}");
+        assert_eq!(version.renewed_tests(&format!("{old}{own}"), ""), new);
+        assert!(version.renewed_tests(&new, "") == new && version.has_its_tests(&new));
+        for own in ["using test::two;", "using namespace test;", "namespace test { int three(); }", "namespace h = ::test;", "int x = test ::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "#include \"mine.h\"", "#include <mine.h>", "#define HELPERS test", "# define HELPERS(x) \\\n  test::x"] {
+            assert!(version.renewed_tests(&format!("{old}\n\n{own}\n"), "int latest;").contains(OLD_SPACE), "{own}");
+        }
+        for (own, uses) in [("#include \"mine.h\"", false), ("#define HELPERS test", false), ("using test::two;", true)] {
+            let new = version.renewed_tests(&format!("{old}\n\n{own}\n"), "bool test(int n) { return n > 0; }");
+            assert_eq!(new.contains(OLD_SPACE), uses, "{own}");
         }
         // It isn't there if they don't, because an answer can have a function with that name.
-        for own in ["void test_mine() { assert(two() == 2); }", "// Another test case", "/* test:: */ string s = \"test::\";", "// using namespace test;", "f(u8R\"a()\"test::\")a\");", "int test = 1;"] {
-            assert_eq!(version.renewed_tests(&format!("{old}\n\n{own}\n")), format!("{}\n\n{own}\n", tests.trim_end()));
+        for own in ["void test_mine() { assert(two() == 2); }", "// Another test case", "/* test:: */ string s = \"test::\";", "// using namespace test;", "f(u8R\"a()\"test::\")a\");", "int test = 1;", "#include <iostream>\n#include <math.h>\n#include <bits/stdc++.h> // all", "#define TEST(x) void test_##x()"] {
+            assert_eq!(version.renewed_tests(&format!("{old}\n\n{own}\n"), ""), format!("{}\n\n{own}\n", tests.trim_end()));
         }
     }
 

@@ -29,6 +29,13 @@ fn run_with(file: &Path, both: bool) -> (Vec<TestResult>, String) {
     }
 }
 
+/// The file that's run for this one.
+fn file_for(file: &Path) -> PathBuf {
+    let (send, events) = channel();
+    let _run = Run::start(file.to_path_buf(), |_| tools(), move |event| { let _ = send.send(event); });
+    events.iter().find_map(|event| if let Event::File(file) = event { Some(file) } else { None }).unwrap()
+}
+
 fn get<'a>(results: &'a [TestResult], name: &str) -> &'a TestResult {
     results.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("no {name} in {results:#?}"))
 }
@@ -188,9 +195,9 @@ fn cpp_problems_and_c() {
 fn project_flags_and_test_files() {
     let file = write("solution.py", "def add(a, b): return a + b\n");
     let tests = file.with_file_name("test_solution.py");
-    assert_eq!(test_file(&file), file);
+    assert_eq!(file_for(&file), file);
     fs::write(&tests, "from solution import add\ndef test_add(): assert add(1, 1) == 2\n").unwrap();
-    assert_eq!(test_file(&file), tests);
+    assert_eq!(file_for(&file), tests);
     assert_eq!(run(&tests).0[0].status, Status::Passed);
     let file = write("flags.cpp", "#include <cassert>\n#include \"near.h\"\n#include <far.h>\nvoid test_a() { assert(NEAR + FAR + GIVEN == 6); }\n");
     let folder = file.parent().unwrap();
@@ -424,9 +431,20 @@ fn cpp_programs_are_run() {
     std::fs::write(folder.join("answer.cpp"), "#include \"made.h\"\nTEST(b) {}\n").unwrap();
     std::fs::write(folder.join("tests/test_answer.cpp"), "#include \"../answer.cpp\"\nvoid test_a() {}\n").unwrap();
     for both in [true, false] {
-        let (results, _) = run_with(&folder.join("answer.cpp"), both);
+        let (results, _) = run_with(&folder.join("tests/test_answer.cpp"), both);
         assert_eq!(results.iter().map(|result| result.name.as_str()).collect::<Vec<_>>(), if both { vec!["test_a", "test_b"] } else { vec!["test_a"] }, "{results:#?}");
     }
+    // In a file next to the answer too, but only if there really are any.
+    let answer = write("lone.cpp", "#define rep(i, n) for (int i = 0; i < n; i++)\nint main() { return 0; }\n");
+    let beside = answer.with_file_name("test_lone.cpp");
+    for (made, name, status) in [("", "lone.cpp", Status::Passed), ("CHECK(a) { __builtin_abort(); }\n", "test_a", Status::Failed)] {
+        std::fs::write(&beside, format!("#include \"lone.cpp\"\n#define CHECK(name) void test_##name()\n{made}")).unwrap();
+        let (results, _) = run(&answer);
+        assert_eq!((results.len(), results[0].name.as_str(), results[0].status), (1, name, status), "{results:#?}");
+    }
+    std::fs::write(&answer, "#define CHECK(name) void test_##name()\nCHECK(own) {}\n").unwrap();
+    std::fs::write(&beside, "void test_beside() {}\n").unwrap();
+    assert_eq!(run(&answer).0[0].name, "test_own");
     let (results, _) = run(&write("beside.cpp", "#define BEGIN {\n#define END }\nvoid test_a() {}\nvoid test_b() BEGIN\n    __builtin_abort();\nEND\n"));
     let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
     assert_eq!(status, [("test_a", Status::Passed), ("test_b", Status::Failed)], "{results:#?}");
@@ -468,7 +486,7 @@ fn tests_apart_from_the_answer() {
     fs::create_dir_all(&tests).unwrap();
     let file = tests.join("test_sums.py");
     fs::write(&file, "from sums import add\n\n\ndef test_good():\n    assert add(4, 0) == 4\n\n\ndef test_bad():\n    x = 3\n    assert add(x, 0) == 5\n    assert True\n\n\ndef test_crash():\n    assert add(1, 2) == 3\n").unwrap();
-    assert_eq!(test_file(&main), file);
+    assert_eq!(file_for(&main), file);
     let (results, note) = run(&main);
     assert_eq!((note.as_str(), results.len()), ("", 3), "{results:#?}");
     assert_eq!((get(&results, "test_good").status, get(&results, "test_good").code.as_str()), (Status::Passed, ""));
