@@ -292,7 +292,7 @@ fn can_have_values(before: &str) -> bool {
 
 /// The name in R"name(, from just after the quote.
 fn raw_name(rest: &str) -> Option<([u8; 16], usize)> {
-    let length = rest.bytes().take(17).take_while(|c| !b" )\\\"".contains(c)).position(|c| c == b'(')?;
+    let length = rest.bytes().take(17).take_while(|c| !b" )\\".contains(c)).position(|c| c == b'(')?;
     let mut name = [0; 16];
     name[..length].copy_from_slice(&rest.as_bytes()[..length]);
     Some((name, length))
