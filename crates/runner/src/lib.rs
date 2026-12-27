@@ -170,12 +170,15 @@ struct CTests {
     unusable: Vec<String>,
 }
 
-/// The rest of a // comment, which goes on in the next line after a backslash.
-fn skip_line(chars: &mut std::iter::Peekable<std::str::Chars>) {
-    let mut joined = false;
+/// The rest of a // comment, which goes on in the next line after a backslash. Returns how many
+/// lines it went on for.
+fn skip_line(chars: &mut std::iter::Peekable<std::str::Chars>) -> usize {
+    let (mut joined, mut lines) = (false, 0);
     while let Some(c) = chars.next_if(|c| *c != '\n' || joined) {
         joined = joins_next(joined, c);
+        lines += usize::from(c == '\n');
     }
+    lines
 }
 
 /// Whether the next line belongs to this one after another character. That's so after a
@@ -202,7 +205,7 @@ fn c_tests(text: &str) -> CTests {
         let before = std::mem::replace(&mut previous, c);
         let skipped = ifs.iter().any(|(on, _)| !on);
         match c {
-            '/' if chars.peek() == Some(&'/') => skip_line(&mut chars),
+            '/' if chars.peek() == Some(&'/') => drop(skip_line(&mut chars)),
             '/' if chars.peek() == Some(&'*') => {
                 chars.next();
                 let mut last = ' ';
@@ -249,7 +252,7 @@ fn c_tests(text: &str) -> CTests {
                     }
                     if c == '/' && last == '/' && !quoted {
                         text.pop();
-                        skip_line(&mut chars);
+                        let _ = skip_line(&mut chars);
                         break;
                     }
                     if c == '*' && last == '/' && !quoted {
@@ -406,7 +409,7 @@ fn statement_end(text: &str, line: usize) -> usize {
         match c {
             _ if separator => {}
             '\n' => at += 1,
-            '/' if chars.peek() == Some(&'/') => skip_line(&mut chars),
+            '/' if chars.peek() == Some(&'/') => at += skip_line(&mut chars),
             '/' if chars.peek() == Some(&'*') => {
                 let mut last = ' ';
                 for c in chars.by_ref().skip(1) {
@@ -420,7 +423,7 @@ fn statement_end(text: &str, line: usize) -> usize {
             '"' | '\'' => {
                 while let Some(next) = chars.next_if(|next| *next != '\n') {
                     match next {
-                        '\\' => drop(chars.next()),
+                        '\\' => at += usize::from(chars.next() == Some('\n')),
                         next if next == c => break,
                         _ => {}
                     }
@@ -1141,6 +1144,8 @@ mod tests {
         assert_eq!(code_of(cpp, found.bodies[1], Some(5)), "f({1});");
         let text = "a(1); // one; {\nassert(\n  f(\"};\", 1'000) /* ;\n ; */ == g({1, 2})\n); // two\nfor (int i = 0; i < 3; i++) {\n  h(';');\n}\n";
         assert_eq!([1, 2, 6, 7].map(|line| statement_end(text, line)), [1, 5, 6, 7]);
+        assert_eq!(statement_end("int a = 1 / b // C:\\\n  // on\n  + 2;\n", 1), 3);
+        assert_eq!(statement_end("int a = 1 / b // C:\\ \r\n  // on\r\n  + f(\"x\\\n y\");\r\n", 1), 4);
         assert_eq!(statement_end("vector<int> v = {\n  1,\n  2};\nf(v);\n", 1), 3);
         let off = "#if 0\nvoid test_old() { it's }\n#if X\n#endif\nvoid test_old2() {}\n#else\nvoid test_new() {}\n#endif\n#if 1\nvoid test_on() {}\n#endif\n#  if 0 // later\nvoid test_off() {}\n#endif\nvoid test_after() {}\n";
         assert_eq!(c_tests(off).names, ["test_new", "test_on", "test_after"]);

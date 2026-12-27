@@ -543,12 +543,15 @@ void test_fine() {
 void test_doubles() { assert(0.1 + 0.2 == 0.3); }
 void test_float() { assert(0.1f == 0.1); }
 void test_text() { char* a = new char[1]{'a'}; char* b = new char[1]{'b'}; assert(a == b); }
+struct Flags { unsigned a : 1, b : 1; };
+struct Once { explicit operator bool() { return true; } };
+void test_bits() { Flags flags{1, 1}; Once once; bool choose = true; assert(choose ? flags.a : flags.b); assert(choose ? flags.a : flags.b, "bits"); assert(flags.a == 1); assert(choose ? once : once); }
 void test_word() { const char* a = "a"; assert(a == string("b")); }
 "#));
     assert_eq!(note, "", "{results:#?}");
     assert_eq!(outcome(&results, "test_message"), (Status::Failed, "adds".into()));
     assert_eq!(get(&results, "test_message").sides, Some(("0".into(), "3".into())));
-    assert_eq!(get(&results, "test_fine").status, Status::Passed);
+    assert_eq!((get(&results, "test_fine").status, get(&results, "test_bits").status), (Status::Passed, Status::Passed));
     assert_eq!(get(&results, "test_doubles").sides, Some(("0.30000000000000004".into(), "0.3".into())));
     let (left, right) = get(&results, "test_float").sides.clone().unwrap();
     assert!(left != right && right == "0.1", "{left} {right}");

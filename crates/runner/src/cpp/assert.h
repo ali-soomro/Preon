@@ -181,10 +181,14 @@ constexpr bool begin() {
     return true;
 }
 
-// A function, so a comma that isn't inside anything can't make the condition disappear.
-template <class T> constexpr bool holds(T&& condition) { return static_cast<bool>(condition); }
-template <class T> constexpr bool holds(T&& condition, std::string_view text) {
-    bool ok = static_cast<bool>(condition);
+// A function, so a comma that isn't inside anything can't make the condition disappear. It takes
+// `const T&` because a bit-field, as in `a ? flags.b : flags.c`, can't be passed in another way.
+template <class T> constexpr bool holds(const T& condition) {
+    if constexpr (requires { static_cast<bool>(condition); }) return static_cast<bool>(condition);
+    else return static_cast<bool>(const_cast<T&>(condition));
+}
+template <class T> constexpr bool holds(const T& condition, std::string_view text) {
+    bool ok = holds(condition);
     if (!ok && !std::is_constant_evaluated()) note = text;
     return ok;
 }
