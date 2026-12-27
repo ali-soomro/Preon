@@ -384,3 +384,26 @@ fn tests_apart_from_the_answer() {
     fs::write(&main, "int add(int a, int b) { return c; }\n").unwrap();
     assert_eq!(run(&file).0[0].place, Some((main, 1)));
 }
+
+#[test]
+fn shows_what_led_to_a_failure() {
+    let main = write("solve.py", "def solve(x):\n    return 1 // x\n");
+    let tests = main.parent().unwrap().join("tests");
+    fs::create_dir_all(&tests).unwrap();
+    let file = tests.join("test_solve.py");
+    let later = "    assert solve(1) == 1\n".repeat(30);
+    fs::write(&file, format!("import unittest\nfrom solve import solve\ndef test_long():\n    solve(0)\n{later}\n@unittest.skipIf(\n    False,\n    \"no\")\ndef test_header(\n    x=1,\n    y=2,\n):\n    # why\n    x += 1\n    assert solve(x) == y\ndef test_short(): assert solve(1) == 2\n")).unwrap();
+    let (results, _) = run(&file);
+    let long = get(&results, "test_long");
+    assert_eq!((long.code.as_str(), long.place.clone()), ("solve(0)", Some((main, 2))), "{long:?}");
+    assert_eq!(get(&results, "test_header").code, "x += 1\nassert solve(x) == y");
+    assert_eq!(get(&results, "test_short").code, "def test_short(): assert solve(1) == 2");
+
+    let main = write("solve.cpp", "int solve(int x) {\n    int* p = new int[1]{1};\n    int found = p[x];\n    delete[] p;\n    return found;\n}\n");
+    let tests = main.parent().unwrap().join("tests");
+    fs::create_dir_all(&tests).unwrap();
+    let file = tests.join("test_solve.cpp");
+    fs::write(&file, format!("#include \"../solve.cpp\"\n#include <cassert>\nvoid test_long() {{\n    solve(3);\n{}}}\n", "    assert(solve(0) == 1);\n".repeat(30))).unwrap();
+    let (results, _) = run(&file);
+    assert_eq!((results[0].code.as_str(), results[0].place.clone()), ("solve(3);", Some((main, 3))), "{results:?}");
+}

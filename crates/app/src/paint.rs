@@ -696,7 +696,7 @@ impl Render for Workspace {
             .key_context(if self.find.focus.is_some() && self.rename.is_none() && self.goto.is_none() { "Workspace find" } else { "Workspace" })
             .on_action(cx.listener(|this, run: &Run, window, cx| this.run(run, window, cx)))
             .child(self.render_tabs(window, cx))
-            .children(self.render_shortcuts(cx))
+            .children(self.render_shortcuts(window, cx))
             .children(self.render_settings(cx))
             .children(self.render_problems(window, cx))
             .when(self.front.is_some(), |it| {

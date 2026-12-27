@@ -25,8 +25,10 @@ if os.path.basename(folders[0]) == "tests":
 sys.setrecursionlimit(10_000)
 events = os.fdopen(os.dup(1), "w", encoding="utf-8", errors="backslashreplace")
 results = 0
-# Where the running test is written: a file and a line.
+# Where the running test's code is: a file, and the first and last line inside the test.
 source = None
+# The same for every function in the files with tests, by file and first line.
+bodies = {}
 
 
 def send(**event):
@@ -34,12 +36,12 @@ def send(**event):
     events.flush()
 
 
-def send_result(name, status, output, millis, message="", file=None, line=None, left=None, right=None):
+def send_result(name, status, output, millis, message="", file=None, line=None, left=None, right=None, at=None):
     global results
     results += 1
     # Everything has a limit, so that a result always fits on one line the editor can read.
     send(event="result", name=name[:500], status=status, output=output.getvalue(), millis=millis,
-         message=message[:5000], source=source, file=file, line=line, left=left, right=right)
+         message=message[:5000], source=source, at=at, file=file, line=line, left=left, right=right)
 
 
 def show(value):
@@ -92,8 +94,11 @@ class Output(io.StringIO):
 
 def failure(error):
     # The last place that's yours, instead of deep inside Python's own files.
-    file = line = None
+    file = line = at = None
     for frame, number in traceback.walk_tb(error.__traceback__):
+        # The line of the test itself, which can be waiting for the answer that crashed.
+        if source and frame.f_code.co_filename == source[0] and source[1] <= number <= source[2]:
+            at = number
         if os.path.dirname(frame.f_code.co_filename) in folders:
             file, line = frame.f_code.co_filename, number
     if isinstance(error, SyntaxError) and os.path.dirname(error.filename or "") in folders:
@@ -106,7 +111,7 @@ def failure(error):
         message = text or "The assertion is false"
     else:
         message = f"{name}: {text}" if text else name
-    return dict(message=message, file=file, line=line, left=left, right=right)
+    return dict(message=message, file=file, line=line, left=left, right=right, at=at)
 
 
 def call(function):
@@ -140,10 +145,14 @@ def shared(name, owner, *argument):
         return False
 
 
+def first_line(node):
+    return min([node.lineno] + [decorator.lineno for decorator in getattr(node, "decorator_list", [])])
+
+
 def place(function):
-    """Where a test is written, for showing its code."""
+    """Where a test's code is, for showing it."""
     code = getattr(inspect.unwrap(function), "__code__", None)
-    return [code.co_filename, code.co_firstlineno] if code else None
+    return bodies.get((code.co_filename, code.co_firstlineno)) if code else None
 
 
 def run(name, test, function):
@@ -274,6 +283,9 @@ def load(file):
     sys.modules[module.__name__] = module
     with open(file, "rb") as text:
         tree = ast.parse(text.read(), file)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            bodies[file, first_line(node)] = [file, first_line(node.body[0]), node.end_lineno]
     exec(compile(ShowBothSides().visit(tree), file, "exec", dont_inherit=True), module.__dict__)
     return module
 
