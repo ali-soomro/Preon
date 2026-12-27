@@ -33,15 +33,18 @@ jobs:
           fetch-depth: 2
       - id: parts
         run: |
-          used='^(crates/(runner|syntax)/|crates/app/problems/|crates/app/src/(problems|languages)\.rs$|(.*/)?Cargo\.(toml|lock)$|\.github/workflows/)'
           parts='{"name": "Everything else", "run": "cargo test --release --workspace -- --skip every_problem"}'
-          changed=''
+          practice=1
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            # On its own line, so that nothing runs if this fails, instead of too little.
-            changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
-            echo "$changed"
+            # 0 if nothing here has changed, 1 if something has. File names are never shown or
+            # compared here, because a pull request can call a file anything.
+            git diff --quiet --no-renames HEAD^1 HEAD -- \
+              crates/runner crates/syntax crates/app/problems crates/app/src/problems.rs crates/app/src/languages.rs \
+              ':(glob)**/Cargo.toml' ':(glob)**/Cargo.lock' .github/workflows && practice=0 || practice=$?
           fi
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] || grep -qE "$used" <<< "$changed"; then
+          # Anything else means that it couldn't tell. Then nothing runs, instead of too little.
+          [ "$practice" -le 1 ]
+          if [ "$practice" = 1 ]; then
             # In thirds, so that they finish sooner.
             for part in 0 1 2; do
               parts="$parts, {\"name\": \"Practice problems $((part + 1))\", \"run\": \"cargo test --release -p editor --lib -- every_problem\", \"part\": \"$part/3\"}"
