@@ -2546,6 +2546,27 @@ mod tests {
             cx.simulate_keystrokes(keys);
             workspace.read_with(cx, |w, _| assert_eq!(w.front, page, "{keys}"));
         }
+        // What isn't about the text of a file works on every screen.
+        for screen in [Command::Settings, Command::Keybindings, Command::Problems] {
+            for keys in ["cmd-p", "cmd-shift-p", "cmd-r", "cmd-l", "cmd-k cmd-o"] {
+                workspace.update_in(cx, |w, window, cx| w.run(&Run(screen), window, cx));
+                cx.simulate_keystrokes(keys);
+                let chosen = cx.did_prompt_for_paths();
+                workspace.read_with(cx, |w, _| {
+                    let there = match keys { "cmd-l" => (w.front == Some(Page::Problems)) == (screen != Command::Problems), "cmd-k cmd-o" => chosen, _ => w.goto.is_some() };
+                    assert!(there, "{keys} on {screen:?}");
+                });
+                if chosen { cx.simulate_path_prompt_response(|_| None); }
+                workspace.update(cx, |w, _| (w.goto, w.front) = (None, None));
+            }
+            // And what is about it still can't change what you don't see.
+            workspace.update_in(cx, |w, window, cx| {
+                w.run(&Run(screen), window, cx);
+                w.run(&Run(Command::MoveLineUp), window, cx);
+                assert!(w.front.is_some());
+                w.front = None;
+            });
+        }
     }
 
     #[gpui::test]

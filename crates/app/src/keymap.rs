@@ -67,6 +67,15 @@ commands! {
     RunTests "test.run", StopTests "test.stop", NextFailure "test.next_failure", ToggleTests "test.toggle_panel",
 }
 
+impl Command {
+    /// Whether it does the same on every screen, such as Settings, because it isn't about text.
+    pub(crate) fn works_everywhere(self) -> bool {
+        use Command::*;
+        matches!(self, New | Open | OpenFolder | Quit | Settings | SettingsFile | Keybindings | KeybindingsFile | SyncNow
+            | Goto | GotoCommand | GotoFolder | Problems | ZoomIn | ZoomOut | ZoomReset)
+    }
+}
+
 /// Where a shortcut applies, if not everywhere.
 const PLACES: &[&str] = &["find"];
 

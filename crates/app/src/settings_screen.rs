@@ -186,8 +186,7 @@ impl Workspace {
     /// Keys while the settings screen is in front. Returns whether the key was used.
     pub(crate) fn run_in_settings(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
         match command {
-            Command::New | Command::Open | Command::Quit | Command::Settings | Command::SettingsFile => return false,
-            Command::Keybindings | Command::KeybindingsFile | Command::SyncNow => return false,
+            command if command.works_everywhere() => return false,
             Command::NextTab | Command::PreviousTab => self.activate(self.active, cx),
             Command::CloseTab | Command::Cancel => self.close_settings(),
             Command::Newline => self.sync_with_address(cx),

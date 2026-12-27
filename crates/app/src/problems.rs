@@ -436,8 +436,7 @@ impl Workspace {
         let Some(screen) = &mut self.problems_screen else { return false };
         let shown = screen.shown();
         match command {
-            Command::New | Command::Open | Command::Quit | Command::Settings | Command::Keybindings => return false,
-            Command::Goto | Command::GotoCommand | Command::GotoFolder | Command::ZoomIn | Command::ZoomOut | Command::ZoomReset => return false,
+            command if command != Command::Problems && command.works_everywhere() => return false,
             Command::NextTab | Command::PreviousTab => self.activate(self.active, cx),
             Command::Cancel if !screen.search.is_empty() => screen.search = Document::new(""),
             Command::CloseTab | Command::Cancel | Command::Problems => {

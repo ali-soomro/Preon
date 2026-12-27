@@ -1166,6 +1166,11 @@ fn the_shortcuts_you_expect(cx: &mut TestAppContext) {
     assert!(!config().join("settings.json").exists(), "zooming must not change your other computers");
     cx.simulate_keystrokes("cmd-0");
     assert_eq!(look().font_size, 14.);
+    for screen in ["cmd-,", "cmd-k cmd-s"] {
+        cx.simulate_keystrokes(&format!("{screen} cmd-="));
+        assert_eq!(look().font_size, 15., "{screen}");
+        cx.simulate_keystrokes("cmd-0 escape");
+    }
     for keys in ["ctrl-`", "cmd-j"] {
         cx.simulate_keystrokes(keys);
         assert!(w.read_with(cx, |w, _| w.is_panel_open()), "{keys}");
