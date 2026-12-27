@@ -244,6 +244,7 @@ impl Workspace {
         // Whatever is still running for you ends with the editor.
         cx.on_app_quit(|this, _| {
             this.end_tests();
+            this.keep_notes();
             async {}
         })
         .detach();

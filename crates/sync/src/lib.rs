@@ -198,6 +198,16 @@ impl Drop for Change {
 }
 
 impl Journal {
+    /// A note says all there is to know about its change.
+    fn record(&mut self, key: &str, value: &Value, time: u64) {
+        let count = self.times.get(key).map_or(0, |last| last.count + 1);
+        self.times.insert(key.to_string(), Time { millis: time, count });
+        match value {
+            Value::Null => drop(self.values.remove(key)),
+            value => drop(self.values.insert(key.to_string(), value.clone())),
+        }
+    }
+
     fn write(&self, path: &Path) -> Result<(), Error> {
         let text = json!({ "values": self.values, "times": times_to_json(&self.times), "looked": self.looked }).to_string();
         write_safely(path, &text).map_err(|problem| Error(format!("couldn't save the sync state: {problem}")))
@@ -366,6 +376,41 @@ impl Sync {
         Change(id)
     }
 
+    /// Keeps the notes that aren't in the journal yet. For when the editor quits, because it doesn't
+    /// wait for anything.
+    pub fn keep_notes(&self) {
+        let mut notes = NOTES.lock().unwrap();
+        let mine: Vec<Value> = notes.iter().filter(|note| note.folder == self.folder && note.made).map(|note| json!([note.key, note.value, note.time])).collect();
+        if mine.is_empty() {
+            return;
+        }
+        let path = self.folder.join(format!("notes-{:020}-{}.json", (self.clock)(), std::process::id()));
+        if write_safely(&path, &Value::from(mine).to_string()).is_ok() {
+            notes.retain(|note| note.folder != self.folder || !note.made);
+        }
+    }
+
+    /// Records what `keep_notes` has left behind. Returns the files, which can go once the journal
+    /// is written.
+    fn take_kept(&self, journal: &mut Journal) -> Vec<PathBuf> {
+        let is_kept = |path: &PathBuf| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            name.starts_with("notes-") && name.ends_with(".json")
+        };
+        let mut files: Vec<PathBuf> = fs::read_dir(&self.folder).into_iter().flatten().filter_map(|entry| Some(entry.ok()?.path())).filter(is_kept).collect();
+        // The oldest first.
+        files.sort();
+        for file in &files {
+            let notes: Value = fs::read_to_string(file).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+            for note in notes.as_array().into_iter().flatten() {
+                if let (Some(key), Some(time)) = (note[0].as_str(), note[2].as_u64()) {
+                    journal.record(key, &note[1], time);
+                }
+            }
+        }
+        files
+    }
+
     /// Whether you're changing this setting right now, or have since the last look.
     fn is_noted(&self, key: &str) -> bool {
         NOTES.lock().unwrap().iter().any(|note| note.folder == self.folder && note.key == key)
@@ -382,6 +427,7 @@ impl Sync {
         let path = self.folder.join("changes.json");
         let mut journal = Journal::read(&path);
         let first = journal.looked == 0;
+        let kept = self.take_kept(&mut journal);
         let now = (self.clock)();
         // Your changes to each setting that have a note, in order: which one, the value, and when.
         let notes = || -> BTreeMap<String, Vec<(u64, Value, u64)>> {
@@ -395,18 +441,13 @@ impl Sync {
         let (local, missing) = match store.read() {
             Ok(found) => found,
             Err(problem) => {
-                // Such as a mistake in one of the files. A note says all there is to know about its
-                // change, and it has to outlive this program.
+                // Such as a mistake in one of the files. The notes have to outlive this program.
                 let notes = notes();
-                for (key, (_, value, time)) in notes.iter().flat_map(|(key, notes)| notes.iter().map(move |note| (key, note))) {
-                    let count = journal.times.get(key).map_or(0, |last| last.count + 1);
-                    journal.times.insert(key.clone(), Time { millis: *time, count });
-                    match value {
-                        Value::Null => drop(journal.values.remove(key)),
-                        value => drop(journal.values.insert(key.clone(), value.clone())),
-                    }
+                for (key, notes) in &notes {
+                    notes.iter().for_each(|(_, value, time)| journal.record(key, value, *time));
                 }
-                if !notes.is_empty() && journal.write(&path).is_ok() {
+                if !(notes.is_empty() && kept.is_empty()) && journal.write(&path).is_ok() {
+                    kept.iter().for_each(|file| drop(fs::remove_file(file)));
                     let written = |note: &Note| notes.get(&note.key).and_then(|notes| notes.last()).is_some_and(|(id, ..)| note.id <= *id);
                     NOTES.lock().unwrap().retain(|note| note.folder != self.folder || !note.made || !written(note));
                 }
@@ -417,7 +458,7 @@ impl Sync {
         let read_at = (self.clock)();
         let notes = notes();
         let keys: BTreeSet<String> = local.keys().chain(journal.values.keys()).chain(notes.keys()).cloned().collect();
-        let mut changed = first;
+        let mut changed = first || !kept.is_empty();
         // Up to which note of each setting this has looked.
         let mut done = BTreeMap::new();
         for key in keys {
@@ -465,6 +506,7 @@ impl Sync {
             written?;
         }
         // Those are in the journal now, and not before that has worked.
+        kept.iter().for_each(|file| drop(fs::remove_file(file)));
         NOTES.lock().unwrap().retain(|note| note.folder != self.folder || !note.made || done.get(&note.key).is_none_or(|id| note.id > *id));
         Ok((local, missing, journal.times))
     }

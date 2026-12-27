@@ -293,24 +293,29 @@ fn a_change_during_a_slow_look_keeps_its_own_time() {
 /// A note is only in memory. What it says is needed after quitting too.
 #[test]
 fn changes_during_a_mistake_outlive_the_editor() {
-    for size in [json!(14), Value::Null, json!(16)] {
+    for (size, looks) in [json!(14), Value::Null, json!(16)].into_iter().flat_map(|size| [(size.clone(), true), (size, false)]) {
         let folder = folder("outlive");
         let remote = server(&folder);
         let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
         if !size.is_null() { a.set("size", json!(14)); }
         a.set("other", json!(1)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
-        a.broken = true;
         b.set("size", json!(20)); b.sync(&remote).unwrap();
+        // It can't look, or it quits before it does.
+        a.broken = looks;
         for value in [json!(16), size.clone()] {
             a.change("size", value);
-            assert!(a.engine().notice(&mut a).is_err());
+            if looks { assert!(a.engine().notice(&mut a).is_err()); }
         }
+        a.engine().keep_notes();
+        assert_eq!(std::fs::read_dir(&a.folder).unwrap().filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().starts_with("notes-")).count(), !looks as usize);
         // In another folder, no note belongs to it any more. That's as if it was started again.
         std::fs::rename(&a.folder, folder.join("again")).unwrap();
         a.folder = folder.join("again");
         a.broken = false;
         a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
-        assert_eq!((a.get("size"), b.get("size"), a.get("other")), (size.clone(), size, json!(1)));
+        assert_eq!((a.get("size"), b.get("size"), a.get("other")), (size.clone(), size, json!(1)), "{looks}");
+        assert!(std::fs::read_dir(&a.folder).unwrap().all(|entry| !entry.unwrap().file_name().to_string_lossy().starts_with("notes-")));
+        assert_eq!(a.sync(&remote).unwrap(), Report::default());
     }
 }
 
@@ -773,7 +778,7 @@ fn random_use_ends_with_the_latest_changes() {
                         machine.change(&key, value.clone());
                         latest.insert(key, value);
                     }
-                    assert!(machine.engine().notice(machine).is_err());
+                    if below(2) == 0 { assert!(machine.engine().notice(machine).is_err()); } else { machine.engine().keep_notes(); }
                     machine.broken = false;
                     let again = folder.join(format!("again-{}", below(u64::MAX)));
                     if machine.folder.exists() { std::fs::rename(&machine.folder, &again).unwrap(); }
