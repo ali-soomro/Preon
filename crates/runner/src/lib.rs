@@ -170,6 +170,14 @@ struct CTests {
     unusable: Vec<String>,
 }
 
+/// The rest of a // comment, which goes on in the next line after a backslash.
+fn skip_line(chars: &mut std::iter::Peekable<std::str::Chars>) {
+    let mut last = ' ';
+    while let Some(c) = chars.next_if(|c| *c != '\n' || last == '\\') {
+        last = if c == '\r' { last } else { c };
+    }
+}
+
 /// Finds test functions in C or C++ by following its braces.
 fn c_tests(text: &str) -> CTests {
     let (mut tests, mut head) = (CTests::default(), String::new());
@@ -185,11 +193,9 @@ fn c_tests(text: &str) -> CTests {
     while let Some(c) = chars.next() {
         let first = line_start;
         line_start = c == '\n' || (line_start && c.is_whitespace());
-        if !(c == '#' && first) && ifs.iter().any(|(on, _)| !on) {
-            continue;
-        }
+        let skipped = ifs.iter().any(|(on, _)| !on);
         match c {
-            '/' if chars.peek() == Some(&'/') => while chars.next_if(|c| *c != '\n').is_some() {},
+            '/' if chars.peek() == Some(&'/') => skip_line(&mut chars),
             '/' if chars.peek() == Some(&'*') => {
                 chars.next();
                 let mut last = ' ';
@@ -200,6 +206,19 @@ fn c_tests(text: &str) -> CTests {
                     last = c;
                 }
                 head.push(' ');
+                // A # can follow it.
+                line_start = first;
+            }
+            // Not compiled. But something in quotes still can't start a comment, and can be
+            // left open, as in "don't".
+            _ if skipped && !(c == '#' && first) => {
+                if matches!(c, '"' | '\'') {
+                    while let Some(next) = chars.next_if(|next| *next != '\n') && next != c {
+                        if next == '\\' {
+                            chars.next_if(|next| *next != '\n');
+                        }
+                    }
+                }
             }
             // Preprocessor lines, including those continued with a backslash.
             '#' if first => {
@@ -371,7 +390,7 @@ fn statement_end(text: &str, line: usize) -> usize {
         match c {
             _ if separator => {}
             '\n' => at += 1,
-            '/' if chars.peek() == Some(&'/') => while chars.next_if(|c| *c != '\n').is_some() {},
+            '/' if chars.peek() == Some(&'/') => skip_line(&mut chars),
             '/' if chars.peek() == Some(&'*') => {
                 let mut last = ' ';
                 for c in chars.by_ref().skip(1) {
@@ -1112,6 +1131,8 @@ mod tests {
         let parts = "#if 0\nvoid test_a() {}\n#elif 0\nvoid test_b() {}\n#elif X\nvoid test_c() {}\n#else\nvoid test_d() {}\n#endif\n#if (1)\nvoid test_e() {}\n#elif X\nvoid test_f() {}\n#else\nvoid test_g() {}\n#endif\n#ifdef X\n#if 0\n#else\nvoid test_h() {}\n#endif\n#else\nvoid test_i() {}\n#endif\n#else\n#endif\n#if 10\nvoid test_j() {}\n#endif\n";
         let comments = "#if 0 /* x */ || 1\nvoid test_a() {}\n#endif\n#if /* 1 */ 0 // 1\nvoid test_b() {}\n#endif /* over\nvoid test_c() {}\ntwo lines */\n#define ALL \"/*\"\nvoid test_d() {}\n#if \\\n 0\nvoid test_e() {}\n#endif\n";
         assert_eq!(c_tests(comments).names, ["test_a", "test_d"]);
+        let skipped = "#if 0\n/*\n#if 0\n*/\n// #if 0 /*\ndon't /* \n\"/*\" '\\'' '\"' /* \" */\n#endif\nvoid test_a() {}\n/*\n*/ #if 0\nvoid test_b() {}\n/* */ #else\nvoid test_c() {}\n#endif\n// a \\\r\n#if 0\nvoid test_d() {}\n";
+        assert_eq!(c_tests(skipped).names, ["test_a", "test_c", "test_d"]);
         assert_eq!(c_tests(parts).names, ["test_c", "test_d", "test_e", "test_h", "test_i", "test_j"]);
         let long: String = (1..=50).map(|i| format!("    x({i})\n")).collect();
         let shown = |at| code_of(&long, (1, 50), at);
