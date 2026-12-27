@@ -17,13 +17,14 @@ use editor_core::{Change, Document, Edit, Indent as Indentation, Motion, Positio
 use editor_lsp::{self as lsp, Client, Completion, Event, Severity, TextEdit};
 use editor_syntax::{Grammar, SyntaxTree, follow};
 use futures::{StreamExt, channel::mpsc};
+use regex::Regex;
 use gpui::{
     App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable,
     PathPromptOptions, Pixels, Point, PromptLevel, UTF16Selection, Window, prelude::*,
 };
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::Duration,
     ops::Range,
     path::{Path, PathBuf},
@@ -32,6 +33,18 @@ use std::{
 
 /// Language servers get slow and use a lot of memory above this size.
 const MAX_SERVER_BYTES: usize = 20_000_000;
+
+/// The name touching `at`, by the rules of the languages. They allow more than what counts as a
+/// word, such as separate accents.
+fn name_at(document: &Document, at: usize) -> Range<usize> {
+    static PART: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{XID_Continue}_]*").unwrap());
+    let part = |c: char| PART.find(c.encode_utf8(&mut [0; 4])).is_some_and(|found| !found.is_empty());
+    let line = document.line_of(at);
+    let (before, after) = (document.slice(document.line_start(line)..at), document.slice(at..document.line_end(line)));
+    let start: usize = before.chars().rev().take_while(|c| part(*c)).map(char::len_utf8).sum();
+    let end: usize = after.chars().take_while(|c| part(*c)).map(char::len_utf8).sum();
+    at - start..at + end
+}
 
 /// The usual way to write the same letters (NFKC).
 #[cfg(target_os = "macos")]
@@ -815,10 +828,11 @@ impl Workspace {
                 let there = |edit: &TextEdit| {
                     let range = document.offset(edit.range.start)..document.offset(edit.range.end);
                     // The whole name, and not part of a longer one.
-                    let text = document.slice(document.word_at(range.start));
+                    let found = name_at(document, range.start);
+                    let text = document.slice(found.clone());
                     // Python also takes other ways to write the same letters, such as an e with a
                     // separate accent.
-                    document.word_at(range.start) == range && (text == name || python && normal(&text) == normal(&name))
+                    found == range && (text == name || python && normal(&text) == normal(&name))
                 };
                 if edits.iter().all(there) {
                     self.apply(index, edits);
@@ -1160,7 +1174,7 @@ impl Workspace {
             ToggleTests => return self.tests.open ^= true,
             Rename => {
                 let at = document.selections()[0].head;
-                let word = document.slice(document.word_at(at));
+                let word = document.slice(name_at(document, at));
                 let position = document.position(at);
                 if self.client(self.active).is_none() {
                     self.message = "Renaming needs a language server for this file".into();
@@ -1222,7 +1236,7 @@ impl Workspace {
                 self.rename = None;
                 if !name.is_empty() {
                     let document = &self.tab().document;
-                    let old = document.slice(document.word_at(document.offset(position)));
+                    let old = document.slice(name_at(document, document.offset(position)));
                     self.ask_with(Ask::Rename(old), |client, path, _| client.rename(path, position, &name));
                 }
             }
@@ -2596,7 +2610,7 @@ mod tests {
             assert!(w.message().contains(".h changed meanwhile"), "{}", w.message());
         });
         // Two ways to write é, which are one name in Python. The last é is part of another.
-        for (name, text, after) in [("foo", "foo=1; foo;", None), ("caf\u{e9}", "caf\u{e9}=1;cafe\u{301}", Some("x=1;x")), ("cafe\u{301}", "caf\u{e9}=1;cafe\u{301}", Some("x=1;x")), ("\u{fb01}x", "fix=1;\u{fb01}x", Some("x=1;x")), ("cafe", "cafe=1;cafe\u{301}", None), ("caf\u{e9}", "caf\u{e9}=1;prix", None), ("x", "x=1;xx\u{302}", None)] {
+        for (name, text, after) in [("foo", "foo=1; foo;", None), ("col·leccio", "col·leccio=1;col·leccio", Some("x=1;x")), ("は\u{3099}", "は\u{3099}=1;ば", Some("x=1;x")), ("col", "col=1;col·leccio", None), ("caf\u{e9}", "caf\u{e9}=1;cafe\u{301}", Some("x=1;x")), ("cafe\u{301}", "caf\u{e9}=1;cafe\u{301}", Some("x=1;x")), ("\u{fb01}x", "fix=1;\u{fb01}x", Some("x=1;x")), ("cafe", "cafe=1;cafe\u{301}", None), ("caf\u{e9}", "caf\u{e9}=1;prix", None), ("x", "x=1;xx\u{302}", None)] {
             let second = text.find(';').unwrap() + 1;
             let part = |from: usize, to: usize| {
                 let place = |at: usize| json!({ "line": 0, "character": text[..at].encode_utf16().count() });
@@ -2610,6 +2624,7 @@ mod tests {
                 let edits = lsp::text_edits(&json!([part(0, second - 3), part(second, end)]));
                 w.opened(w.active, Then::Apply(edits, name.into()), cx);
                 assert_eq!(w.text(), after.unwrap_or(text), "{name:?}");
+                assert_eq!(name_at(&Document::new(text), text.chars().next().unwrap().len_utf8()), 0..name.len());
                 let _ = window;
             });
         }

@@ -188,6 +188,9 @@ fn knows_what_is_in_a_string_or_comment() {
     let inside = |text: &str, language| Document::new(text).is_in_text(text.len(), language);
     for text in ["print(\"use ", "x = 'a", "\"\"\"a\nb ", "'a\\'", "# don't ", "x = 1 # é", "s = \"first\\\nsecond ", "s = 'a\\\r\nb\\\r\nc"] { assert!(inside(text, Indent::Python), "{text}"); }
     for text in ["print(\"use\"", "x = ", "'#' ", "# a\nx = ", "s = 'a\\\nb' ", "x = 1 + \\\n ", "\"\"\"a\nb\"\"\" "] { assert!(!inside(text, Indent::Python), "{text}"); }
+    for text in ["// run: \\\n  echo ", "// a \\\r\nb \\\r\nc"] { assert!(inside(text, Indent::Braces), "{text}"); }
+    for text in ["// a\nb", "// a \\\nb\nc", "// a \\ \nb", "# a \\\nb"] { assert!(!inside(text, Indent::Braces), "{text}"); }
+    assert!(!inside("# a \\\nb", Indent::Python));
     assert!(inside("// é", Indent::Braces) && inside("/* a\n b", Indent::Braces) && !inside("/* a */ ", Indent::Braces) && !inside("a / b", Indent::Braces));
     assert!(inside("auto s = R\"(a\n", Indent::Braces) && !inside("int n = 1'0", Indent::Braces) && !inside("\"a", Indent::Keep));
 }

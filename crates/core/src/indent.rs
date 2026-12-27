@@ -29,6 +29,8 @@ enum Within {
     Quotes(char),
     /// /* */
     Comment,
+    /// A // comment that a backslash continues in the next line.
+    LineComment,
     /// An ordinary string that a backslash continues in the next line.
     Continued(char),
     /// C++'s R"name( )name", with the name and its length. It has 16 characters at most.
@@ -56,6 +58,13 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
     let mut number: Option<bool> = None;
     if let Within::Continued(q) = *within {
         (quote, *within) = (Some(q), Within::Code);
+    }
+    if *within == Within::LineComment {
+        if !line.ends_with('\\') {
+            *within = Within::Code;
+        }
+        found.in_comment = true;
+        return found;
     }
     let mut continued = false;
     for (at, c) in line.char_indices() {
@@ -89,7 +98,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
                 }
                 continue;
             }
-            Within::Code | Within::Continued(_) => {}
+            Within::Code | Within::Continued(_) | Within::LineComment => {}
         }
         // As in 1'000'000 and 0xFF'FF.
         let separator = c == '\'' && quote.is_none() && language == Indent::Braces && number == Some(true);
@@ -122,6 +131,9 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
             }
             (None, '/') if language == Indent::Braces && rest.starts_with("//") => {
                 found.in_comment = true;
+                if rest.ends_with('\\') {
+                    *within = Within::LineComment;
+                }
                 break;
             }
             (None, '/') if language == Indent::Braces && rest.starts_with("/*") => {
