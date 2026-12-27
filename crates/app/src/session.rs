@@ -50,6 +50,8 @@ pub struct Store {
     folder: PathBuf,
     /// Which file holds which text, by tab and version, so unchanged text isn't written again.
     written: HashMap<(u64, u64), String>,
+    /// The same for a try that failed. The session on disk doesn't refer to these.
+    unused: HashMap<(u64, u64), String>,
     next: u64,
     /// Set if the last session couldn't be read, and couldn't be copied either. Then it's
     /// the only copy, so nothing may be written over it.
@@ -97,7 +99,7 @@ impl Store {
         fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
         let lock = File::create(folder.join("lock"))?;
         match lock.try_lock() {
-            Ok(()) => Ok(Some(Store { folder: folder.to_path_buf(), written: HashMap::new(), next: 0, frozen: false, latest: 0, adopted: vec![], lock })),
+            Ok(()) => Ok(Some(Store { folder: folder.to_path_buf(), written: HashMap::new(), unused: HashMap::new(), next: 0, frozen: false, latest: 0, adopted: vec![], lock })),
             Err(fs::TryLockError::WouldBlock) => Ok(None),
             Err(fs::TryLockError::Error(error)) => Err(error),
         }
@@ -200,15 +202,22 @@ impl Store {
             return Ok(());
         }
         assert_eq!(session.tabs.len(), versions.len());
+        // Trying again and again must not fill the disk.
+        for (_, name) in self.unused.extract_if(|version, _| !versions.contains(version)) {
+            let _ = fs::remove_file(self.folder.join(name));
+        }
         let mut kept = HashMap::new();
         let mut tabs = vec![];
         for (tab, version) in session.tabs.iter().zip(versions) {
             let mut name = None;
             if let Some(text) = &tab.unsaved {
-                let file = match self.written.get(version) {
+                let file = match self.written.get(version).or(self.unused.get(version)) {
                     Some(file) => file.clone(),
                     None => self.write_text(text)?,
                 };
+                if !self.written.contains_key(version) {
+                    self.unused.insert(*version, file.clone());
+                }
                 kept.insert(*version, file.clone());
                 name = Some(file);
             }
@@ -235,7 +244,13 @@ impl Store {
             "screen": session.screen,
         });
         let path = self.folder.join("session.json");
-        files::write(&path, files::stamp(&path), std::iter::once(value.to_string().as_str()))?;
+        let before = files::stamp(&path);
+        let result = files::write(&path, before, std::iter::once(value.to_string().as_str()));
+        // Once it's replaced, it needs the new files, also if something fails after that.
+        if files::stamp(&path) != before {
+            self.written.extend(self.unused.drain());
+        }
+        result?;
         // The new names must be on disk before the files they replace go away.
         File::open(&self.folder)?.sync_all()?;
         self.written = kept;
@@ -414,6 +429,25 @@ mod tests {
             assert_eq!((window, refused), (name != "session.json", true), "{name}");
             assert!(problem.unwrap().contains("won't be written over"), "{name}");
         }
+    }
+
+    #[test]
+    fn trying_again_doesnt_fill_the_disk() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = folder("again");
+        let session = |text: &str| Session { tabs: vec![tab(None, Some(text)), tab(None, Some("other"))], ..Default::default() };
+        let mut store = Store::take(&folder).unwrap().unwrap();
+        store.write(&session("first"), &[(1, 1), (2, 1)], 0).unwrap();
+        let allow = |mode: u32| fs::set_permissions(folder.join("session.json"), fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o400);
+        for _ in 0..5 { assert!(store.write(&session("second"), &[(1, 2), (2, 1)], 0).is_err()); }
+        assert_eq!(count(&folder), 3, "the same text needs only one file");
+        for version in 3..9 { assert!(store.write(&session("typing"), &[(1, version), (2, 1)], 0).is_err()); }
+        assert_eq!(count(&folder), 3, "and older text none");
+        assert_eq!(store.read(), (session("first"), None), "what was saved before is still there");
+        allow(0o600);
+        store.write(&session("typing"), &[(1, 8), (2, 1)], 0).unwrap();
+        assert_eq!((store.read().0, count(&folder)), (session("typing"), 2));
     }
 
     #[test]
