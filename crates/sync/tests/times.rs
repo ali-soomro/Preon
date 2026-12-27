@@ -54,12 +54,15 @@ struct Machine {
     /// The same with notes, one after another.
     changes_during: Vec<(String, Value)>,
     copies: Vec<String>,
+    /// One of the files has a mistake in it.
+    broken: bool,
     /// Applying stops after this many changes.
     fails_after: Option<usize>,
 }
 
 impl Store for Machine {
     fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
+        if self.broken { return Err(Error("a mistake".into())); }
         let values = self.values.clone();
         if let Some((key, value)) = self.during.take() { self.set(&key, value); }
         for (key, value) in std::mem::take(&mut self.changes_during) { self.change(&key, value); }
@@ -93,7 +96,7 @@ impl Store for Shared<'_> {
 
 impl Machine {
     fn new(folder: &Path, name: &str) -> Self {
-        Machine { folder: folder.join(name), values: Values::new(), changed: BTreeMap::new(), files_have_times: true, clock_wrong_by: 0, during: None, changes_during: vec![], copies: vec![], fails_after: None }
+        Machine { folder: folder.join(name), values: Values::new(), changed: BTreeMap::new(), files_have_times: true, clock_wrong_by: 0, during: None, changes_during: vec![], copies: vec![], broken: false, fails_after: None }
     }
     fn engine(&self) -> Sync {
         CLOCK.set((CLOCK.get().0, self.clock_wrong_by));
@@ -285,6 +288,30 @@ fn a_change_during_a_slow_look_keeps_its_own_time() {
     for _ in 0..2 { a.sync(&remote).unwrap(); b.sync(&remote).unwrap(); }
     assert_eq!((a.get("size"), a.get("height")), (json!(20), json!(2)));
     assert_eq!(a.values, b.values);
+}
+
+/// A note is only in memory. What it says is needed after quitting too.
+#[test]
+fn changes_during_a_mistake_outlive_the_editor() {
+    for size in [json!(14), Value::Null, json!(16)] {
+        let folder = folder("outlive");
+        let remote = server(&folder);
+        let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+        if !size.is_null() { a.set("size", json!(14)); }
+        a.set("other", json!(1)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        a.broken = true;
+        b.set("size", json!(20)); b.sync(&remote).unwrap();
+        for value in [json!(16), size.clone()] {
+            a.change("size", value);
+            assert!(a.engine().notice(&mut a).is_err());
+        }
+        // In another folder, no note belongs to it any more. That's as if it was started again.
+        std::fs::rename(&a.folder, folder.join("again")).unwrap();
+        a.folder = folder.join("again");
+        a.broken = false;
+        a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        assert_eq!((a.get("size"), b.get("size"), a.get("other")), (size.clone(), size, json!(1)));
+    }
 }
 
 /// It only takes one computer: what a slow look found is already old, and mustn't come back.
@@ -709,6 +736,20 @@ fn random_use_ends_with_the_latest_changes() {
                     let _ = machine.sync(&remote);
                     machine.fails_after = None;
                     if below(2) == 0 { machine.notice(); }
+                }
+                9 if below(2) == 0 => {
+                    // Something changes while there's a mistake in a file, and it's started again.
+                    machine.broken = true;
+                    for _ in 0..1 + below(3) {
+                        let (key, value) = (format!("k{}", below(4)), if below(5) == 0 { Value::Null } else { json!(below(3)) });
+                        machine.change(&key, value.clone());
+                        latest.insert(key, value);
+                    }
+                    assert!(machine.engine().notice(machine).is_err());
+                    machine.broken = false;
+                    let again = folder.join(format!("again-{}", below(u64::MAX)));
+                    if machine.folder.exists() { std::fs::rename(&machine.folder, &again).unwrap(); }
+                    machine.folder = again;
                 }
                 7 if below(2) == 0 => {
                     for _ in 0..1 + below(3) {

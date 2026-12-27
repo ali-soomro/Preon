@@ -392,7 +392,27 @@ impl Sync {
             found
         };
         let before = notes();
-        let (local, missing) = store.read()?;
+        let (local, missing) = match store.read() {
+            Ok(found) => found,
+            Err(problem) => {
+                // Such as a mistake in one of the files. A note says all there is to know about its
+                // change, and it has to outlive this program.
+                let notes = notes();
+                for (key, (_, value, time)) in notes.iter().flat_map(|(key, notes)| notes.iter().map(move |note| (key, note))) {
+                    let count = journal.times.get(key).map_or(0, |last| last.count + 1);
+                    journal.times.insert(key.clone(), Time { millis: *time, count });
+                    match value {
+                        Value::Null => drop(journal.values.remove(key)),
+                        value => drop(journal.values.insert(key.clone(), value.clone())),
+                    }
+                }
+                if !notes.is_empty() && journal.write(&path).is_ok() {
+                    let written = |note: &Note| notes.get(&note.key).and_then(|notes| notes.last()).is_some_and(|(id, ..)| note.id <= *id);
+                    NOTES.lock().unwrap().retain(|note| note.folder != self.folder || !note.made || !written(note));
+                }
+                return Err(problem);
+            }
+        };
         // Reading can take long, and find what was only just changed.
         let read_at = (self.clock)();
         let notes = notes();
