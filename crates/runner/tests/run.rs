@@ -394,6 +394,13 @@ fn cpp_programs_are_run() {
     let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
     assert_eq!(status, [("release::test_a", Status::Failed), ("debug::test_a", Status::Skipped), ("neither::test_a", Status::Skipped)], "{results:#?}");
     assert_eq!(results[0].place.as_ref().unwrap().1, 9);
+    // Or there may be none.
+    let wrapped = "#include <cassert>\n#ifdef WRAP\nnamespace checks {\n#endif\nvoid test_a() { assert(false); }\n#ifdef WRAP\n}\n#endif\n";
+    for (code, there, not) in [(wrapped.to_string(), "test_a", "checks::test_a"), (format!("#define WRAP\n{wrapped}"), "checks::test_a", "test_a")] {
+        let (results, _) = run(&write("wrapped.cpp", &code));
+        let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
+        assert_eq!(status, [(there, Status::Failed), (not, Status::Skipped)], "{results:#?}");
+    }
     let (results, _) = run(&write("wrong.cpp", "void test_a() { nothing(); }\n"));
     assert!(results[0].status == Status::Failed && results[0].message.contains("undeclared"), "{results:#?}");
     // With a test, main isn't needed.
