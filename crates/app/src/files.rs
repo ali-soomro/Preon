@@ -138,7 +138,7 @@ pub fn write<'a>(path: &Path, expected: Option<Stamp>, parts: impl Iterator<Item
         replace(&temporary, &target, expected).inspect_err(|_| {
             // Who may use the old file was copied too, and that can forbid removing ours.
             if stamp(&temporary) == ours {
-                clear_access(&file);
+                make_private(&file);
             }
         })?;
         Ok(written)
@@ -263,6 +263,14 @@ fn keep_extras(from: &Path, to: &File) -> bool {
 #[cfg(not(target_os = "macos"))]
 fn keep_extras(_: &Path, _: &File) -> bool {
     true
+}
+
+/// Lets nobody but you use a file of our own. Its access list goes last, because it can be what
+/// keeps someone out.
+fn make_private(file: &File) {
+    if file.set_permissions(fs::Permissions::from_mode(0o600)).is_ok() {
+        clear_access(file);
+    }
 }
 
 /// Takes the access list off a file of our own.
@@ -391,6 +399,9 @@ mod tests {
             seen.push((step, access(&file), fs::metadata(&file).unwrap().permissions().mode() & 0o077));
         }).unwrap();
         assert_eq!(seen, [("list", vec![list.to_string()], 0), ("mode", vec![list.to_string()], 0o044)]);
+        // The same if it isn't needed after all.
+        make_private(&File::open(folder.join("new")).unwrap());
+        assert_eq!((access(&folder.join("new")).len(), fs::metadata(folder.join("new")).unwrap().permissions().mode() & 0o777), (0, 0o600));
         run("/bin/chmod", &["-N"], &shared);
         for name in ["new", "shared.txt"] { fs::remove_file(folder.join(name)).unwrap(); }
         // What the file got from its folder stays, and so does its group.

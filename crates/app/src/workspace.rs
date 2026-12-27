@@ -610,7 +610,7 @@ impl Workspace {
                 }
                 let show = (active_id.is_none() && paths.is_empty()).then_some(active);
                 for path in paths {
-                    this.open(path, window, cx);
+                    this.open_since(acts, path, Then::Show, window, cx);
                 }
                 this.keep_session(cx);
                 cx.notify();
@@ -886,8 +886,13 @@ impl Workspace {
     }
 
     pub(crate) fn open_then(&mut self, path: PathBuf, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_since(self.acts, path, then, window, cx);
+    }
+
+    /// `acts` is from when you asked for it. If you've done something since, it only gets a tab.
+    fn open_since(&mut self, acts: u64, path: PathBuf, then: Then, window: &mut Window, cx: &mut Context<Self>) {
         let open = |this: &Self, path: &Path| this.tabs.iter().position(|tab| tab.path.as_deref() == Some(path));
-        if let Some(index) = open(self, &path) {
+        if self.acts == acts && let Some(index) = open(self, &path) {
             self.opened(index, then, cx);
             return;
         }
@@ -897,7 +902,6 @@ impl Workspace {
             let read = if path.exists() { files::read(&path) } else { Ok((String::new(), None)) };
             (path, read.map(|(text, disk)| (Document::new(&text), disk)))
         });
-        let acts = self.acts;
         cx.spawn_in(window, async move |this, cx| {
             let (path, result) = reading.await;
             this.update(cx, |this, cx| {
@@ -1206,6 +1210,11 @@ impl Workspace {
             cx.notify();
             return false;
         }
+        self.may_end(window, cx)
+    }
+
+    /// The same, but doesn't wait for a save. The drive may never answer.
+    pub(crate) fn may_end(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let unsaved: Vec<String> =
             self.tabs.iter().filter(|tab| tab.document.is_modified()).map(Tab::name).collect();
         // Unsaved text comes back next time, so there's nothing to ask.
@@ -3405,7 +3414,7 @@ mod tests {
 
     #[gpui::test]
     fn tabs_that_come_back_late_leave_you_alone(cx: &mut TestAppContext) {
-        let (store, _) = session_with("late-tabs", 3);
+        let (store, files) = session_with("late-tabs", 3);
         for command in [Command::Goto, Command::Problems, Command::Settings, Command::New] {
             let (workspace, cx) = cx.add_window_view(Workspace::new);
             workspace.update_in(cx, |w, window, cx| w.restore(&store, vec![], window, cx));
@@ -3433,13 +3442,14 @@ mod tests {
         for command in [Command::Goto, Command::Settings, Command::New] {
             let (workspace, cx) = cx.add_window_view(Workspace::new);
             workspace.update_in(cx, |w, window, cx| {
-                w.restore(&store, vec![], window, cx);
+                // It was started with a file, too.
+                w.restore(&store, vec![files[0].clone()], window, cx);
                 w.run(&Run(command), window, cx);
             });
             cx.run_until_parked();
             workspace.read_with(cx, |w, _| {
                 let there = match command { Command::Goto => w.goto.is_some(), Command::Settings => w.front == Some(Page::Settings), _ => w.tab().wanted };
-                assert!(there && w.tabs.iter().any(|tab| tab.text() == "draft"), "{command:?}");
+                assert!(there && ["draft", "old\n"].iter().all(|text| w.tabs.iter().any(|tab| tab.text() == *text)), "{command:?}");
             });
             close(&workspace, cx);
         }
@@ -3535,6 +3545,14 @@ mod tests {
             assert!(!w.may_close(window, cx));
         });
         assert!(cx.cx.update(crate::quit::may_quit));
+        // If the session can't have the text either, it asks, and doesn't wait for the save.
+        let allow = |mode: u32| std::fs::set_permissions(&store, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        allow(0o500);
+        workspace.update_in(cx, |w, _, _| w.typed("more "));
+        assert!(!cx.cx.update(crate::quit::may_quit) && cx.has_pending_prompt());
+        allow(0o700);
+        cx.simulate_prompt_answer("Go Back");
+        cx.run_until_parked();
         close(&workspace, cx);
         assert_eq!(Store::take(&store).unwrap().unwrap().read().0.tabs[0].unsaved, Some("mineold\n".into()));
     }
