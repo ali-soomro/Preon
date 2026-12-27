@@ -51,14 +51,21 @@ fn write(path: &Path, before: Option<files::Stamp>, text: &str) -> Result<(), Er
 }
 
 fn settings(text: &str) -> Result<Values, Error> {
-    let (values, problems) = good_settings(text);
-    problems.into_iter().next().map_or(Ok(values), |problem| Err(mistake("settings.json", problem)))
+    let (values, problems) = look::read_layer(text);
+    match problems.into_iter().next() {
+        Some(problem) => Err(mistake("settings.json", problem)),
+        None => Ok(values.into_iter().map(|(name, value)| (setting_key(&name), value)).collect()),
+    }
 }
 
-/// The settings without mistakes, and what's wrong with the others.
-fn good_settings(text: &str) -> (Values, Vec<String>) {
-    let (values, problems) = look::read_layer(text);
-    (values.into_iter().map(|(name, value)| (setting_key(&name), value)).collect(), problems)
+/// What's in a file that may have mistakes in it, by the names for syncing.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Sorted {
+    pub(crate) values: Values,
+    /// These are there, but have a mistake.
+    pub(crate) wrong: BTreeSet<String>,
+    /// Mistakes that could be about anything.
+    pub(crate) unclear: Vec<String>,
 }
 
 fn shortcuts(text: &str) -> Result<Values, Error> {
@@ -99,28 +106,40 @@ impl SharedFiles {
 }
 
 impl Shared {
-    /// The settings in a text, by their names for syncing, and what's wrong with others in it.
-    fn values(&self, text: &str) -> (Values, Vec<String>) {
+    fn sort(&self, text: &str) -> Sorted {
+        let mut sorted = Sorted::default();
         match self {
-            Shared::Settings => good_settings(text),
-            Shared::Shortcuts => keymap::good_values(text),
+            Shared::Settings => match jsonc::object(text) {
+                Ok(object) => for (name, value) in object {
+                    match look::check(&name, &value) {
+                        Ok(()) => drop(sorted.values.insert(setting_key(&name), value)),
+                        Err(_) => drop(sorted.wrong.insert(setting_key(&name))),
+                    }
+                },
+                Err(problem) => sorted.unclear.push(problem),
+            },
+            Shared::Shortcuts => return keymap::sort_synced(text),
             Shared::Theme(name) => match look::parse_theme(text) {
-                Ok(_) => ([(theme_key(name), Value::from(text))].into(), vec![]),
-                Err(problem) => (Values::new(), vec![problem]),
+                Ok(_) => drop(sorted.values.insert(theme_key(name), Value::from(text))),
+                Err(_) => drop(sorted.wrong.insert(theme_key(name))),
             },
         }
+        sorted
     }
 
-    /// What a save changes: each setting, and its value then. The other files don't matter for
-    /// this, nor do mistakes that were there already, so it also works while syncing is paused.
+    /// What a save changes: each setting, and its value then. Mistakes elsewhere don't matter for
+    /// this, so it also works while syncing is paused.
     pub fn changes(&self, before: &str, after: &str) -> Vec<(String, Value)> {
-        let ((before, problems), (now, still)) = (self.values(before), self.values(after));
-        // With a new mistake, or one less, one that's only there before or after may be the one with
-        // the mistake, so there's no telling. The next look at everything will.
-        let clear = |name: &String| problems == still || before.contains_key(name) && now.contains_key(name);
-        let names: BTreeSet<&String> = before.keys().chain(now.keys()).collect();
-        let changed = names.into_iter().filter(|name| before.get(*name) != now.get(*name) && clear(name));
-        changed.map(|name| (name.clone(), now.get(name).cloned().unwrap_or_default())).collect()
+        let (before, now) = (self.sort(before), self.sort(after));
+        // One that has a mistake wasn't removed, and doesn't have a value either. The next look at
+        // everything will tell. The same if a mistake that comes or goes could be about it.
+        let clear = |name: &String| {
+            let in_both = before.values.contains_key(name) && now.values.contains_key(name);
+            !before.wrong.contains(name) && !now.wrong.contains(name) && (in_both || before.unclear == now.unclear)
+        };
+        let names: BTreeSet<&String> = before.values.keys().chain(now.values.keys()).collect();
+        let changed = names.into_iter().filter(|name| before.values.get(*name) != now.values.get(*name) && clear(name));
+        changed.map(|name| (name.clone(), now.values.get(name).cloned().unwrap_or_default())).collect()
     }
 }
 
@@ -287,12 +306,20 @@ mod tests {
         assert_eq!(settings(size, r#""font_size": 900"#), "");
         assert_eq!(settings(r#""font_size": 900"#, size), "");
         assert_eq!(settings(size, "nonsense"), "");
+        // One about something else says nothing about what's gone or new.
+        assert_eq!(settings(size, r#""tab_size": 0"#), "font_size=null");
+        assert_eq!(settings(r#""tab_size": 0"#, size), "font_size=14");
+        assert_eq!(settings(r#""tab_size": 0"#, tab), "");
         let keys = |entries: &str| format!("[{entries}]");
         let (save, undo) = (r#"{ "keys": "f9", "command": "file.save" }"#, r#"{ "keys": "f9", "command": "edit.undo" }"#);
         let none = r#"{ "keys": "f8", "command": "no.such" }"#;
         assert_eq!(changes(&Shared::Shortcuts, &keys(save), &keys(&format!("{none}, {undo}"))), "f9=\"edit.undo\"");
         assert_eq!(changes(&Shared::Shortcuts, &keys(&format!("{none}, {save}")), &keys(none)), "f9=null");
         assert_eq!(changes(&Shared::Shortcuts, "", &keys(save)), "f9=\"file.save\"");
+        assert_eq!(changes(&Shared::Shortcuts, &keys(save), &keys(none)), "f9=null");
+        assert_eq!(changes(&Shared::Shortcuts, &keys(save), &keys(r#"{ "keys": "f9", "command": "file.sav" }"#)), "");
+        // It could be a slip in the keys of this one.
+        assert_eq!(changes(&Shared::Shortcuts, &keys(save), &keys(r#"{ "keys": "f9x-y", "command": "file.save" }"#)), "");
         let theme = Shared::Theme("Sea".into());
         assert_eq!(changes(&theme, "{}", "{ }"), "sea=\"{ }\"");
         assert_eq!(changes(&theme, "{}", "{"), "");

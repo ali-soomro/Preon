@@ -3,6 +3,7 @@
 //! Every action has a stable name, so keybindings stay valid between versions and machines.
 
 use crate::jsonc::{blank_comments, strip_comments, structure};
+use crate::synced::Sorted;
 use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, NoAction};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::PathBuf, rc::Rc};
@@ -116,23 +117,32 @@ const KEYBOARD: &str = "keys/mac/";
 #[cfg(not(target_os = "macos"))]
 const KEYBOARD: &str = "keys/pc/";
 
-/// Your changes to the shortcuts, each under its own name for syncing.
-pub fn synced_values(text: &str) -> Result<BTreeMap<String, Value>, String> {
-    let (values, problems) = good_values(text);
-    problems.into_iter().next().map_or(Ok(values), Err)
+/// The name for syncing of these keys in this place.
+fn synced_name(keys: &str, when: Option<&str>) -> String {
+    format!("{KEYBOARD}{}/{keys}", when.unwrap_or_default())
 }
 
-/// The same for the entries without mistakes, and what's wrong with the others.
-pub fn good_values(text: &str) -> (BTreeMap<String, Value>, Vec<String>) {
-    let (bindings, problems) = parse_user(text);
-    let values = bindings
-        .into_iter()
-        .map(|binding| {
-            let name = format!("{KEYBOARD}{}/{}", binding.when.unwrap_or_default(), binding.keys);
-            (name, binding.command.map_or(Value::Bool(false), |command| command.name().into()))
-        })
-        .collect();
-    (values, problems)
+/// Your changes to the shortcuts, each under its own name for syncing.
+pub fn synced_values(text: &str) -> Result<BTreeMap<String, Value>, String> {
+    let (_, problems) = parse_user(text);
+    problems.into_iter().next().map_or_else(|| Ok(sort_synced(text).values), Err)
+}
+
+/// The entries of a text that may have mistakes in it.
+pub(crate) fn sort_synced(text: &str) -> Sorted {
+    let (bindings, mistakes) = if text.trim().is_empty() { (vec![], vec![]) } else { parse_entries(text) };
+    let mut sorted = Sorted::default();
+    for binding in bindings {
+        let command = binding.command.map_or(Value::Bool(false), |command| command.name().into());
+        sorted.values.insert(synced_name(&binding.keys, binding.when.as_deref()), command);
+    }
+    for mistake in mistakes {
+        match mistake.about {
+            Some((keys, when)) => drop(sorted.wrong.insert(synced_name(&keys, when.as_deref()))),
+            None => sorted.unclear.push(mistake.problem),
+        }
+    }
+    sorted
 }
 
 /// Puts a synced value into the file. `None` if this version doesn't understand it.
@@ -171,35 +181,47 @@ fn command_list() -> String {
 
 /// Reads a keybindings file. Good entries are used even if others are wrong.
 pub fn parse(text: &str) -> (Vec<Binding>, Vec<String>) {
+    let (bindings, mistakes) = parse_entries(text);
+    (bindings, mistakes.into_iter().map(|mistake| mistake.problem).collect())
+}
+
+struct Mistake {
+    /// The keys and the place of the entry, if it got that far.
+    about: Option<(String, Option<String>)>,
+    problem: String,
+}
+
+fn parse_entries(text: &str) -> (Vec<Binding>, Vec<Mistake>) {
+    let general = |problem: String| Mistake { about: None, problem };
     let value: Value = match serde_json::from_str(&strip_comments(text)) {
         Ok(value) => value,
-        Err(error) => return (vec![], vec![format!("line {}: {error}", error.line())]),
+        Err(error) => return (vec![], vec![general(format!("line {}: {error}", error.line()))]),
     };
     let Some(entries) = value.as_array() else {
-        return (vec![], vec!["the file must contain a list: [ ... ]".into()]);
+        return (vec![], vec![general("the file must contain a list: [ ... ]".into())]);
     };
     let (mut bindings, mut problems) = (vec![], vec![]);
     for entry in entries {
         let Some(keys) = entry["keys"].as_str() else {
-            problems.push(format!("missing \"keys\" in {entry}"));
+            problems.push(general(format!("missing \"keys\" in {entry}")));
             continue;
         };
         let Some(keys) = canonical(keys) else {
-            problems.push(format!("can't understand the keys {}", entry["keys"]));
+            problems.push(general(format!("can't understand the keys {}", entry["keys"])));
             continue;
         };
         let when = entry["when"].as_str().map(str::to_string);
         if entry.get("when").is_some() && !when.as_deref().is_some_and(|when| PLACES.contains(&when)) {
-            problems.push(format!("\"when\" can only be \"find\", not {}", entry["when"]));
+            problems.push(general(format!("\"when\" can only be \"find\", not {}", entry["when"])));
             continue;
         }
         match entry.get("command") {
             Some(Value::Null) => bindings.push(Binding { keys, command: None, when }),
             Some(Value::String(name)) => match Command::named(name) {
                 Some(command) => bindings.push(Binding { keys, command: Some(command), when }),
-                None => problems.push(format!("there's no command called \"{name}\"")),
+                None => problems.push(Mistake { about: Some((keys, when)), problem: format!("there's no command called \"{name}\"") }),
             },
-            _ => problems.push(format!("missing \"command\" for {keys}")),
+            _ => problems.push(Mistake { problem: format!("missing \"command\" for {keys}"), about: Some((keys, when)) }),
         }
     }
     (bindings, problems)
