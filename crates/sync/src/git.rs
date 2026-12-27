@@ -68,10 +68,13 @@ impl Remote {
         }
         let Ok(address) = ask("git", &["ls-remote", "--get-url", "--", &self.address])? else { return error(unsure) };
         let Some((host, path, ssh)) = parts(&address) else { return Ok(None) };
-        let host = if ssh {
-            // The same way as Git will connect, because that can have settings of its own.
-            let connect = self.ssh()?;
-            let Ok(settings) = ask("sh", &["-c", &format!("{connect} \"$@\""), "ssh", "-G", "--", &host])? else { return error(unsure) };
+        let host = if let Some(to) = ssh {
+            // The same way as Git will connect, because that can have settings of its own. They can
+            // also depend on the user and the port.
+            let connect = format!("{} \"$@\"", self.ssh()?);
+            let mut args = vec!["-c", &connect, "ssh", "-G"];
+            args.extend(to.iter().map(String::as_str));
+            let Ok(settings) = ask("sh", &args)? else { return error(unsure) };
             let Some(real) = settings.lines().find_map(|line| line.strip_prefix("hostname ")) else { return error(unsure) };
             real.to_ascii_lowercase()
         } else {
@@ -104,16 +107,26 @@ impl Remote {
     }
 }
 
-/// The host, the path without `.git`, and whether SSH is used.
-fn parts(address: &str) -> Option<(String, String, bool)> {
-    let (host, path, ssh) = match address.split_once("://") {
-        Some((scheme, rest)) => rest.split_once('/').map(|(host, path)| (host, path, scheme.contains("ssh")))?,
+/// The host, the path without `.git`, and what Git tells SSH to connect to, if it uses that.
+fn parts(address: &str) -> Option<(String, String, Option<Vec<String>>)> {
+    let (place, path, ssh) = match address.split_once("://") {
+        Some((scheme, rest)) => rest.split_once('/').map(|(place, path)| (place, path, scheme.contains("ssh")))?,
         None if address.starts_with('/') => return None,
-        None => address.split_once(':').map(|(host, path)| (host, path, true))?,
+        None => address.split_once(':').map(|(place, path)| (place, path, true))?,
     };
-    let host = host.rsplit('@').next()?.split(':').next()?.trim_end_matches('.').to_ascii_lowercase();
+    let (user, host) = place.rsplit_once('@').map_or((None, place), |(user, host)| (Some(user), host));
+    // As in [::1]:22.
+    let (host, port) = match host.strip_prefix('[').and_then(|host| host.split_once(']')) {
+        Some((host, port)) => (host, port.strip_prefix(':')),
+        None => host.split_once(':').map_or((host, None), |(host, port)| (host, Some(port))),
+    };
+    let mut to: Vec<String> = port.filter(|port| !port.is_empty()).into_iter().flat_map(|port| ["-p".into(), port.into()]).collect();
+    // Whatever it is, it isn't an option.
+    to.push("--".into());
+    to.push(user.map_or(host.into(), |user| format!("{user}@{host}")));
     let path = path.trim_matches('/');
-    Some((host, path.strip_suffix(".git").unwrap_or(path).to_string(), ssh))
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    Some((host, path.strip_suffix(".git").unwrap_or(path).to_string(), ssh.then_some(to)))
 }
 
 pub(crate) struct Repository<'a> {
@@ -409,7 +422,7 @@ mod tests {
             std::fs::set_permissions(folder.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
         };
         // It's asked in the same way as it's used to connect. Only one knows the name `mine`.
-        script("ssh", "for host; do :; done; case \"$1 $2 $host\" in '-F mine mine') echo 'hostname github.com' ;; *' personal') echo 'hostname github.com' ;; *' broken') exit 1 ;; *) echo \"hostname $host\" ;; esac");
+        script("ssh", "for to; do :; done; host=${to#*@}; case \"$to $*\" in review@shared*|shared*'-p 99 '*) host=github.com ;; esac; case \"$1 $2 $host\" in '-F mine mine') echo 'hostname github.com' ;; *' personal') echo 'hostname github.com' ;; *' broken') exit 1 ;; *) echo \"hostname $host\" ;; esac");
         script("other", "exit 0");
         let connect = |how: &str| std::fs::write(folder.join("how"), how).unwrap();
         connect("");
@@ -425,6 +438,10 @@ mod tests {
             assert_eq!(on_github(address).unwrap(), None, "{address}");
         }
         assert_eq!(on_github("git@mine:a/b").unwrap(), None);
+        for (address, found) in [("review@shared:a/b", Some("a/b")), ("ssh://review@shared/a/b", Some("a/b")), ("ssh://shared:99/a/b", Some("a/b")), ("git@shared:a/b", None), ("ssh://git@shared:98/a/b", None)] {
+            assert_eq!(on_github(address).unwrap().as_deref(), found, "{address}");
+        }
+        assert_eq!(parts("ssh://me@[::1]:22/a/b.git").unwrap(), ("::1".into(), "a/b".into(), Some(vec!["-p".into(), "22".into(), "--".into(), "me@::1".into()])));
         connect("ssh -F mine");
         assert_eq!(on_github("git@mine:a/b").unwrap().as_deref(), Some("a/b"));
         connect("other");

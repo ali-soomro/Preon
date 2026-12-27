@@ -52,6 +52,8 @@ struct Machine {
     /// Something you do during the next sync.
     during: Option<(String, Value)>,
     copies: Vec<String>,
+    /// Applying stops after this many changes.
+    fails_after: Option<usize>,
 }
 
 impl Store for Machine {
@@ -69,7 +71,8 @@ impl Store for Machine {
         Ok(())
     }
     fn apply(&mut self, changes: &Values, before: &Values, noted: &dyn Fn(&str) -> bool) -> Result<(), Error> {
-        for (key, value) in changes {
+        for (i, (key, value)) in changes.iter().enumerate() {
+            if self.fails_after == Some(i) { return Err(Error("disk full".into())); }
             if self.values.get(key) != before.get(key) || noted(key) { continue; }
             if value.is_null() { self.values.remove(key); } else { self.values.insert(key.clone(), value.clone()); }
         }
@@ -87,7 +90,7 @@ impl Store for Shared<'_> {
 
 impl Machine {
     fn new(folder: &Path, name: &str) -> Self {
-        Machine { folder: folder.join(name), values: Values::new(), changed: BTreeMap::new(), files_have_times: true, clock_wrong_by: 0, during: None, copies: vec![] }
+        Machine { folder: folder.join(name), values: Values::new(), changed: BTreeMap::new(), files_have_times: true, clock_wrong_by: 0, during: None, copies: vec![], fails_after: None }
     }
     fn engine(&self) -> Sync {
         CLOCK.set((CLOCK.get().0, self.clock_wrong_by));
@@ -377,6 +380,30 @@ fn a_change_after_half_a_sync_is_yours() {
     assert_eq!((a.get("size"), b.get("size"), a.get("z")), (json!(20), json!(20), json!(2)));
 }
 
+/// Without notes, as if you've edited the file yourself.
+#[test]
+fn a_value_that_couldnt_arrive_can_be_yours_later() {
+    let folder = folder("couldnt");
+    let remote = server(&folder);
+    let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+    a.set("size", json!(14)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    b.set("size", json!(20)); b.sync(&remote).unwrap();
+    struct ReadOnly(Machine);
+    impl Store for ReadOnly {
+        fn read(&mut self) -> Result<(Values, Vec<String>), Error> { self.0.read() }
+        fn changed_at(&self, key: &str) -> Option<SystemTime> { self.0.changed_at(key) }
+        fn apply(&mut self, _: &Values, _: &Values, _: &dyn Fn(&str) -> bool) -> Result<(), Error> { Err(Error("read-only".into())) }
+    }
+    let mut stuck = ReadOnly(a);
+    assert!(stuck.0.engine().run(&remote, &mut stuck, &|| true).is_err());
+    let mut a = stuck.0;
+    a.notice();
+    b.set("size", json!(25)); b.sync(&remote).unwrap();
+    a.set("size", json!(20)); a.notice();
+    a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    assert_eq!((a.get("size"), b.get("size")), (json!(20), json!(20)));
+}
+
 #[test]
 fn a_sync_never_replaces_what_you_changed_since_it_began() {
     let folder = folder("since");
@@ -531,6 +558,12 @@ fn random_use_ends_with_the_latest_changes() {
                     disconnect(&folder, true);
                     assert!(machine.sync(&remote).is_err());
                     disconnect(&folder, false);
+                }
+                8 => {
+                    machine.fails_after = Some(below(2) as usize);
+                    let _ = machine.sync(&remote);
+                    machine.fails_after = None;
+                    if below(2) == 0 { machine.notice(); }
                 }
                 7 if changes => {
                     machine.during = Some((key.clone(), value.clone()));

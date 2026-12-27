@@ -235,6 +235,23 @@ impl Memory {
         })
     }
 
+    /// Of what a sync was putting in place, what did get there counts as seen. The rest is forgotten.
+    fn settle(&mut self, local: &Values) {
+        let mut times = std::mem::take(&mut self.arriving_times);
+        for (key, value) in std::mem::take(&mut self.arriving) {
+            if local.get(&key).unwrap_or(&Value::Null) == &value {
+                self.pending.remove(&key);
+                if let Some(time) = times.remove(&key) {
+                    self.times.insert(key.clone(), time);
+                }
+                match value {
+                    Value::Null => drop(self.seen.remove(&key)),
+                    value => drop(self.seen.insert(key, value)),
+                }
+            }
+        }
+    }
+
     fn write(&self, path: &Path) -> Result<(), Error> {
         let value = json!({
             "machine": self.machine, "remote": self.remote, "joined": self.joined,
@@ -430,20 +447,7 @@ impl Sync {
     /// Reads the settings, and adds what's different to the changes that have to be sent.
     fn look(&self, memory: &mut Memory, store: &mut dyn Store) -> Result<(Values, BTreeMap<String, u64>), Error> {
         let (local, missing, changed) = self.write_down(&self.journal_turn()?, store, &memory.arriving)?;
-        // What an interrupted sync did put in place isn't a change of yours.
-        let mut times = std::mem::take(&mut memory.arriving_times);
-        for (key, value) in std::mem::take(&mut memory.arriving) {
-            if local.get(&key).unwrap_or(&Value::Null) == &value {
-                memory.pending.remove(&key);
-                if let Some(time) = times.remove(&key) {
-                    memory.times.insert(key.clone(), time);
-                }
-                match value {
-                    Value::Null => drop(memory.seen.remove(&key)),
-                    value => drop(memory.seen.insert(key, value)),
-                }
-            }
-        }
+        memory.settle(&local);
         let mut keys: BTreeSet<String> = memory.pending.keys().cloned().collect();
         // Before joining, nothing counts as a change yet.
         if memory.joined {
@@ -593,15 +597,19 @@ impl Sync {
             let turn = self.journal_turn()?;
             let (_, _, now) = self.write_down(&turn, store, &Values::new())?;
             incoming.retain(|key, _| now.get(key) == changed.get(key) && !self.is_noted(key));
-            memory.arriving = incoming.clone();
-            memory.arriving_times = incoming.keys().map(|key| (key.clone(), latest_times[key])).collect();
-            memory.write(&self.memory_file())?;
             for key in incoming.keys().filter(|key| unshared.contains_key(*key) && local.contains_key(*key)) {
                 store.keep_copy(key, &|name| wanted.contains_key(name))?;
             }
+            memory.arriving = incoming.clone();
+            memory.arriving_times = incoming.keys().map(|key| (key.clone(), latest_times[key])).collect();
+            memory.write(&self.memory_file())?;
             let applied = store.apply(&incoming, &local, &|key| self.is_noted(key));
-            // Also if it only got half-way.
             after = self.write_down(&turn, store, &incoming)?.0;
+            if applied.is_err() {
+                // It only got part of the way. What you do from now on is told apart from that.
+                memory.settle(&after);
+                memory.write(&self.memory_file())?;
+            }
             applied?;
         }
         let mut report = Report { sent, received: 0 };
