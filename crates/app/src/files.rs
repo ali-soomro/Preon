@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, Write},
     os::unix::fs::MetadataExt,
     path::Path,
     time::{Duration, SystemTime},
@@ -65,10 +65,23 @@ pub fn read_config_with_time(path: &Path) -> io::Result<(String, Option<SystemTi
     if !fs::metadata(path)?.is_file() {
         return Err(io::Error::other("it isn't a file"));
     }
-    let mut file = File::open(path)?;
-    let mut text = String::new();
-    file.read_to_string(&mut text)?;
-    Ok((text, file.metadata().and_then(|metadata| metadata.modified()).ok()))
+    read_settled(File::open(path)?, || ())
+}
+
+/// The text and the time have to belong together, but another program can write in the file
+/// between the two. Then it's read again. `meanwhile` is for tests.
+fn read_settled(mut file: File, mut meanwhile: impl FnMut()) -> io::Result<(String, Option<SystemTime>)> {
+    for _ in 0..10 {
+        let before = Stamp::of(&file.metadata()?);
+        let mut text = String::new();
+        file.rewind()?;
+        file.read_to_string(&mut text)?;
+        meanwhile();
+        if Stamp::of(&file.metadata()?) == before {
+            return Ok((text, before.modified));
+        }
+    }
+    Err(io::Error::other("another program keeps changing it"))
 }
 
 /// Writes a new file next to the old one, then swaps it in. A crash at any point leaves
@@ -304,6 +317,25 @@ mod tests {
             assert_eq!((fs::read_to_string(&path).unwrap().as_str(), fs::read_dir(&folder).unwrap().count()), ("old", 1), "{list}");
             chmod(&["-N"]);
         }
+    }
+
+    #[test]
+    fn text_and_time_belong_together() {
+        let path = folder("settled").join("a.json");
+        let write_at = |text: &str, seconds: u64| {
+            // In place, so it stays the same file.
+            fs::write(&path, text).unwrap();
+            File::options().write(true).open(&path).unwrap().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)).unwrap();
+        };
+        write_at("old", 1000);
+        let mut times = 0;
+        let found = read_settled(File::open(&path).unwrap(), || {
+            times += 1;
+            if times <= 2 { write_at(["new", "newer"][times - 1], 1000 + times as u64); }
+        });
+        assert_eq!(found.unwrap(), ("newer".into(), Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1002))));
+        assert_eq!(times, 3);
+        assert!(read_settled(File::open(&path).unwrap(), || { times += 1; write_at("again", 1000 + times as u64); }).is_err());
     }
 
     #[test]
