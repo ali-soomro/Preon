@@ -8,7 +8,7 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 struct Other(Values);
 
 impl Store for Other {
-    fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
+    fn read(&mut self) -> Result<(Values, Vec<Unknown>), Error> {
         Ok((self.0.clone(), vec![]))
     }
     fn apply(&mut self, changes: &Values, _: &Values, _: &dyn Fn(&str) -> bool) -> Result<(), Error> {

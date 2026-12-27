@@ -31,7 +31,7 @@ type During = Box<dyn FnMut(&mut Values) + Send>;
 struct Machine {
     sync: Sync,
     values: Values,
-    missing: Vec<String>,
+    missing: Vec<Unknown>,
     broken: bool,
     /// Settings this machine's version doesn't know.
     unknown: BTreeSet<String>,
@@ -55,7 +55,7 @@ impl Machine {
 }
 
 impl Store for Machine {
-    fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
+    fn read(&mut self) -> Result<(Values, Vec<Unknown>), Error> {
         if self.broken { return Err(Error("broken".into())); }
         let now = self.values.clone();
         if let Some(mut during) = self.during.take() { during(&mut self.values); }
@@ -104,7 +104,7 @@ fn mistakes_and_missing_files_delete_nothing() {
     assert!(b.sync(&remote).is_err());
     b.broken = false;
     // The whole keys file is gone: it comes back, but a removed setting stays removed.
-    b.values.clear(); b.missing = vec!["keys/".into()];
+    b.values.clear(); b.missing = vec![Unknown::Part("keys/".into())];
     b.sync(&remote).unwrap(); a.sync(&remote).unwrap();
     assert_eq!((b.values.get("keys/x"), b.values.get("settings/y")), (Some(&json!(1)), None));
     assert_eq!(a.values, b.values);

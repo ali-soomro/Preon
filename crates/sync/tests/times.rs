@@ -67,14 +67,14 @@ struct Machine {
 }
 
 impl Store for Machine {
-    fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
+    fn read(&mut self) -> Result<(Values, Vec<Unknown>), Error> {
         if self.broken { return Err(Error("a mistake".into())); }
         let values = self.values.clone();
         self.changed_then = self.changed.clone();
         if let Some((key, value)) = self.during.take() { self.set(&key, value); }
         for (key, value) in std::mem::take(&mut self.changes_during) { self.change(&key, value); }
         let gone = self.can_be_gone && values.is_empty();
-        Ok((values, if gone { vec!["".into()] } else { vec![] }))
+        Ok((values, if gone { vec![Unknown::Part("".into())] } else { vec![] }))
     }
     fn changed_at(&self, key: &str) -> Option<SystemTime> {
         self.files_have_times.then(|| UNIX_EPOCH + Duration::from_millis(*self.changed_then.get(key).unwrap_or(&0)))
@@ -106,7 +106,7 @@ impl Store for Machine {
 /// A machine that can be used while it syncs.
 struct Shared<'a>(&'a std::cell::RefCell<Machine>);
 impl Store for Shared<'_> {
-    fn read(&mut self) -> Result<(Values, Vec<String>), Error> { self.0.borrow_mut().read() }
+    fn read(&mut self) -> Result<(Values, Vec<Unknown>), Error> { self.0.borrow_mut().read() }
     fn changed_at(&self, key: &str) -> Option<SystemTime> { self.0.borrow().changed_at(key) }
     fn apply(&mut self, changes: &Values, before: &Values, noted: &dyn Fn(&str) -> bool) -> Result<(), Error> { self.0.borrow_mut().apply(changes, before, noted) }
 }
@@ -257,7 +257,7 @@ fn changes_at_the_last_moment_are_kept() {
         }
     }
     impl Store for Slow {
-        fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
+        fn read(&mut self) -> Result<(Values, Vec<Unknown>), Error> {
             let found = self.0.read();
             self.1 += 1;
             if self.1 == 2 && self.2 == "look" { self.change(); }
@@ -287,7 +287,7 @@ fn a_change_during_a_slow_look_keeps_its_own_time() {
     a.set("size", json!(14)); a.set("height", json!(1)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
     struct Slow<'a>(&'a mut Machine, Option<Box<dyn FnOnce(&mut Machine) + 'a>>);
     impl Store for Slow<'_> {
-        fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
+        fn read(&mut self) -> Result<(Values, Vec<Unknown>), Error> {
             let found = self.0.read();
             if let Some(meanwhile) = self.1.take() { meanwhile(self.0); }
             found
@@ -348,7 +348,7 @@ fn a_slow_look_never_brings_an_old_value_back() {
         if noted { a.change("size", json!(16)); } else { a.set("size", json!(16)); }
         struct Slow<'a>(&'a mut Machine, bool);
         impl Store for Slow<'_> {
-            fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
+            fn read(&mut self) -> Result<(Values, Vec<Unknown>), Error> {
                 let found = self.0.read();
                 if !std::mem::replace(&mut self.1, true) {
                     self.0.change("size", json!(18));
@@ -455,7 +455,7 @@ fn a_change_after_half_a_sync_is_yours() {
     // The size arrives, and then the disk is full.
     struct Full(Machine);
     impl Store for Full {
-        fn read(&mut self) -> Result<(Values, Vec<String>), Error> { self.0.read() }
+        fn read(&mut self) -> Result<(Values, Vec<Unknown>), Error> { self.0.read() }
         fn changed_at(&self, key: &str) -> Option<SystemTime> { self.0.changed_at(key) }
         fn apply(&mut self, changes: &Values, before: &Values, noted: &dyn Fn(&str) -> bool) -> Result<(), Error> {
             self.0.apply(&changes.clone().into_iter().filter(|(key, _)| key == "size").collect(), before, noted)?;
@@ -542,7 +542,7 @@ fn a_slow_look_never_makes_a_change_older() {
     a.set("theme", json!("first")); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
     struct Slow<'a>(&'a mut Machine, Option<Box<dyn FnOnce(&mut Machine) + 'a>>);
     impl Store for Slow<'_> {
-        fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
+        fn read(&mut self) -> Result<(Values, Vec<Unknown>), Error> {
             if let Some(meanwhile) = self.1.take() { meanwhile(self.0); }
             self.0.read()
         }
@@ -627,7 +627,7 @@ fn a_value_that_couldnt_arrive_can_be_yours_later() {
     b.set("size", json!(20)); b.sync(&remote).unwrap();
     struct ReadOnly(Machine);
     impl Store for ReadOnly {
-        fn read(&mut self) -> Result<(Values, Vec<String>), Error> { self.0.read() }
+        fn read(&mut self) -> Result<(Values, Vec<Unknown>), Error> { self.0.read() }
         fn changed_at(&self, key: &str) -> Option<SystemTime> { self.0.changed_at(key) }
         fn apply(&mut self, _: &Values, _: &Values, _: &dyn Fn(&str) -> bool) -> Result<(), Error> { Err(Error("read-only".into())) }
     }

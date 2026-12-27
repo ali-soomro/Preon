@@ -178,7 +178,7 @@ struct Journal {
 /// What a look at the settings has found.
 struct Look {
     local: Values,
-    missing: Vec<String>,
+    unknown: Vec<Unknown>,
     /// When you last changed each, if that's known.
     changed: Times,
     journal: String,
@@ -308,8 +308,19 @@ fn times_from_json(value: &Value) -> Times {
 }
 
 /// Whether the whole file or folder with this setting is gone, which isn't the same as removing it.
-fn is_missing(key: &str, missing: &[String]) -> bool {
-    missing.iter().any(|name| key == name || (name.is_empty() || name.ends_with('/')) && key.starts_with(name.as_str()))
+/// Settings that nothing is known about.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Unknown {
+    One(String),
+    /// All with names that start with this.
+    Part(String),
+}
+
+fn is_unknown(key: &str, unknown: &[Unknown]) -> bool {
+    unknown.iter().any(|unknown| match unknown {
+        Unknown::One(name) => key == name,
+        Unknown::Part(start) => key.starts_with(start.as_str()),
+    })
 }
 
 fn write_safely(path: &Path, text: &str) -> std::io::Result<()> {
@@ -322,16 +333,16 @@ fn write_safely(path: &Path, text: &str) -> std::io::Result<()> {
 
 /// The settings on this machine, wherever they're kept.
 pub trait Store {
-    /// The current settings, and the names for which there's nothing to go on, because the file
-    /// that holds them is gone. Those are restored instead of removed everywhere. A name that's
-    /// empty or ends in `/` stands for all that start with it. An error if a file can't be
-    /// understood, because then a mistake in it would look like you had removed your settings.
-    fn read(&mut self) -> Result<(Values, Vec<String>), Error>;
+    /// The current settings, and those for which there's nothing to go on, because the file that
+    /// holds them is gone. Those are restored instead of removed everywhere. An error if a file
+    /// can't be understood, because then a mistake in it would look like you had removed your
+    /// settings.
+    fn read(&mut self) -> Result<(Values, Vec<Unknown>), Error>;
 
-    /// After an error from `read`: what can be understood, and the names of all the rest, as
-    /// above. That way, a mistake doesn't keep your other changes from being written down.
-    fn read_partly(&mut self) -> (Values, Vec<String>) {
-        (Values::new(), vec![String::new()])
+    /// After an error from `read`: what can be understood, and all the rest. That way, a mistake
+    /// doesn't keep your other changes from being written down.
+    fn read_partly(&mut self) -> (Values, Vec<Unknown>) {
+        (Values::new(), vec![Unknown::Part(String::new())])
     }
 
     /// When the file that holds this setting was last changed, if that's known.
@@ -477,7 +488,7 @@ impl Sync {
             found
         };
         let before = notes();
-        let ((local, missing), problem) = match store.read() {
+        let ((local, unknown), problem) = match store.read() {
             Ok(found) => (found, None),
             Err(problem) => (store.read_partly(), Some(problem)),
         };
@@ -492,7 +503,7 @@ impl Sync {
             let value = local.get(&key);
             let mine = notes.get(&key).map_or(&[][..], Vec::as_slice);
             let old = before.get(&key).map_or(0, Vec::len);
-            if value.is_none() && is_missing(&key, &missing) {
+            if value.is_none() && is_unknown(&key, &unknown) {
                 // What you changed before that is over, so a file that's gone can come back.
                 if let Some((id, value, time)) = mine[..old.min(mine.len())].last() {
                     journal.record(&key, value, *time);
@@ -545,7 +556,7 @@ impl Sync {
         NOTES.lock().unwrap().retain(|note| note.folder != self.folder || !note.made || done.get(&note.key).is_none_or(|id| note.id > *id));
         match problem {
             Some(problem) => Err(problem),
-            None => Ok(Look { local, missing, changed: journal.times, journal: journal.id }),
+            None => Ok(Look { local, unknown, changed: journal.times, journal: journal.id }),
         }
     }
 
@@ -555,7 +566,7 @@ impl Sync {
 
     /// Reads the settings, and adds what's different to the changes that have to be sent.
     fn look(&self, memory: &mut Memory, store: &mut dyn Store) -> Result<(Values, Times), Error> {
-        let Look { local, missing, changed, journal } = self.write_down(&self.journal_turn()?, store, &memory.arriving)?;
+        let Look { local, unknown, changed, journal } = self.write_down(&self.journal_turn()?, store, &memory.arriving)?;
         memory.settle(&local);
         let mut keys: BTreeSet<String> = memory.pending.keys().cloned().collect();
         // Before joining, nothing counts as a change yet.
@@ -569,7 +580,7 @@ impl Sync {
             // Also if you've changed it back, because then that's your latest change.
             let again = memory.joined
                 && if memory.journal == journal { changed.get(&key) != memory.handled.get(&key) } else { changed.get(&key).is_some_and(|time| time.count > 0) };
-            if (*before == value && !again) || (value.is_null() && is_missing(&key, &missing)) {
+            if (*before == value && !again) || (value.is_null() && is_unknown(&key, &unknown)) {
                 continue;
             }
             // Later than what you saw, whatever the clocks say.

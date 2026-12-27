@@ -1,7 +1,7 @@
 //! Connects your settings, shortcuts and themes files to the sync engine.
 
 use crate::{files::{self, Stamp}, keymap, look::{self, Layer}, jsonc};
-use editor_sync::{Error, Store, Values};
+use editor_sync::{Error, Store, Unknown, Values};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet}, io, path::{Path, PathBuf}, time::SystemTime};
 
@@ -210,9 +210,9 @@ fn read_theme(name: &str, path: &Path) -> Result<Option<(String, Option<SystemTi
 }
 
 impl SettingsFolder {
-    /// Everything that's clear, the names of all the rest, and the first problem.
-    fn look(&mut self) -> (Values, Vec<String>, Option<Error>) {
-        let (mut values, mut missing, mut problems) = (Values::new(), vec![], vec![]);
+    /// Everything that's clear, all the rest, and the first problem.
+    fn look(&mut self) -> (Values, Vec<Unknown>, Option<Error>) {
+        let (mut values, mut unknown, mut problems) = (Values::new(), vec![], vec![]);
         self.changed.clear();
         let parse: [(_, _, _, fn(&str) -> Result<Values, Error>); 2] = [
             (SETTING, look::settings_file(Layer::Everywhere), Shared::Settings, settings),
@@ -223,7 +223,7 @@ impl SettingsFolder {
                 Ok(Some(found)) => found,
                 other => {
                     problems.extend(other.err());
-                    missing.push(part.to_string());
+                    unknown.push(Unknown::Part(part.to_string()));
                     continue;
                 }
             };
@@ -234,9 +234,9 @@ impl SettingsFolder {
                     problems.push(problem);
                     let sorted = shared.sort(&text);
                     values.extend(sorted.values);
-                    missing.extend(sorted.wrong);
+                    unknown.extend(sorted.wrong.into_iter().map(Unknown::One));
                     if !sorted.unclear.is_empty() {
-                        missing.push(part.to_string());
+                        unknown.push(Unknown::Part(part.to_string()));
                     }
                 }
             }
@@ -246,28 +246,28 @@ impl SettingsFolder {
                 values.extend(themes.values);
                 self.changed.extend(themes.times);
                 for (name, problem) in themes.wrong {
-                    missing.push(name);
+                    unknown.push(Unknown::One(name));
                     problems.push(problem);
                 }
             }
             other => {
                 problems.extend(other.err());
-                missing.push(THEME.to_string());
+                unknown.push(Unknown::Part(THEME.to_string()));
             }
         }
-        (values, missing, problems.into_iter().next())
+        (values, unknown, problems.into_iter().next())
     }
 }
 
 impl Store for SettingsFolder {
-    fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
-        let (values, missing, problem) = self.look();
-        problem.map_or(Ok((values, missing)), Err)
+    fn read(&mut self) -> Result<(Values, Vec<Unknown>), Error> {
+        let (values, unknown, problem) = self.look();
+        problem.map_or(Ok((values, unknown)), Err)
     }
 
-    fn read_partly(&mut self) -> (Values, Vec<String>) {
-        let (values, missing, _) = self.look();
-        (values, missing)
+    fn read_partly(&mut self) -> (Values, Vec<Unknown>) {
+        let (values, unknown, _) = self.look();
+        (values, unknown)
     }
 
     fn changed_at(&self, name: &str) -> Option<SystemTime> {

@@ -529,7 +529,7 @@ fn changing_shortcuts_on_the_screen(cx: &mut TestAppContext) {
 #[gpui::test]
 fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     use editor::{look::{self, Layer, look}, synced::SettingsFolder};
-    use editor_sync::{Remote, Store, Sync, Values};
+    use editor_sync::{Remote, Store, Sync, Unknown, Values};
     use serde_json::json;
     alone();
     let (w, cx) = start(cx, &[]);
@@ -565,7 +565,7 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     let remote = Remote::new(folder.join("server").to_str().unwrap(), None, std::env::var_os("PATH").unwrap()).unwrap();
     struct Other(Values);
     impl Store for Other {
-        fn read(&mut self) -> Result<(Values, Vec<String>), editor_sync::Error> { Ok((self.0.clone(), vec![])) }
+        fn read(&mut self) -> Result<(Values, Vec<Unknown>), editor_sync::Error> { Ok((self.0.clone(), vec![])) }
         fn apply(&mut self, changes: &Values, _: &Values, _: &dyn Fn(&str) -> bool) -> Result<(), editor_sync::Error> {
             for (name, value) in changes { if value.is_null() { self.0.remove(name); } else { self.0.insert(name.clone(), value.clone()); } }
             Ok(())
@@ -844,11 +844,11 @@ fn a_theme_removed_while_reading_has_the_right_time(_: &mut TestAppContext) {
 #[gpui::test]
 fn a_mistake_doesnt_make_other_changes_newer(_: &mut TestAppContext) {
     use editor::synced::SettingsFolder;
-    use editor_sync::{Remote, Store, Sync, Values};
+    use editor_sync::{Remote, Store, Sync, Unknown, Values};
     use serde_json::json;
     struct Other(Values);
     impl Store for Other {
-        fn read(&mut self) -> Result<(Values, Vec<String>), editor_sync::Error> { Ok((self.0.clone(), vec![])) }
+        fn read(&mut self) -> Result<(Values, Vec<Unknown>), editor_sync::Error> { Ok((self.0.clone(), vec![])) }
         fn apply(&mut self, changes: &Values, _: &Values, _: &dyn Fn(&str) -> bool) -> Result<(), editor_sync::Error> {
             for (name, value) in changes { if value.is_null() { self.0.remove(name); } else { self.0.insert(name.clone(), value.clone()); } }
             Ok(())
@@ -870,6 +870,8 @@ fn a_mistake_doesnt_make_other_changes_newer(_: &mut TestAppContext) {
         ("keybindings.json", format!("[{}, {}]", key("cmd-7", "edit.redo"), key("cmd-8", "no such")), "keys/mac//cmd-7", json!("edit.copy")),
         // The mistake is in F1, and F10 was removed.
         ("keybindings.json", format!("[{}, {}]", key("cmd-7", "edit.undo"), key("f1", "no such")), "keys/mac//f10", json!("edit.copy")),
+        // The same with one that ends like the start of a name.
+        ("keybindings.json", format!("[{}, {}]", key("cmd-7", "edit.undo"), key("cmd-/", "no such")), "keys/mac//cmd-/ cmd-s", json!("edit.copy")),
         ("themes/Two.json", "{ oops".to_string(), "themes/one", json!("{ \"colors\": { \"background\": \"#000002\" } }")),
     ];
     for (i, (file, broken, name, theirs)) in mistakes.into_iter().enumerate() {
@@ -877,7 +879,9 @@ fn a_mistake_doesnt_make_other_changes_newer(_: &mut TestAppContext) {
             let _ = fs::remove_dir_all(&themes);
             fs::create_dir_all(&themes).unwrap();
             for (file, text) in &good { fs::write(config().join(file), text).unwrap(); }
-            if i == 2 { fs::write(config().join(file), format!("[{}, {}, {}]", key("cmd-7", "edit.undo"), key("f1", "edit.undo"), key("f10", "edit.undo"))).unwrap(); }
+            let removed = i == 2 || i == 3;
+            let (wrong, gone) = if i == 2 { ("f1", "f10") } else { ("cmd-/", "cmd-/ cmd-s") };
+            if removed { fs::write(config().join(file), format!("[{}, {}, {}]", key("cmd-7", "edit.undo"), key(wrong, "edit.undo"), key(gone, "edit.undo"))).unwrap(); }
             let folder = folder(&format!("mistake-{i}-{theirs_later}"));
             assert!(std::process::Command::new("git").current_dir(&folder).args(["init", "--quiet", "--bare", "server"]).status().unwrap().success());
             let remote = Remote::new(folder.join("server").to_str().unwrap(), None, std::env::var_os("PATH").unwrap()).unwrap();
@@ -893,13 +897,13 @@ fn a_mistake_doesnt_make_other_changes_newer(_: &mut TestAppContext) {
                 pause();
             };
             if !theirs_later { change_there(); }
-            if i == 3 { fs::write(themes.join("One.json"), one).unwrap(); }
+            if i == 4 { fs::write(themes.join("One.json"), one).unwrap(); }
             fs::write(config().join(file), &broken).unwrap();
             let problem = here.notice(&mut SettingsFolder::default()).unwrap_err();
             assert!(problem.0.contains("paused until"), "{}", problem.0);
             if theirs_later { change_there(); }
             // Only the mistake is fixed.
-            let fixed = if i == 0 { broken.replace("0 }", "4 }") } else if i <= 2 { broken.replace("no such", "edit.undo") } else { "{}".into() };
+            let fixed = if i == 0 { broken.replace("0 }", "4 }") } else if i <= 3 { broken.replace("no such", "edit.undo") } else { "{}".into() };
             fs::write(config().join(file), &fixed).unwrap();
             let mine = SettingsFolder::default().read().unwrap().0;
             here.run(&remote, &mut SettingsFolder::default(), &|| true).unwrap();
@@ -907,7 +911,7 @@ fn a_mistake_doesnt_make_other_changes_newer(_: &mut TestAppContext) {
             assert_ne!(mine.get(name), Some(&theirs));
             assert_eq!(after.get(name), if theirs_later { Some(&theirs) } else { mine.get(name) }, "{name} {theirs_later}");
             // And nothing else was taken for removed.
-            assert_eq!(after.len(), if i == 2 && theirs_later { 7 } else { 6 }, "{name} {theirs_later}: {after:?}");
+            assert_eq!(after.len(), if removed && theirs_later { 7 } else { 6 }, "{name} {theirs_later}: {after:?}");
         }
     }
     fs::remove_dir_all(&themes).unwrap();
@@ -916,12 +920,12 @@ fn a_mistake_doesnt_make_other_changes_newer(_: &mut TestAppContext) {
 /// The answer to the first sync gets lost, so this computer doesn't know that it has worked.
 #[gpui::test]
 fn changes_count_after_a_first_sync_that_failed(cx: &mut TestAppContext) {
-    use editor_sync::{Remote, Store, Sync, Values};
+    use editor_sync::{Remote, Store, Sync, Unknown, Values};
     use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
     struct Other(Values);
     impl Store for Other {
-        fn read(&mut self) -> Result<(Values, Vec<String>), editor_sync::Error> { Ok((self.0.clone(), vec![])) }
+        fn read(&mut self) -> Result<(Values, Vec<Unknown>), editor_sync::Error> { Ok((self.0.clone(), vec![])) }
         fn apply(&mut self, changes: &Values, _: &Values, _: &dyn Fn(&str) -> bool) -> Result<(), editor_sync::Error> {
             self.0.extend(changes.clone());
             Ok(())
