@@ -15,7 +15,9 @@ pub fn watch(cx: &mut App) {
 /// Whether the editor can end now. If not, the window asks what to do with unsaved files.
 pub fn may_quit(cx: &mut App) -> bool {
     let windows = cx.windows().into_iter().filter_map(|window| window.downcast::<Workspace>());
-    windows.into_iter().all(|window| window.update(cx, |workspace, window, cx| workspace.may_close(window, cx)).unwrap_or(true))
+    // A save that isn't done yet doesn't matter if the session has the text. The drive may not even
+    // be there any more, and that shouldn't keep the computer from shutting down.
+    windows.into_iter().all(|window| window.update(cx, |workspace, window, cx| workspace.save_session() || workspace.may_close(window, cx)).unwrap_or(true))
 }
 
 /// Makes the system ask before it ends the editor. GPUI only hears that it's ending.
