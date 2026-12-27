@@ -675,6 +675,10 @@ impl Workspace {
         let place = place_for(order, self.tabs.iter().map(|tab| tab.order));
         self.tabs.insert(place, tab_);
         self.active = self.index_of(before).or(self.index_of(id)).unwrap_or(0);
+        if self.tab().id != before {
+            // What you've typed in the box is about this file now.
+            self.update_goto();
+        }
         id
     }
 
@@ -903,6 +907,8 @@ impl Workspace {
                     if let Then::GoTo(position, motion) = then && new {
                         this.put_cursor(index, position, motion);
                     }
+                    // It can be the file behind the box now.
+                    this.update_goto();
                     this.used(path);
                     return this.message = format!("Opened {}", this.tabs[index].name());
                 }
@@ -1696,6 +1702,10 @@ impl Workspace {
                     since.iter().for_each(|change| follow(&mut tree, change));
                     tree
                 });
+                if index == this.active {
+                    // Only now are the functions known.
+                    this.update_goto();
+                }
                 cx.notify();
             })
             .ok();
@@ -3319,6 +3329,48 @@ mod tests {
         open(cx, 3, Then::Show);
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| assert_eq!(w.active, 5));
+    }
+
+    /// The empty tab it was opened over is gone then.
+    #[gpui::test]
+    fn the_goto_box_works_in_a_file_that_opens_behind_it(cx: &mut TestAppContext) {
+        let (store, files) = session_with("goto-behind", 1);
+        std::fs::write(&files[0], "def one():\n    pass\ndef two():\n    pass\n").unwrap();
+        let python = files[0].with_extension("py");
+        std::fs::copy(&files[0], &python).unwrap();
+        let server = ("Python", languages::for_path(&python).unwrap().root(&python));
+        for from_session in [true, false] {
+            // What you've typed before it's there, and after.
+            for (before, after, end, line) in [
+                (":", "3", Command::Newline, 2), (":3", "", Command::Newline, 2), ("@", "two", Command::Newline, 2),
+                ("@two", "", Command::Newline, 2), (":3", "", Command::Cancel, 1), (":", "3", Command::Cancel, 1),
+            ] {
+                // Text files have no functions.
+                if from_session && before.starts_with('@') { continue; }
+                let (workspace, cx) = cx.add_window_view(Workspace::new);
+                workspace.update_in(cx, |w, window, cx| {
+                    // No need to start a real one.
+                    w.servers.insert(server.clone(), Server { generation: 9, client: None });
+                    if from_session {
+                        w.restore(&store, vec![], window, cx);
+                    } else {
+                        let file = if before.starts_with('@') { &python } else { &files[0] };
+                        w.open_then(file.clone(), Then::GoTo(Position { line: 1, utf16: 0 }, None), window, cx);
+                    }
+                    w.run(&Run(Command::Goto), window, cx);
+                    w.typed(before);
+                });
+                cx.run_until_parked();
+                workspace.update_in(cx, |w, window, cx| {
+                    assert!(w.goto.is_some() && w.tab().path.is_some());
+                    if !after.is_empty() { w.typed(after); }
+                    w.run(&Run(end), window, cx);
+                    let line = if from_session && end == Command::Cancel { 0 } else { line };
+                    assert_eq!(w.cursor().line, line, "{from_session} {before} {after} {end:?}");
+                });
+                close(&workspace, cx);
+            }
+        }
     }
 
     #[gpui::test]

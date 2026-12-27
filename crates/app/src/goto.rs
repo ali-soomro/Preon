@@ -217,11 +217,13 @@ impl Workspace {
 
     /// Shows the selected line or function while you're still choosing.
     fn preview_goto(&mut self) {
-        let Some(goto) = &self.goto else { return };
-        let (id, selections, scroll) = goto.before.clone();
-        if self.tab().id != id {
-            return;
+        let tab = &self.tabs[self.active];
+        let Some(goto) = &mut self.goto else { return };
+        // A file can open behind the box, in place of the empty tab.
+        if tab.id != goto.before.0 {
+            goto.before = (tab.id, tab.document.selections().to_vec(), tab.scroll);
         }
+        let (_, selections, scroll) = goto.before.clone();
         let target = match goto.rows.get(goto.selected) {
             Some(Row { target: Target::Offset(at), .. }) => Some(*at),
             _ => None,
