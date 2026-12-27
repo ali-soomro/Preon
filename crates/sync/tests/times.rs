@@ -74,6 +74,7 @@ impl Store for Machine {
     fn changed_at(&self, key: &str) -> Option<SystemTime> {
         self.files_have_times.then(|| UNIX_EPOCH + Duration::from_millis(*self.changed_then.get(key).unwrap_or(&0)))
     }
+    fn is_work(&self, name: &str) -> bool { name.starts_with("themes/") }
     fn keep_copy(&mut self, name: &str, shared: &dyn Fn(&str) -> bool) -> Result<(), Error> {
         assert!(shared(name));
         self.copies.push(name.into());
@@ -129,7 +130,7 @@ impl Machine {
         let path = self.folder.join("state.json");
         let mut state: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         std::fs::remove_file(self.folder.join("changes.json")).unwrap();
-        for new in ["pending", "times", "arriving_times", "old"] { state.as_object_mut().unwrap().remove(new); }
+        for new in ["pending", "times", "arriving_times", "handled", "journal", "old"] { state.as_object_mut().unwrap().remove(new); }
         change(&mut state);
         std::fs::write(&path, state.to_string()).unwrap();
     }
@@ -745,6 +746,74 @@ fn what_earlier_versions_left_behind_still_counts() {
     }
 }
 
+/// The version before said nothing about when. The files do, also about what's gone from them.
+#[test]
+fn a_removal_from_an_earlier_version_isnt_newer_than_it_is() {
+    for (later, expected) in [(true, json!(18)), (false, Value::Null)] {
+        let folder = folder("removal");
+        let remote = server(&folder);
+        let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+        a.set("size", json!(14)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        if later { a.set("size", Value::Null); }
+        b.set("size", json!(18)); b.sync(&remote).unwrap();
+        if !later { a.set("size", Value::Null); }
+        a.forget_times(|_| ());
+        a.notice();
+        a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        assert_eq!((a.get("size"), b.get("size")), (expected.clone(), expected), "{later}");
+    }
+}
+
+/// Without the journal, nothing says that a setting was changed, so it wasn't.
+#[test]
+fn a_lost_journal_makes_nothing_newer() {
+    for damage in ["", "{ nonsense", "gone"] {
+        let folder = folder("journal-lost");
+        let remote = server(&folder);
+        let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+        a.set("size", json!(14)); a.set("height", json!(1)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        b.set("size", json!(20)); b.sync(&remote).unwrap();
+        let journal = a.folder.join("changes.json");
+        if damage == "gone" { std::fs::remove_file(&journal).unwrap() } else { std::fs::write(&journal, damage).unwrap() }
+        // Everything is in one file, so that's later now for both.
+        a.set("height", json!(2)); a.changed.insert("size".into(), CLOCK.get().0);
+        a.notice();
+        assert_eq!(a.sync(&remote).unwrap().sent, 1, "{damage}");
+        b.sync(&remote).unwrap();
+        assert_eq!((a.get("size"), a.get("height")), (json!(20), json!(2)), "{damage}");
+        assert_eq!(a.values, b.values);
+        // And from then on it counts again.
+        a.set("size", json!(21)); a.notice(); a.set("size", json!(20)); a.notice();
+        assert_eq!(a.sync(&remote).unwrap().sent, 1);
+    }
+}
+
+/// Both make something under the same name before they see each other's.
+#[test]
+fn work_with_the_same_name_is_kept_on_both() {
+    for (first, second) in [("a", "b"), ("b", "a")] {
+        for (removed, during) in [(false, false), (true, false), (false, true)] {
+            let folder = folder("same-name");
+            let remote = server(&folder);
+            let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+            a.set("size", json!(1)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+            for name in [first, second] {
+                let machine = if name == "a" { &mut a } else { &mut b };
+                machine.set("themes/mine", json!(name)); machine.notice();
+            }
+            if removed { b.set("themes/mine", Value::Null); b.notice(); }
+            a.sync(&remote).unwrap();
+            if during { b.changes_during.push(("themes/mine".into(), json!("b, better"))); }
+            for _ in 0..2 { b.sync(&remote).unwrap(); a.sync(&remote).unwrap(); }
+            assert_eq!((a.get("themes/mine"), b.get("themes/mine")), (json!("a"), json!("a")), "{first} {removed} {during}");
+            assert_eq!((a.copies.len(), b.copies.len()), (0, !removed as usize), "{first} {removed} {during}");
+            // Once both have seen it, the latest wins.
+            b.set("themes/mine", json!("changed")); b.sync(&remote).unwrap(); a.sync(&remote).unwrap();
+            assert_eq!((a.get("themes/mine"), a.copies.len()), (json!("changed"), 0));
+        }
+    }
+}
+
 /// Three computers, with lost connections and answers, and changes during a sync. In the end all
 /// have the latest change to each setting.
 #[test]
@@ -822,6 +891,40 @@ fn random_use_ends_with_the_latest_changes() {
         for _ in 0..2 { for machine in &mut machines { machine.sync(&remote).unwrap(); } }
         latest.retain(|_, value| !value.is_null());
         for machine in &machines { assert_eq!(machine.values, latest, "seed {seed}"); }
+    }); });
+}
+
+/// Git's own files, each emptied or removed while there's something to send.
+#[test]
+fn any_damaged_file_in_the_copy_is_made_again() {
+    fn objects(copy: &Path) -> Vec<PathBuf> {
+        let inside = |folder: &Path| std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).collect::<Vec<_>>();
+        let folders = inside(&copy.join("objects")).into_iter().filter(|path| path.file_name().unwrap().len() == 2);
+        let mut files: Vec<_> = folders.flat_map(|folder| inside(&folder)).collect();
+        files.sort();
+        files
+    }
+    // They run side by side, because each takes a while.
+    const PARTS: usize = 6;
+    std::thread::scope(|scope| for part in 0..PARTS { scope.spawn(move || {
+        let folder = folder(&format!("objects-{part}"));
+        let remote = server(&folder);
+        let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+        a.set("size", json!(0)); a.sync(&remote).unwrap(); b.set("mine", json!(0)); b.sync(&remote).unwrap(); a.sync(&remote).unwrap();
+        let copy = b.folder.join("repository");
+        let count = objects(&copy).len();
+        assert!(count > PARTS);
+        for i in (0..2 * count).filter(|i| i % PARTS == part) {
+            // The copy may have been made again since, with other files.
+            let files = objects(&copy);
+            let file = &files[i / 2 % files.len()];
+            std::fs::remove_file(file).unwrap();
+            if i % 2 == 0 { std::fs::write(file, "").unwrap(); }
+            b.set("mine", json!(100 + i));
+            b.sync(&remote).unwrap_or_else(|problem| panic!("{i}: {problem}"));
+            a.sync(&remote).unwrap();
+            assert_eq!(a.get("mine"), json!(100 + i));
+        }
     }); });
 }
 

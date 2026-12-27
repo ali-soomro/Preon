@@ -101,7 +101,12 @@ pub fn write<'a>(path: &Path, expected: Option<Stamp>, parts: impl Iterator<Item
         // Taken before the swap, so a later change by another program can't be mistaken for ours.
         let written = Stamp::of(&file.metadata()?);
         ours = Some(written);
-        replace(&temporary, &target, expected)?;
+        replace(&temporary, &target, expected).inspect_err(|_| {
+            // Who may use the old file was copied too, and that can forbid removing ours.
+            if stamp(&temporary) == ours {
+                allow_removing(&file);
+            }
+        })?;
         Ok(written)
     })();
     if result.is_ok() {
@@ -197,6 +202,28 @@ fn keep_extras(from: &Path, to: &File) {
 #[cfg(not(target_os = "macos"))]
 fn keep_extras(_: &Path, _: &File) {}
 
+/// Takes the access list off a file of our own.
+#[cfg(target_os = "macos")]
+fn allow_removing(file: &File) {
+    use std::{ffi::{c_int, c_void}, os::fd::AsRawFd};
+    unsafe extern "C" {
+        fn acl_init(count: c_int) -> *mut c_void;
+        fn acl_set_fd(file: c_int, list: *mut c_void) -> c_int;
+        fn acl_free(list: *mut c_void) -> c_int;
+    }
+    // SAFETY: the list is made and freed here, and the file stays open during the call.
+    unsafe {
+        let list = acl_init(0);
+        if !list.is_null() {
+            acl_set_fd(file.as_raw_fd(), list);
+            acl_free(list);
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn allow_removing(_: &File) {}
+
 /// Swaps two files in one step, or moves `new` to `target` if nothing is there.
 #[cfg(target_os = "macos")]
 fn exchange(new: &Path, target: &Path, swap: bool) -> io::Result<()> {
@@ -262,6 +289,21 @@ mod tests {
         assert_eq!(run("/usr/bin/xattr", &["-p", "com.apple.metadata:_kMDItemUserTags"]).trim(), "red");
         assert!(run("/bin/ls", &["-le"]).contains("deny execute"));
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_save_that_isnt_allowed_leaves_nothing_behind() {
+        let folder = folder("denied");
+        let path = folder.join("a.txt");
+        let chmod = |args: &[&str]| assert!(std::process::Command::new("/bin/chmod").args(args).arg(&path).status().unwrap().success());
+        for list in ["everyone deny delete", "everyone deny write,delete,append,writeattr,writeextattr,chown"] {
+            fs::write(&path, "old").unwrap();
+            chmod(&["+a", list]);
+            for _ in 0..2 { assert!(write(&path, stamp(&path), ["new"].into_iter()).is_err()); }
+            assert_eq!((fs::read_to_string(&path).unwrap().as_str(), fs::read_dir(&folder).unwrap().count()), ("old", 1), "{list}");
+            chmod(&["-N"]);
+        }
     }
 
     #[test]

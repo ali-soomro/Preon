@@ -189,6 +189,10 @@ impl Store for SettingsFolder {
         self.changed.get(name).or_else(|| self.changed.get(part)).copied()
     }
 
+    fn is_work(&self, name: &str) -> bool {
+        name.starts_with(THEME)
+    }
+
     /// A theme can be an evening of work. For anything else, the shared value is fine.
     fn keep_copy(&mut self, name: &str, shared: &dyn Fn(&str) -> bool) -> Result<(), Error> {
         let Some(short) = name.strip_prefix(THEME) else { return Ok(()) };

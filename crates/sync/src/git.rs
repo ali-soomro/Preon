@@ -76,7 +76,7 @@ impl Remote {
             args.extend(to.iter().map(String::as_str));
             let Ok(settings) = ask("sh", &args)? else { return error(unsure) };
             let Some(real) = settings.lines().find_map(|line| line.strip_prefix("hostname ")) else { return error(unsure) };
-            real.to_ascii_lowercase()
+            real.trim_end_matches('.').to_ascii_lowercase()
         } else {
             host
         };
@@ -171,7 +171,7 @@ impl<'a> Repository<'a> {
     /// isn't also on the server.
     pub(crate) fn fetch_or_rebuild(&mut self) -> Result<Base, Error> {
         let problem = match self.fetch() {
-            Err(problem) if problem.0.starts_with(UNKNOWN) || problem.0.starts_with(NO_REPOSITORY) => problem,
+            Err(problem) if problem.0 == DAMAGED || problem.0.starts_with(UNKNOWN) || problem.0.starts_with(NO_REPOSITORY) => problem,
             result => return result,
         };
         let fresh = self.folder.with_extension("new");
@@ -233,6 +233,15 @@ impl<'a> Repository<'a> {
         String::from_utf8(output.out).map_err(|_| Error("a synced file is damaged".into()))
     }
 
+    /// Reads the copy on this computer. If that fails, it's damaged.
+    fn local(&self, args: &[&str]) -> Result<String, Error> {
+        let output = self.git(args, None)?;
+        if !output.ok {
+            return error(DAMAGED);
+        }
+        String::from_utf8(output.out).map_err(|_| Error("a synced file is damaged".into()))
+    }
+
     pub(crate) fn fetch(&self) -> Result<Base, Error> {
         let address = self.remote.address();
         let found = self.must(&["ls-remote", "--", address], None)?;
@@ -245,23 +254,26 @@ impl<'a> Repository<'a> {
             return error(not_ours);
         }
         self.must(&["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--", address, &format!("+{BRANCH}:refs/remote")], None)?;
-        let commit = self.must(&["rev-parse", "--verify", "refs/remote^{commit}"], None)?.trim().to_string();
-        let tree = self.must(&["ls-tree", "-r", "-z", "-l", &commit], None)?;
+        // From here on, it's only about the copy on this computer.
+        let commit = self.local(&["rev-parse", "--verify", "refs/remote^{commit}"])?.trim().to_string();
+        let tree = self.local(&["ls-tree", "-r", "-z", "-l", &commit])?;
         let (mut files, mut ours) = (vec![], false);
         for entry in tree.split('\0').filter(|entry| !entry.is_empty()) {
             let Some((about, path)) = entry.split_once('\t') else { continue };
             let about: Vec<&str> = about.split_whitespace().collect();
             let [mode, "blob", hash, size] = about[..] else { continue };
+            // Git can't read it, so it can't send a change either.
+            let Ok(size) = size.parse::<usize>() else { return error(DAMAGED) };
             if mode != "100644" {
                 continue;
             }
             ours |= path == MARKER;
             let machine = path.strip_prefix(FOLDER).and_then(|name| name.strip_suffix(".json"));
             if let Some(machine) = machine.filter(|name| is_machine(name)) {
-                if size.parse::<usize>().unwrap_or(usize::MAX) > MAX_FILE {
+                if size > MAX_FILE {
                     return error("a synced file is far too big");
                 }
-                files.push((machine.to_string(), self.must(&["cat-file", "blob", hash], None)?));
+                files.push((machine.to_string(), self.local(&["cat-file", "blob", hash])?));
             }
         }
         if ours { Ok(Base { commit: Some(commit), files }) } else { error(not_ours) }
@@ -373,6 +385,7 @@ pub(crate) fn tool(command: Command) -> Result<Result<String, String>, Error> {
 }
 
 const UNKNOWN: &str = "Git reported a problem: ";
+const DAMAGED: &str = "the copy of your settings on this computer is damaged";
 const NO_REPOSITORY: &str = "that repository doesn't exist";
 
 fn explain(log: &str) -> String {
@@ -389,7 +402,7 @@ fn explain(log: &str) -> String {
     if has(&["Repository not found", "does not appear to be a git repository", "not found", "does not exist"]) {
         return format!("{NO_REPOSITORY}, or you can't see it");
     }
-    if has(&["Write access to repository not granted", "protected branch", "[remote rejected]", "403"]) {
+    if has(&["Write access to repository not granted", "protected branch", "[remote rejected]", "error: 403"]) {
         return "you can read that repository, but not change it".into();
     }
     let line = log.lines().find(|line| line.starts_with("fatal: ") || line.starts_with("error: ")).or(log.lines().next()).unwrap_or("");
@@ -447,6 +460,9 @@ mod tests {
         connect("other");
         assert!(on_github("git@personal:a/b").is_err(), "it doesn't say where it leads");
         connect("");
+        for address in ["git@github.com.:a/b.git", "ssh://git@github.com./a/b"] {
+            assert_eq!(on_github(address).unwrap().as_deref(), Some("a/b"), "{address}");
+        }
         assert!(on_github("git@broken:a/b").is_err() && on_github("https://moved.example/a/b").is_err());
     }
 }

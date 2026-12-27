@@ -149,6 +149,8 @@ struct Memory {
     /// The last change to each setting that was looked at, as in the journal. If it's another one
     /// now, you've changed it again, perhaps back to what it was.
     handled: Times,
+    /// Which journal that was. A new one says nothing about that.
+    journal: String,
     /// The time of the change behind each value you've seen, also for removed settings.
     times: Times,
     /// Written by a version that didn't remember times yet, and not synced since.
@@ -157,15 +159,25 @@ struct Memory {
 
 type Times = BTreeMap<String, Time>;
 
-/// When you last changed each setting. What a sync changes doesn't count. It has a file of its own, so that a change can be
-/// written down at once, also while a sync is waiting for the network.
-#[derive(Default)]
+/// When you last changed each setting. What a sync changes doesn't count. It has a file of its
+/// own, so that a change can be written down at once, also while a sync is waiting for the network.
 struct Journal {
+    /// Another one if the file was lost or damaged.
+    id: String,
     values: Values,
     /// The time of each, and how many there have been. A clock that's set back can't change that.
     times: Times,
     /// When this machine last looked at its settings. A change found later was made after that.
     looked: u64,
+}
+
+/// What a look at the settings has found.
+struct Look {
+    local: Values,
+    missing: Vec<String>,
+    /// When you last changed each, if that's known.
+    changed: Times,
+    journal: String,
 }
 
 /// A change of yours that isn't in a journal yet.
@@ -209,7 +221,7 @@ impl Journal {
     }
 
     fn write(&self, path: &Path) -> Result<(), Error> {
-        let text = json!({ "values": self.values, "times": times_to_json(&self.times), "looked": self.looked }).to_string();
+        let text = json!({ "id": self.id, "values": self.values, "times": times_to_json(&self.times), "looked": self.looked }).to_string();
         write_safely(path, &text).map_err(|problem| Error(format!("couldn't save the sync state: {problem}")))
     }
 
@@ -217,6 +229,7 @@ impl Journal {
         // Without it, the files still say roughly when something changed.
         let value: Value = fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         Journal {
+            id: value["id"].as_str().map_or_else(new_id, str::to_string),
             values: value["values"].as_object().into_iter().flatten().map(|(key, value)| (key.clone(), value.clone())).collect(),
             times: times_from_json(&value["times"]),
             looked: value["looked"].as_u64().unwrap_or(0),
@@ -242,6 +255,7 @@ impl Memory {
             // Versions before this one called it `leaving`.
             pending: changes_from_json(&value["pending"]).or_else(|_| changes_from_json(&value["leaving"])).unwrap_or_default(),
             handled: times_from_json(&value["handled"]),
+            journal: value["journal"].as_str().unwrap_or("").to_string(),
             times: times_from_json(&value["times"]),
             old: value["old"].as_bool().unwrap_or(value.get("pending").is_none()),
             joined: value["joined"].as_bool().unwrap_or(false),
@@ -270,7 +284,7 @@ impl Memory {
             "machine": self.machine, "remote": self.remote, "joined": self.joined,
             "seen": self.seen, "arriving": self.arriving, "pending": changes_to_json(&self.pending),
             "arriving_times": times_to_json(&self.arriving_times), "times": times_to_json(&self.times),
-            "handled": times_to_json(&self.handled), "old": self.old,
+            "handled": times_to_json(&self.handled), "journal": self.journal, "old": self.old,
         });
         write_safely(path, &value.to_string()).map_err(|problem| Error(format!("couldn't save the sync state: {problem}")))
     }
@@ -309,6 +323,12 @@ pub trait Store {
     /// When the file that holds this setting was last changed, if that's known.
     fn changed_at(&self, _name: &str) -> Option<SystemTime> {
         None
+    }
+
+    /// Whether this is something you've made, such as a theme, and not only a choice. Then it's
+    /// never replaced by something else that happens to have the same name.
+    fn is_work(&self, _name: &str) -> bool {
+        false
     }
 
     /// This is about to be replaced because other machines have something else under the same
@@ -421,9 +441,8 @@ impl Sync {
         Lock::wait(&self.folder.join("changes.lock"))
     }
 
-    /// The settings, what's missing, and when you last changed each, if that's known. Those that
-    /// a sync has just `applied` weren't changed by you.
-    fn write_down(&self, _turn: &Lock, store: &mut dyn Store, applied: &Values) -> Result<(Values, Vec<String>, Times), Error> {
+    /// Those that a sync has just `applied` weren't changed by you.
+    fn write_down(&self, _turn: &Lock, store: &mut dyn Store, applied: &Values) -> Result<Look, Error> {
         let path = self.folder.join("changes.json");
         let mut journal = Journal::read(&path);
         let first = journal.looked == 0;
@@ -508,7 +527,7 @@ impl Sync {
         // Those are in the journal now, and not before that has worked.
         kept.iter().for_each(|file| drop(fs::remove_file(file)));
         NOTES.lock().unwrap().retain(|note| note.folder != self.folder || !note.made || done.get(&note.key).is_none_or(|id| note.id > *id));
-        Ok((local, missing, journal.times))
+        Ok(Look { local, missing, changed: journal.times, journal: journal.id })
     }
 
     fn create_folder(&self) -> Result<(), Error> {
@@ -517,7 +536,7 @@ impl Sync {
 
     /// Reads the settings, and adds what's different to the changes that have to be sent.
     fn look(&self, memory: &mut Memory, store: &mut dyn Store) -> Result<(Values, Times), Error> {
-        let (local, missing, changed) = self.write_down(&self.journal_turn()?, store, &memory.arriving)?;
+        let Look { local, missing, changed, journal } = self.write_down(&self.journal_turn()?, store, &memory.arriving)?;
         memory.settle(&local);
         let mut keys: BTreeSet<String> = memory.pending.keys().cloned().collect();
         // Before joining, nothing counts as a change yet.
@@ -529,21 +548,23 @@ impl Sync {
             let pending = memory.pending.get(&key);
             let before = pending.map(|record| &record.value).or(memory.seen.get(&key)).unwrap_or(&Value::Null);
             // Also if you've changed it back, because then that's your latest change.
-            let again = memory.joined && !memory.old && changed.get(&key) != memory.handled.get(&key);
+            let again = memory.joined && !memory.old && memory.journal == journal && changed.get(&key) != memory.handled.get(&key);
             if (*before == value && !again) || (value.is_null() && is_missing(&key, &missing)) {
                 continue;
             }
             // Later than what you saw, whatever the clocks say.
             let known = pending.map(|record| record.time).max(memory.times.get(&key).copied()).unwrap_or_default();
-            let time = known.after(self.changed_at(&changed, &key))?;
+            let time = known.after(self.changed_at(store, &changed, &key))?;
             memory.pending.insert(key, Record { value, time });
         }
-        memory.handled = changed.clone();
+        (memory.handled, memory.journal) = (changed.clone(), journal);
         Ok((local, changed))
     }
 
-    fn changed_at(&self, changed: &Times, key: &str) -> u64 {
-        changed.get(key).map_or_else(self.clock, |time| time.millis)
+    fn changed_at(&self, store: &dyn Store, changed: &Times, key: &str) -> u64 {
+        // The journal doesn't know what was removed before there was one, but the files do.
+        let now = (self.clock)();
+        changed.get(key).map_or_else(|| store.changed_at(key).map_or(now, millis).min(now), |time| time.millis)
     }
 
     #[doc(hidden)]
@@ -565,7 +586,7 @@ impl Sync {
         check()?;
         let mut memory = Memory::read(&self.memory_file())?;
         if memory.machine.is_empty() {
-            memory.machine = new_machine();
+            memory.machine = new_id();
         }
         if memory.remote != remote.address() {
             // A different repository knows nothing about what was seen in the last one.
@@ -603,7 +624,7 @@ impl Sync {
                     } else {
                         // Later than if it was once shared and then removed.
                         let known = before.get(key).map_or(Time::default(), |record| record.time);
-                        let time = known.after(self.changed_at(&changed, key))?;
+                        let time = known.after(self.changed_at(&*store, &changed, key))?;
                         memory.pending.insert(key.clone(), Record { value: value.clone(), time });
                     }
                 }
@@ -626,8 +647,16 @@ impl Sync {
             // newer time does count, because something between the two may still arrive.
             let mut changes = memory.pending.clone();
             changes.retain(|key, record| before.get(key).is_none_or(|known| known.time <= record.time && known != record));
-            // What nobody else has ever had from you.
             let mine = machines.get(&memory.machine);
+            // Your own work and someone else's can get the same name before you see each other's.
+            // Only this machine can tell, because it hasn't seen theirs. So theirs keeps the name,
+            // also if it's older, and yours is copied below.
+            changes.retain(|key, record| {
+                let theirs = before.get(key).filter(|theirs| mine.and_then(|mine| mine.get(key)) != Some(theirs));
+                let same_name = theirs.is_some_and(|theirs| !theirs.value.is_null() && theirs.value != record.value);
+                !(store.is_work(key) && !memory.seen.contains_key(key) && same_name)
+            });
+            // What nobody else has ever had from you.
             let mut unshared = memory.pending.clone();
             unshared.retain(|key, record| !memory.seen.contains_key(key) && mine.and_then(|mine| mine.get(key)) != Some(record));
             if changes.is_empty() && base.is_ready() {
@@ -664,7 +693,7 @@ impl Sync {
         // Nobody may mistake these for changes of yours, nor what you've changed meanwhile for one
         // of these. That stays, also if you've changed it back, and is sent next time.
         let turn = self.journal_turn()?;
-        let (mut after, _, mut now_changed) = self.write_down(&turn, store, &Values::new())?;
+        let Look { local: mut after, changed: mut now_changed, .. } = self.write_down(&turn, store, &Values::new())?;
         incoming.retain(|key, _| now_changed.get(key) == changed.get(key) && !self.is_noted(key));
         if !incoming.is_empty() {
             for key in incoming.keys().filter(|key| unshared.contains_key(*key) && local.contains_key(*key)) {
@@ -674,7 +703,7 @@ impl Sync {
             memory.arriving_times = incoming.keys().map(|key| (key.clone(), latest_times[key])).collect();
             memory.write(&self.memory_file())?;
             let applied = store.apply(&incoming, &local, &|key| self.is_noted(key));
-            (after, _, now_changed) = self.write_down(&turn, store, &incoming)?;
+            Look { local: after, changed: now_changed, .. } = self.write_down(&turn, store, &incoming)?;
             if applied.is_err() {
                 // It only got part of the way. What you do from now on is told apart from that.
                 memory.settle(&after);
@@ -696,7 +725,9 @@ impl Sync {
             if now == wanted.get(key).filter(|value| !value.is_null()) && !yours && let Some(time) = latest_times.get(key) {
                 memory.times.insert(key.clone(), *time);
             }
-            if let Some(value) = known {
+            // You've changed it since, so it's still something that they've never had.
+            let still_unshared = unshared.contains_key(key) && now != wanted.get(key).filter(|value| !value.is_null());
+            if let Some(value) = known.filter(|_| !still_unshared) {
                 seen.insert(key.clone(), value.clone());
             }
         }
@@ -714,8 +745,8 @@ impl Sync {
     }
 }
 
-/// A name for this machine that no other will have. It says nothing about you.
-fn new_machine() -> String {
+/// A name for a machine or a journal that no other will have. It says nothing about you.
+fn new_id() -> String {
     use std::hash::{BuildHasher, Hasher};
     let random = || std::collections::hash_map::RandomState::new().build_hasher().finish();
     format!("{:016x}", random() ^ random().rotate_left(32) ^ SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_nanos() as u64))
