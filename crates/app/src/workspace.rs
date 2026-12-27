@@ -228,6 +228,8 @@ pub(crate) struct Popup {
     extra: Vec<Vec<(bool, Edit)>>,
     /// Indices into `items` that match what's typed.
     pub(crate) shown: Vec<usize>,
+    /// How each of those fits.
+    fits: Vec<Fit>,
     pub(crate) selected: usize,
     /// Part of a word was typed since it opened, or before.
     begun: bool,
@@ -238,7 +240,40 @@ pub(crate) struct Popup {
     asked: bool,
 }
 
+/// How a name fits what you've typed, the best first. The exact name has to come before others, or
+/// Enter would turn `node` into `Node`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Fit {
+    Same,
+    /// The same but for capitals.
+    SameLetters,
+    GoesOn,
+    GoesOnInOtherCapitals,
+    /// Only has the letters in this order.
+    InOrder,
+}
+
+impl Fit {
+    fn of(name: &str, typed: &str) -> Option<Fit> {
+        if name.starts_with(typed) {
+            return Some(if name == typed { Fit::Same } else { Fit::GoesOn });
+        }
+        let (name, typed) = (name.to_lowercase(), typed.to_lowercase());
+        if name.starts_with(&typed) {
+            return Some(if name == typed { Fit::SameLetters } else { Fit::GoesOnInOtherCapitals });
+        }
+        let mut letters = name.chars();
+        typed.chars().all(|c| letters.any(|l| l == c)).then_some(Fit::InOrder)
+    }
+}
+
 impl Popup {
+    /// Whether taking what's selected would leave the text as it is.
+    fn changes_nothing(&self, typed: &str) -> bool {
+        let index = self.shown[self.selected];
+        self.items[index].text == typed && self.extra[index].is_empty() && self.replaces[index].is_none_or(|(_, after)| after == 0)
+    }
+
     pub(crate) fn item(&self, row: usize) -> &Completion {
         &self.items[self.shown[row]]
     }
@@ -1652,15 +1687,10 @@ impl Workspace {
     fn is_choosing(&self) -> bool {
         let Some(popup) = &self.popup else { return false };
         let typed = self.tab().document.slice(self.typed_word());
-        let index = popup.shown[popup.selected];
-        // Taking what's there already would change nothing.
-        let same = popup.items[index].text == typed && popup.extra[index].is_empty() && popup.replaces[index].is_none_or(|(_, after)| after == 0);
         // Of a list that opened by itself, only something that goes on from what you've typed,
         // and only if that isn't a name already.
-        let name = |i: usize| popup.items[i].filter.to_lowercase();
-        let begun = typed.to_lowercase();
-        let begins = !typed.is_empty() && name(index).starts_with(&begun) && !popup.shown.iter().any(|i| name(*i) == begun);
-        (popup.moved || popup.asked || begins) && !same
+        let goes_on = !typed.is_empty() && popup.fits[0] > Fit::SameLetters && popup.fits[popup.selected] < Fit::InOrder;
+        (popup.moved || popup.asked || goes_on) && !popup.changes_nothing(&typed)
     }
 
     /// How this file is indented: the language's rules, and one step.
@@ -1927,8 +1957,9 @@ impl Workspace {
                     edits.collect()
                 });
                 let (replaces, extra) = (replaces.collect(), extra.collect());
-                let asked = self.list_wanted;
-                self.popup = Some(Popup { items, replaces, extra, shown: vec![], selected: 0, begun: false, moved: false, asked });
+                // Also if this only brings the list you asked for up to date.
+                let asked = self.list_wanted || self.popup.as_ref().is_some_and(|popup| popup.asked);
+                self.popup = Some(Popup { items, replaces, extra, shown: vec![], fits: vec![], selected: 0, begun: false, moved: false, asked });
                 self.filter_popup();
             }
             Ask::Hover => {
@@ -2030,10 +2061,9 @@ impl Workspace {
 
     fn filter_popup(&mut self) {
         let word = self.typed_word();
-        let exact = self.tab().document.slice(word.clone());
-        let typed = exact.to_lowercase();
+        let typed = self.tab().document.slice(word.clone());
         let after_member_sign = self.is_after_member_sign();
-        let Some(popup) = &mut self.popup else { return };
+        let Some(mut popup) = self.popup.take() else { return };
         popup.begun |= !typed.is_empty();
         let offers = !typed.is_empty() || (!popup.begun && (popup.asked || after_member_sign));
         // After deleting everything that was typed, there's nothing to complete. And after
@@ -2041,31 +2071,22 @@ impl Workspace {
         let starts = popup.replaces.iter().flatten().map(|(start, _)| *start);
         let changes = popup.extra.iter().flatten().filter(|(after, _)| !after).map(|(_, edit)| edit.range.end);
         if !offers || starts.chain(changes).any(|at| at > word.end) {
-            self.popup = None;
             return;
         }
-        let rank = |item: &Completion| {
-            // The exact name comes first, or Enter would turn `node` into `Node`.
-            if item.filter.starts_with(&exact) {
-                return Some(if item.filter == exact { 0 } else { 1 });
-            }
-            let name = item.filter.to_lowercase();
-            if name.starts_with(&typed) {
-                return Some(2);
-            }
-            // Otherwise the letters must at least appear in order.
-            let mut letters = name.chars();
-            typed.chars().all(|c| letters.any(|l| l == c)).then_some(3)
-        };
-        let mut shown: Vec<(i32, usize)> =
-            popup.items.iter().enumerate().filter_map(|(i, item)| Some((rank(item)?, i))).collect();
-        shown.sort();
-        popup.shown = shown.into_iter().map(|(_, i)| i).collect();
+        let document = &self.tab().document;
+        let fits = popup.items.iter().zip(&popup.replaces).enumerate().filter_map(|(i, (item, replaces))| {
+            // What it replaces can begin before the word, such as with a quote.
+            let whole = replaces.map(|(start, _)| document.slice(start..word.end));
+            let fit = [Some(&typed), whole.as_ref()].into_iter().flatten().filter_map(|typed| Fit::of(&item.filter, typed)).min();
+            Some((fit?, i))
+        });
+        let mut fits: Vec<(Fit, usize)> = fits.collect();
+        fits.sort();
+        (popup.fits, popup.shown) = fits.into_iter().unzip();
         popup.selected = 0;
         // Nothing to offer, or the word is already complete.
-        let done = popup.shown.len() == 1 && popup.item(0).text == exact;
-        if popup.shown.is_empty() || done {
-            self.popup = None;
+        if popup.shown.len() > 1 || popup.shown.len() == 1 && !popup.changes_nothing(&typed) {
+            self.popup = Some(popup);
         }
     }
 
@@ -2806,13 +2827,35 @@ mod tests {
                 assert_eq!(w.text(), expected, "{typed} from {offered:?}");
             }
             // If you've asked for the list, Enter takes what's selected.
+            for more in ["", "a"] {
+                w.tab_mut().document = Document::new("");
+                w.typed("fb");
+                w.list_wanted = true;
+                w.answered(Ask::Completion, json!([{ "label": "foo_bar" }]), window, cx);
+                // Typing on brings a new answer, but it's still the list you've asked for.
+                if !more.is_empty() {
+                    w.typed(more);
+                    w.answered(Ask::Completion, json!([{ "label": "foo_bar" }]), window, cx);
+                }
+                w.run(&Run(Command::Newline), window, cx);
+                assert_eq!(w.text(), "foo_bar", "{more}");
+            }
+            // The next one that opens by itself isn't.
             w.tab_mut().document = Document::new("");
             w.typed("fb");
-            w.list_wanted = true;
             w.answered(Ask::Completion, json!([{ "label": "foo_bar" }]), window, cx);
             w.run(&Run(Command::Newline), window, cx);
-            assert_eq!(w.text(), "foo_bar");
-            w.list_wanted = false;
+            assert_eq!(w.text(), "fb\n");
+            // Pyright offers what fits in a string with its quotes, and replaces them too.
+            for (typed, expected) in [("fo", "f(\"foobar\")"), ("fb", "f(\"fb\n\")")] {
+                w.tab_mut().document = Document::new("f(\"\")");
+                w.tab_mut().document.set_selections(vec![Selection::cursor(3)]);
+                w.typed(typed);
+                let range = json!({ "start": { "line": 0, "character": 2 }, "end": { "line": 0, "character": 6 } });
+                w.answered(Ask::Completion, json!([{ "label": "\"foobar\"", "textEdit": { "range": range, "newText": "\"foobar\"" } }]), window, cx);
+                w.run(&Run(Command::Newline), window, cx);
+                assert_eq!(w.text().replace("    ", ""), expected);
+            }
             // They're still on the list, for the arrow keys and Tab.
             for (offered, typed) in [("bad_optional_access", "optional"), ("False", "false")] {
                 w.tab_mut().document = Document::new("");
