@@ -3,7 +3,7 @@
 use crate::{files, keymap::{self, Command}, look::look, paint::*, settings_screen::data_folder, workspace::*};
 use editor_core::{Document, Edit, Motion, Position};
 use editor_runner::{Status, TestResult};
-use regex::Regex;
+use editor_syntax::Grammar;
 use gpui::{Context, MouseButton, ScrollHandle, Window, div, prelude::*, px, rgb};
 use serde_json::{Map, Value};
 use std::{
@@ -321,8 +321,9 @@ impl Version {
         let Some((before, after)) = text.split_once(self.tests.trim()) else { return false };
         // In Python, the last thing with a name counts. So nothing of yours may have the name of
         // a test, or of something that the tests use.
-        let names: HashSet<&str> = self.tests.lines().flat_map(outer_names).collect();
-        self.language != Language::Python || !before.lines().chain(after.lines()).flat_map(outer_names).any(|name| name == "*" || names.contains(name))
+        let names = Grammar::python_names;
+        let theirs = if self.language == Language::Python { names(self.tests) } else { HashSet::new() };
+        theirs.is_empty() || [before, after].iter().flat_map(|own| names(own)).all(|name| name != "*" && !theirs.contains(&name))
     }
 
     /// Whether these results mean it's solved: all the tests it came with have passed, so
@@ -332,16 +333,6 @@ impl Version {
         let mut tests = test_names(self.tests);
         results.iter().all(|result| result.status == Status::Passed) && tests.all(|name| passed.contains(name))
     }
-}
-
-/// What a line of Python gives a name to, outside of functions and classes.
-fn outer_names(line: &str) -> Vec<&str> {
-    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:async )?(?:def|class) (\w+)|^(?:from .* )?import (.+)|^(?:for|del) (.+)|^(\w+(?: *, *\w+)*) *(?::[^=]*)?=(?:[^=]|$)").unwrap()
-    });
-    let Some(found) = NAMED.captures(line) else { return vec![] };
-    let names = found.iter().skip(1).flatten().next().map_or("", |names| names.as_str());
-    names.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '*').filter(|name| !name.is_empty()).collect()
 }
 
 fn test_names(text: &str) -> impl Iterator<Item = &str> {
@@ -900,10 +891,10 @@ mod tests {
     fn a_problem_isnt_solved_by_other_tests_with_the_same_names() {
         let version = PROBLEMS.iter().find(|problem| problem.title == "Invert Binary Tree").unwrap().version(Language::Python);
         let with = |own: &str| version.has_its_tests(&format!("{}\n\n{own}\n", version.tests));
-        for own in ["def test_mine():\n    assert invert(None) is None", "from math import sqrt\nx = invert(None)", "assert invert(None) == None", "class TestMine:\n    def test_example(self): pass", "# def test_example():"] {
+        for own in ["def test_mine():\n    assert invert(None) is None", "from math import sqrt\nx = invert(None)", "assert invert(None) == None", "class TestMine:\n    def test_example(self): pass", "from invert_binary_tree import invert as candidate\ndef test_mine(): assert candidate(None) is None", "# def test_example():"] {
             assert!(with(own), "{own}");
         }
-        for own in ["def test_example():\n    pass", "async def test_example(): pass", "test_example = print", "a, tree = 1, 2", "def level_order(x): return 1", "from other import invert", "from other import *",
+        for own in ["def test_example():\n    pass", "async def test_example(): pass", "test_example = print", "a, tree = 1, 2", "def level_order(x): return 1", "from other import invert", "from other import (\n    invert,\n)", "from other import *",
             "import x as tree", "class invert: pass", "for tree in []: pass", "del test_example"] {
             assert!(!with(own), "{own}");
         }

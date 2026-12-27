@@ -304,7 +304,7 @@ fn a_warning_stays_while_unsaved_text_cant_be_kept(cx: &mut TestAppContext) {
     let (w, cx) = start(cx, &[]);
     w.update_in(cx, |w, window, cx| w.restore(&store, vec![], window, cx));
     cx.run_until_parked();
-    let mut tick = |cx: &mut VisualTestContext, writable: bool| {
+    let tick = |cx: &mut VisualTestContext, writable: bool| {
         fs::set_permissions(&store, fs::Permissions::from_mode(if writable { 0o700 } else { 0o500 })).unwrap();
         cx.simulate_input("x");
         cx.executor().advance_clock(Duration::from_secs(1));

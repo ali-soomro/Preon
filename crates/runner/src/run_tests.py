@@ -318,9 +318,21 @@ def main():
 
 
 def checked(case):
-    """unittest never runs the body of a method that's a generator, or async in an ordinary TestCase."""
-    method = getattr(case, case._testMethodName)
-    if inspect.isgeneratorfunction(method) or inspect.isasyncgenfunction(method) or not isinstance(case, unittest.IsolatedAsyncioTestCase):
+    """unittest ignores what a method gives back, so it never runs the body of a generator or, in most cases, of an async method."""
+    def test(method):
+        result = case._callMaybeAsync(method)
+        if inspect.isawaitable(result):
+            async def rest():
+                await result
+            # In the same event loop as asyncSetUp. Before Python 3.11, unittest does this itself.
+            case._asyncioRunner.run(rest(), context=case._asyncioTestContext)
+        else:
+            call(lambda: result)
+
+    if isinstance(case, unittest.IsolatedAsyncioTestCase):
+        case._callTestMethod = test
+    else:
+        method = getattr(case, case._testMethodName)
         setattr(case, case._testMethodName, functools.wraps(method)(lambda: call(method)))
     return case
 

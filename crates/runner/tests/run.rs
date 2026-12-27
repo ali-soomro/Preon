@@ -499,6 +499,28 @@ fn a_test_only_passes_if_it_gets_to_its_end() {
     let (results, _) = run(&write("never.py", "import unittest\nclass T(unittest.TestCase):\n    async def test_async(self): assert False\n    async def test_fine(self): assert True\n    def test_generator(self):\n        yield 1\n        assert False\nclass I(unittest.IsolatedAsyncioTestCase):\n    async def test_async(self): assert False\n"));
     let status = |name| get(&results, name).status;
     assert_eq!([status("T.test_async"), status("T.test_fine"), status("T.test_generator"), status("I.test_async")], [Status::Failed, Status::Passed, Status::Failed, Status::Failed], "{results:#?}");
+    // Nor what a method gives back, even where it does run the async ones.
+    let (results, _) = run(&write("given.py", r#"
+import asyncio, functools, unittest
+def forward(f):
+    @functools.wraps(f)
+    def inner(*a): return f(*a)
+    return inner
+class T(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self): self.loop = asyncio.get_running_loop()
+    async def check(self, x):
+        assert asyncio.get_running_loop() is self.loop
+        assert x
+    def test_bad(self): return self.check(False)
+    def test_good(self): return self.check(True)
+    @forward
+    async def test_wrapped(self): await self.check(False)
+    def test_own_loop(self): asyncio.run(asyncio.sleep(0))
+    def test_yield(self): yield
+"#));
+    let status = |name| get(&results, name).status;
+    assert_eq!([status("T.test_bad"), status("T.test_good"), status("T.test_wrapped"), status("T.test_own_loop"), status("T.test_yield")],
+        [Status::Failed, Status::Passed, Status::Failed, Status::Passed, Status::Failed], "{results:#?}");
 }
 
 #[test]

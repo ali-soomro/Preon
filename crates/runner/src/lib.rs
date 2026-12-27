@@ -179,12 +179,13 @@ fn c_tests(text: &str) -> CTests {
     let mut test: Option<(usize, usize)> = None;
     let mut chars = text.chars().peekable();
     let mut line_start = true;
-    // How many conditions deep it is inside #if 0, which isn't compiled.
-    let mut off = 0;
+    // For each open #if: whether this part of it may be compiled, and whether an earlier part
+    // or this one surely is. Only 0 and 1 are understood.
+    let mut ifs: Vec<(bool, bool)> = vec![];
     while let Some(c) = chars.next() {
         let first = line_start;
         line_start = c == '\n' || (line_start && c.is_whitespace());
-        if off > 0 && !(c == '#' && first) {
+        if !(c == '#' && first) && ifs.iter().any(|(on, _)| !on) {
             continue;
         }
         match c {
@@ -208,14 +209,22 @@ fn c_tests(text: &str) -> CTests {
                     text.push(c);
                 }
                 let text = text.split("//").next().unwrap_or("").split("/*").next().unwrap_or("");
-                let words: Vec<&str> = text.split_whitespace().collect();
-                off = match words[..] {
-                    [word, ..] if off > 0 && word.starts_with("if") => off + 1,
-                    ["endif", ..] if off > 0 => off - 1,
-                    [word, ..] if off == 1 && word.starts_with("el") => 0,
-                    ["if", "0"] => 1,
-                    _ => off,
+                let (word, condition) = text.trim().split_at(text.trim().find(|c: char| !c.is_alphabetic()).unwrap_or(text.trim().len()));
+                let part = |done: bool| match condition.trim().trim_matches(['(', ')']).trim() {
+                    "0" | "false" if word.ends_with("if") => (false, done),
+                    "1" | "true" if word.ends_with("if") => (!done, true),
+                    _ => (!done, done),
                 };
+                match word {
+                    "if" | "ifdef" | "ifndef" => ifs.push(part(false)),
+                    "endif" => drop(ifs.pop()),
+                    _ if word.starts_with("el") => {
+                        if let Some(last) = ifs.last_mut() {
+                            *last = part(last.1);
+                        }
+                    }
+                    _ => {}
+                }
             }
             '"' if head.ends_with('R') => {
                 let mark: String = std::iter::from_fn(|| chars.next_if(|c| *c != '(')).collect();
@@ -1088,6 +1097,8 @@ mod tests {
         assert_eq!(statement_end("vector<int> v = {\n  1,\n  2};\nf(v);\n", 1), 3);
         let off = "#if 0\nvoid test_old() { it's }\n#if X\n#endif\nvoid test_old2() {}\n#else\nvoid test_new() {}\n#endif\n#if 1\nvoid test_on() {}\n#endif\n#  if 0 // later\nvoid test_off() {}\n#endif\nvoid test_after() {}\n";
         assert_eq!(c_tests(off).names, ["test_new", "test_on", "test_after"]);
+        let parts = "#if 0\nvoid test_a() {}\n#elif 0\nvoid test_b() {}\n#elif X\nvoid test_c() {}\n#else\nvoid test_d() {}\n#endif\n#if (1)\nvoid test_e() {}\n#elif X\nvoid test_f() {}\n#else\nvoid test_g() {}\n#endif\n#ifdef X\n#if 0\n#else\nvoid test_h() {}\n#endif\n#else\nvoid test_i() {}\n#endif\n#else\n#endif\n#if 10\nvoid test_j() {}\n#endif\n";
+        assert_eq!(c_tests(parts).names, ["test_c", "test_d", "test_e", "test_h", "test_i", "test_j"]);
         let long: String = (1..=50).map(|i| format!("    x({i})\n")).collect();
         let shown = |at| code_of(&long, (1, 50), at);
         assert!(shown(Some(40)).starts_with("…\nx(27)\n") && shown(Some(40)).ends_with("x(40)"), "{}", shown(Some(40)));
