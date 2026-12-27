@@ -4,7 +4,7 @@ use crate::{
     keymap::{self, Binding, Change, Command, Shortcut},
     look::look,
     paint::*,
-    settings_screen::notice,
+    settings_screen::notice_save,
     workspace::*,
 };
 use editor_core::Document;
@@ -210,7 +210,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn change_shortcut(&mut self, change: Change, cx: &mut Context<Self>) {
+    pub fn change_shortcut(&mut self, change: Change, cx: &mut Context<Self>) {
         let file = std::fs::canonicalize(keymap::user_file()).unwrap_or(keymap::user_file());
         let open = self.tabs.iter().position(|tab| tab.path.as_ref() == Some(&file));
         let unsaved = open.is_some_and(|index| self.tabs[index].document.is_modified() || self.tabs[index].saving.is_some());
@@ -233,8 +233,11 @@ impl Workspace {
         let synced = self.is_synced();
         let saving = cx.background_spawn(async move {
             let saved = keymap::save_change(&change);
-            if synced && saved.is_ok() {
-                notice();
+            if let Ok((before, text, _)) = &saved
+                && synced
+            {
+                let path = keymap::user_file();
+                notice_save(&std::fs::canonicalize(&path).unwrap_or(path), before, text);
             }
             saved
         });
@@ -243,7 +246,7 @@ impl Workspace {
             this.update(cx, |this, cx| {
                 this.changing_shortcut = false;
                 let problem = match result {
-                    Ok((text, stamp)) => {
+                    Ok((_, text, stamp)) => {
                         // If you started editing the file meanwhile, saving it will ask what to keep.
                         let open = this.tabs.iter().position(|tab| tab.path.as_ref() == Some(&file));
                         if let Some(index) = open.filter(|index| !this.tabs[*index].document.is_modified()) {

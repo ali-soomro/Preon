@@ -126,7 +126,7 @@ fn engine() -> Sync {
 
 /// Writes down when you changed a setting, also while a sync is running. With a mistake in a file,
 /// it waits until that's fixed.
-pub(crate) fn notice() {
+fn notice() {
     let _ = engine().notice(&mut SettingsFolder);
 }
 

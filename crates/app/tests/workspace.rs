@@ -631,6 +631,32 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     assert_eq!(font_size(), 25);
     cx.simulate_keystrokes("cmd-w");
 
+    // And a shortcut that you remove and add again on its screen.
+    let f9 = |other: &Other| other.0.get("keys/mac//f9").cloned().unwrap_or_default();
+    let set = |w: &Entity<Workspace>, cx: &mut VisualTestContext, change| {
+        w.update(cx, |w, cx| w.change_shortcut(change, cx));
+        cx.run_until_parked();
+    };
+    let save = Command::named("file.save").unwrap();
+    set(&w, cx, keymap::Change::Set { command: save, old: None, keys: "f9".into() });
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the sync of a shortcut", &w, cx, |w| !w.is_syncing());
+    other.run(&remote, &mut values, &|| true).unwrap();
+    assert_eq!(f9(&values), json!("file.save"));
+    values.0.remove("keys/mac//f9");
+    other.run(&remote, &mut values, &|| true).unwrap();
+    let good = fs::read_to_string(config().join("settings.json")).unwrap();
+    fs::write(config().join("settings.json"), "{ oops").unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    let mine = keymap::shortcuts().into_iter().find(|shortcut| shortcut.keys == "f9").unwrap();
+    set(&w, cx, keymap::Change::Remove(mine));
+    set(&w, cx, keymap::Change::Set { command: save, old: None, keys: "f9".into() });
+    fs::write(config().join("settings.json"), good).unwrap();
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the sync of a shortcut that's back", &w, cx, |w| !w.is_syncing());
+    other.run(&remote, &mut values, &|| true).unwrap();
+    assert_eq!(f9(&values), json!("file.save"));
+
     // The same on the settings screen, where changes can be faster than reading the files.
     let screen = |w: &Entity<Workspace>, cx: &mut VisualTestContext, sizes: &[i64]| w.update(cx, |w, cx| for size in sizes { w.set_shared_setting("font_size", json!(size), cx).unwrap(); });
     std::thread::sleep(Duration::from_millis(20));
