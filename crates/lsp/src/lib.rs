@@ -53,6 +53,15 @@ pub struct Completion {
     pub extra: Vec<TextEdit>,
 }
 
+impl Completion {
+    /// Whether it's the same one in a later answer. The places can have moved since. Two with the
+    /// same name can import different things.
+    pub fn is_like(&self, other: &Completion) -> bool {
+        let texts = |item: &Completion| item.extra.iter().map(|edit| edit.text.clone()).collect::<Vec<_>>();
+        self.label == other.label && self.detail == other.detail && self.text == other.text && texts(self) == texts(other)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Location {
     pub path: PathBuf,
