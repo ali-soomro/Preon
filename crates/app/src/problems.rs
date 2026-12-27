@@ -103,7 +103,7 @@ const CLANGD: &str = "CompileFlags:\n  Add: [-std=c++20]\nDiagnostics:\n  Unused
 /// Tests used to be in the same file as the answer, below this.
 const OLD_TESTS: &str = "# ---- Tests ----";
 
-static OLD_SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\bnamespace\s+)test\b|((?:^|[^\w:])(?:::)?)test(::)").unwrap());
+static OLD_SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\bnamespace\s+(?:\w+\s*=\s*(?:::\s*)?)?)test\b|((?:^|[^\w:])(?:::)?)test(::)").unwrap());
 
 /// The same as in build.py (FNV-1a).
 fn fingerprint(text: &str) -> String {
@@ -852,8 +852,8 @@ mod tests {
         // Your C++ tests follow the helpers to their new namespace.
         let (old, tests) = ("namespace test {\nint two();\n}\n\nvoid test_a() {}", "namespace preon_test {\nint two();\n}\n\nvoid test_a() {}\n");
         let version = Version { language: Language::Cpp, file: "sum.cpp".into(), start: "", tests, earlier: vec![], earlier_tests: vec![fingerprint(old)] };
-        let own = "\n\nnamespace test { int three(); }\nusing test::two;\nvoid test_mine() { assert(test::two() + ::test::two(my::test::x) == a_test::y); }\nstruct test {};\n";
-        let new = "\n\nnamespace preon_test { int three(); }\nusing preon_test::two;\nvoid test_mine() { assert(preon_test::two() + ::preon_test::two(my::test::x) == a_test::y); }\nstruct test {};\n";
+        let own = "\n\nnamespace test { int three(); }\nusing test::two;\nnamespace helpers = test;\nnamespace h2=::test ;\nusing namespace test;\nint test = 1, x = test;\nvoid test_mine() { assert(test::two() + ::test::two(my::test::x) == a_test::y); }\nstruct test {};\n";
+        let new = "\n\nnamespace preon_test { int three(); }\nusing preon_test::two;\nnamespace helpers = preon_test;\nnamespace h2=::preon_test ;\nusing namespace preon_test;\nint test = 1, x = test;\nvoid test_mine() { assert(preon_test::two() + ::preon_test::two(my::test::x) == a_test::y); }\nstruct test {};\n";
         assert_eq!(version.renewed_tests(&format!("{old}{own}")), format!("{}{new}", tests.trim_end()));
         assert_eq!(version.renewed_tests(&format!("{tests}{own}")), format!("{tests}{own}"));
     }
