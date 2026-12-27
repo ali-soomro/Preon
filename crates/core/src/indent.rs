@@ -16,6 +16,8 @@ const MAX_LINES: usize = 5000;
 const MAX_BYTES: usize = 2_000_000;
 /// More cursors than this don't get brackets lined up.
 const MAX_CURSORS: usize = 100;
+/// More strings inside each other than this aren't followed to the next line.
+const MAX_AROUND: usize = 3;
 
 fn leading(line: &str) -> &str {
     &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
@@ -34,6 +36,9 @@ enum Within {
     /// An ordinary string that a backslash continues in the next line, and whether it's one of
     /// Python's with { } for values.
     Continued(char, bool),
+    /// A value in one of Python's strings with { }, which can go on in the next line: the quotes
+    /// around it, each with how many brackets are open inside. The number of those comes last.
+    Value([(char, i32); MAX_AROUND], usize),
     /// C++'s R"name( )name", with the name and its length. It has 16 characters at most.
     Raw([u8; 16], usize),
 }
@@ -62,6 +67,11 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
     let (mut has_values, mut around) = (false, Vec::<(char, i32)>::new());
     if let Within::Continued(q, values) = *within {
         (quote, has_values, *within) = (Some(q), values, Within::Code);
+    }
+    let goes_on = matches!(within, Within::Value(..));
+    if let Within::Value(strings, count) = *within {
+        around.extend(&strings[..count]);
+        *within = Within::Code;
     }
     if *within == Within::LineComment {
         if !line.ends_with('\\') {
@@ -102,7 +112,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
                 }
                 continue;
             }
-            Within::Code | Within::Continued(..) | Within::LineComment => {}
+            Within::Code | Within::Continued(..) | Within::Value(..) | Within::LineComment => {}
         }
         // As in 1'000'000 and 0xFF'FF.
         let separator = c == '\'' && quote.is_none() && language == Indent::Braces && number == Some(true);
@@ -173,6 +183,14 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
     found.in_string = quote.is_some() || !around.is_empty();
     if let Some(q) = quote.filter(|_| continued) {
         *within = Within::Continued(q, has_values);
+    }
+    // Only if it looks like more is to come. Otherwise the string just isn't finished yet, and
+    // the lines below have nothing to do with it.
+    let more = quote.is_none() && *within == Within::Code && around.last().is_some_and(|(_, open)| goes_on || *open > 0 || found.last == Some('{'));
+    if more && around.len() <= MAX_AROUND {
+        let mut strings = [(' ', 0); MAX_AROUND];
+        strings[..around.len()].copy_from_slice(&around);
+        *within = Within::Value(strings, around.len());
     }
     found
 }

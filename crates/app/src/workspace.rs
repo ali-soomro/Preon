@@ -790,10 +790,10 @@ impl Workspace {
                         this.add_tab(Some(path), document, disk);
                         this.active
                     });
-                    if let Then::Apply(.., asked) = &then {
+                    if let Then::Apply(..) = then {
                         // Stay where you were. And edits made since make the changes out of date.
                         this.active = this.index_of(before).unwrap_or(this.active);
-                        if this.tabs[index].document.version() != 0 || disk.is_some_and(|disk| disk.changed_after(*asked)) {
+                        if this.tabs[index].document.version() != 0 {
                             this.message = format!("{} changed meanwhile, so it wasn't renamed there", this.tabs[index].name());
                             return cx.notify();
                         }
@@ -823,7 +823,7 @@ impl Workspace {
                 }
                 self.tab_mut().reveal = true;
             }
-            Then::Apply(edits, name, _) => {
+            Then::Apply(edits, name, asked) => {
                 // The file may have changed since the language server read it.
                 let document = &self.tabs[index].document;
                 let python = self.tabs[index].path.as_ref().is_some_and(|path| path.extension().is_some_and(|it| it == "py" || it == "pyi"));
@@ -836,7 +836,8 @@ impl Workspace {
                     // separate accent.
                     found == range && (text == name || python && normal(&text) == normal(&name))
                 };
-                if edits.iter().all(there) {
+                let changed = self.tabs[index].disk.is_some_and(|disk| disk.changed_after(asked));
+                if !changed && edits.iter().all(there) {
                     self.apply(index, edits);
                 } else {
                     self.message = format!("{} changed meanwhile, so it wasn't renamed there", self.tabs[index].name());
@@ -2594,16 +2595,18 @@ mod tests {
     fn a_rename_never_touches_text_that_changed(cx: &mut TestAppContext) {
         let folder = std::env::temp_dir().join(format!("editor-rename-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let files = ["a.h", "b.h", "c.h", "d.h"].map(|name| folder.canonicalize().unwrap().join(name));
+        let files = ["a.h", "b.h", "c.h", "d.h", "e.h"].map(|name| folder.canonicalize().unwrap().join(name));
         std::fs::write(&files[0], "int data;\n").unwrap();
         std::fs::write(&files[1], "int f;\n").unwrap();
         std::fs::write(&files[2], "int ff;\n").unwrap();
-        // The last one changes after you asked, and could mean another f now.
+        // The last two change after you asked, and could mean another f now. One is open already.
         let asked = SystemTime::now();
         std::thread::sleep(Duration::from_millis(5));
-        std::fs::write(&files[3], "int f;\n").unwrap();
+        for file in &files[3..] { std::fs::write(file, "int f;\n").unwrap(); }
         let (workspace, cx) = with(cx, "f();");
         cx.executor().allow_parking();
+        workspace.update_in(cx, |w, window, cx| w.open(files[4].clone(), window, cx));
+        cx.run_until_parked();
         workspace.update_in(cx, |w, window, cx| {
             let edit = json!([{ "range": { "start": { "line": 0, "character": 4 }, "end": { "line": 0, "character": 5 } }, "newText": "g" }]);
             let changes: serde_json::Map<_, _> = files.iter().map(|file| (format!("file://{}", file.display()), edit.clone())).collect();
@@ -2612,7 +2615,7 @@ mod tests {
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| {
             let texts: Vec<_> = files.iter().map(|file| w.tabs.iter().find(|tab| tab.path.as_ref() == Some(file)).unwrap().text()).collect();
-            assert_eq!(texts, ["int data;\n", "int g;\n", "int ff;\n", "int f;\n"]);
+            assert_eq!(texts, ["int data;\n", "int g;\n", "int ff;\n", "int f;\n", "int f;\n"]);
             assert!(w.message().contains(".h changed meanwhile"), "{}", w.message());
         });
         // Two ways to write é, which are one name in Python. The last é is part of another.
