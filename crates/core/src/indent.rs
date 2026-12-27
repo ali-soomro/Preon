@@ -29,8 +29,8 @@ fn leading(line: &str) -> &str {
 #[derive(Clone, Copy, PartialEq)]
 enum Within {
     Code,
-    /// Python's triple quotes.
-    Quotes(char, Around),
+    /// Python's triple quotes, and whether it's one with { } for values.
+    Quotes(char, bool, Around),
     /// /* */
     Comment,
     /// A // comment that a backslash continues in the next line.
@@ -44,17 +44,19 @@ enum Within {
     Raw([u8; 16], usize),
 }
 
-/// The strings with { } around a value: the quotes of each, and how many brackets are open in its
-/// value, or `STYLE`. The number of them comes last.
-type Around = ([(char, i32); MAX_AROUND], usize);
+/// A string with { } around a value: its quote and whether that's a triple one, and how many
+/// brackets are open in the value, or `STYLE`.
+type Outer = ((char, bool), i32);
+/// The strings around a value, from the outside in. The number of them comes last.
+type Around = ([Outer; MAX_AROUND], usize);
 /// It has got to how the value should look, as in {x:.2f}, which is text again.
 const STYLE: i32 = -1;
-const NOTHING: Around = ([(' ', 0); MAX_AROUND], 0);
+const NOTHING: Around = ([((' ', false), 0); MAX_AROUND], 0);
 
 impl Within {
     fn around(&mut self) -> Option<&mut Around> {
         match self {
-            Within::Quotes(_, around) | Within::Continued(.., around) | Within::Value(around) => Some(around),
+            Within::Quotes(.., around) | Within::Continued(.., around) | Within::Value(around) => Some(around),
             _ => None,
         }
     }
@@ -72,8 +74,10 @@ struct Line {
     closed: i32,
     /// The last character that isn't a space or in a comment.
     last: Option<char>,
-    /// Whether it ends in the middle of an ordinary string.
+    /// Whether it ends in the middle of an ordinary string, also in a value that's part of one.
     in_string: bool,
+    /// Whether it ends in such a value, which is code.
+    in_value: bool,
     /// Whether a value in a string that goes on from the lines above ends in it.
     ends_value: bool,
     /// Whether it ends in a comment that goes on to the end of the line.
@@ -82,13 +86,13 @@ struct Line {
 
 /// Reads a line that starts `within` something, which becomes what it ends in.
 fn read(line: &str, language: Indent, within: &mut Within) -> Line {
-    let mut found = Line { open: 0, closed: 0, last: None, in_string: false, ends_value: false, in_comment: false };
+    let mut found = Line { open: 0, closed: 0, last: None, in_string: false, in_value: false, ends_value: false, in_comment: false };
     let (mut quote, mut next, mut before) = (None, 0, ' ');
     // Whether the word that's being read is a number, such as 0xFF.
     let mut number: Option<bool> = None;
     // Whether the string it's in, or was in last, can have values in { }. And the strings around
-    // the value that's being read: their quotes, and how many brackets are open in the value.
-    let (mut has_values, mut around) = (false, Vec::<(char, i32)>::new());
+    // the value that's being read.
+    let (mut has_values, mut around) = (false, Vec::<Outer>::new());
     if let Some((strings, count)) = within.around() {
         around.extend(&strings[..*count]);
     }
@@ -126,11 +130,28 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
         let previous = std::mem::replace(&mut before, c);
         next = at + c.len_utf8();
         match *within {
-            Within::Quotes(q, _) => {
-                if c == '\\' {
-                    next += rest.chars().nth(1).map_or(0, char::len_utf8);
-                } else if c == q && rest[1..].starts_with([q; 2].iter().collect::<String>().as_str()) {
-                    (*within, next, found.last) = (Within::Code, at + 3, Some(q));
+            Within::Quotes(q, values, _) => {
+                let style = around.last().is_some_and(|(_, open)| *open == STYLE);
+                match c {
+                    // A backslash can't stop a value from starting.
+                    '\\' if values && rest[1..].starts_with('{') => {}
+                    '\\' => next += rest.chars().nth(1).map_or(0, char::len_utf8),
+                    _ if c == q && rest[1..].starts_with([q; 2].iter().collect::<String>().as_str()) => {
+                        (*within, next, found.last) = (Within::Code, at + 3, Some(q));
+                        if values && style {
+                            around.pop();
+                        }
+                    }
+                    '}' if values && style => {
+                        around.pop();
+                        found.ends_value |= around.len() < above;
+                    }
+                    '{' if values && rest.starts_with("{{") => next += 1,
+                    '{' if values => {
+                        around.push(((q, true), 0));
+                        *within = Within::Code;
+                    }
+                    _ => {}
                 }
                 continue;
             }
@@ -158,7 +179,6 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
         }
         match (quote, c) {
             _ if separator => {}
-            // A backslash can't stop a value from starting.
             (Some(_), '\\') if has_values && rest[1..].starts_with('{') => {}
             (Some(_), '\\') => {
                 if rest.len() == 1 {
@@ -170,7 +190,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
             (Some(q), c) if c == q => {
                 quote = None;
                 // Not finished, but this ends it anyway.
-                if around.last().is_some_and(|(_, open)| *open == STYLE) {
+                if has_values && around.last().is_some_and(|(_, open)| *open == STYLE) {
                     around.pop();
                 }
             }
@@ -180,7 +200,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
             }
             (Some(_), '{') if has_values && rest.starts_with("{{") => next += 1,
             (Some(q), '{') if has_values => {
-                around.push((q, 0));
+                around.push(((q, false), 0));
                 quote = None;
             }
             (Some(_), _) => {}
@@ -190,20 +210,26 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
             }
             (None, '"' | '\'') => {
                 if language == Indent::Python && rest[1..].starts_with([c; 2].iter().collect::<String>().as_str()) {
-                    (*within, next) = (Within::Quotes(c, NOTHING), at + 3);
+                    (*within, next) = (Within::Quotes(c, can_have_values(&line[..at]), NOTHING), at + 3);
                 } else {
                     quote = Some(c);
                     has_values = language == Indent::Python && can_have_values(&line[..at]);
                 }
             }
-            (None, '}') if around.last().is_some_and(|(_, open)| *open == 0) => {
-                (quote, has_values) = (around.pop().map(|(q, _)| q), true);
-                found.ends_value |= around.len() < above;
-            }
-            (None, ':') if around.last().is_some_and(|(_, open)| *open == 0) => {
-                (quote, has_values) = (around.last().map(|(q, _)| *q), true);
-                around.last_mut().unwrap().1 = STYLE;
-                found.ends_value |= around.len() <= above;
+            (None, '}' | ':') if around.last().is_some_and(|(_, open)| *open == 0) => {
+                // Back in the string.
+                let ((q, triple), _) = around.pop().unwrap();
+                if c == ':' {
+                    around.push(((q, triple), STYLE));
+                    found.ends_value |= around.len() <= above;
+                } else {
+                    found.ends_value |= around.len() < above;
+                }
+                if triple {
+                    *within = Within::Quotes(q, true, NOTHING);
+                    continue;
+                }
+                (quote, has_values) = (Some(q), true);
             }
             (None, '(' | '[' | '{' | ')' | ']' | '}') if !around.is_empty() => {
                 around.last_mut().unwrap().1 += if matches!(c, '(' | '[' | '{') { 1 } else { -1 };
@@ -235,6 +261,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
         }
     }
     found.in_string = quote.is_some() || !around.is_empty();
+    found.in_value = quote.is_none() && !around.is_empty() && *within == Within::Code;
     if let Some(q) = quote.filter(|_| continued) {
         *within = Within::Continued(q, has_values, escaped, NOTHING);
     }
@@ -292,11 +319,14 @@ impl Document {
             let before = now;
             read(&self.line_text(line), language, &mut now);
             if now.in_value() && !before.in_value() && !self.is_finished(line + 1, now) {
-                match (now, now.around()) {
-                    (Within::Value(_), _) => now = Within::Code,
-                    (_, Some(around)) => *around = NOTHING,
-                    _ => {}
-                }
+                let outer = now.around().map(|(strings, _)| strings[0]);
+                now = match (now, outer) {
+                    // Triple quotes go on anyway.
+                    (_, Some(((q, true), _))) => Within::Quotes(q, true, NOTHING),
+                    (Within::Quotes(q, values, _), _) => Within::Quotes(q, values, NOTHING),
+                    (Within::Continued(q, values, escaped, _), _) => Within::Continued(q, values, escaped, NOTHING),
+                    _ => Within::Code,
+                };
             }
         }
         Some((top, found))
@@ -305,14 +335,17 @@ impl Document {
     /// Whether a value that goes on from this line in a string has an end. If not, the string just
     /// isn't finished yet, and the lines below have nothing to do with it.
     fn is_finished(&self, line: usize, mut within: Within) -> bool {
-        for line in line..self.line_count().min(line + MAX_VALUE_LINES) {
+        let end = self.line_count().min(line + MAX_VALUE_LINES);
+        for line in line..end {
             let read = read(&self.line_text(line), Indent::Python, &mut within);
             // The string itself may not be finished yet.
             if read.ends_value || !within.in_value() {
                 return read.ends_value || !read.in_string || within != Within::Code;
             }
         }
-        false
+        // In triple quotes, it can still get one if there's nothing else after it.
+        let triple = within.around().is_some_and(|(strings, _)| strings[0].0.1);
+        triple && end == self.line_count() && matches!(within, Within::Value(_))
     }
 
     /// Whether something typed here is part of a string or a comment, also if that isn't closed
@@ -322,7 +355,7 @@ impl Document {
         let Some((_, found)) = self.withins(line, line, language) else { return false };
         let mut within = found[found.len() - 1];
         let read = read(&self.slice(self.line_start(line)..at), language, &mut within);
-        read.in_string || read.in_comment || within != Within::Code
+        read.in_comment || !read.in_value && (read.in_string || within != Within::Code)
     }
 
     /// Starts a new line with the indentation that the code asks for. `unit` is one step.
