@@ -31,8 +31,9 @@ enum Within {
     Comment,
     /// A // comment that a backslash continues in the next line.
     LineComment,
-    /// An ordinary string that a backslash continues in the next line.
-    Continued(char),
+    /// An ordinary string that a backslash continues in the next line, and whether it's one of
+    /// Python's with { } for values.
+    Continued(char, bool),
     /// C++'s R"name( )name", with the name and its length. It has 16 characters at most.
     Raw([u8; 16], usize),
 }
@@ -56,8 +57,11 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
     let (mut quote, mut next, mut before) = (None, 0, ' ');
     // Whether the word that's being read is a number, such as 0xFF.
     let mut number: Option<bool> = None;
-    if let Within::Continued(q) = *within {
-        (quote, *within) = (Some(q), Within::Code);
+    // Whether the string it's in, or was in last, can have values in { }. And the strings around
+    // the value that's being read: their quotes, and how many brackets are open in the value.
+    let (mut has_values, mut around) = (false, Vec::<(char, i32)>::new());
+    if let Within::Continued(q, values) = *within {
+        (quote, has_values, *within) = (Some(q), values, Within::Code);
     }
     if *within == Within::LineComment {
         if !line.ends_with('\\') {
@@ -98,7 +102,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
                 }
                 continue;
             }
-            Within::Code | Within::Continued(_) | Within::LineComment => {}
+            Within::Code | Within::Continued(..) | Within::LineComment => {}
         }
         // As in 1'000'000 and 0xFF'FF.
         let separator = c == '\'' && quote.is_none() && language == Indent::Braces && number == Some(true);
@@ -108,11 +112,18 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
         }
         match (quote, c) {
             _ if separator => {}
+            // A backslash can't stop a value from starting.
+            (Some(_), '\\') if has_values && rest[1..].starts_with('{') => {}
             (Some(_), '\\') => {
                 continued = rest.len() == 1;
                 next += rest.chars().nth(1).map_or(0, char::len_utf8);
             }
             (Some(q), c) if c == q => quote = None,
+            (Some(_), '{') if has_values && rest.starts_with("{{") => next += 1,
+            (Some(q), '{') if has_values => {
+                around.push((q, 0));
+                quote = None;
+            }
             (Some(_), _) => {}
             (None, '"') if language == Indent::Braces && previous == 'R' && raw_name(&rest[1..]).is_some() => {
                 let (name, length) = raw_name(&rest[1..]).unwrap();
@@ -123,9 +134,17 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
                     (*within, next) = (Within::Quotes(c), at + 3);
                 } else {
                     quote = Some(c);
+                    has_values = language == Indent::Python && can_have_values(&line[..at]);
                 }
             }
-            (None, '#') if language == Indent::Python => {
+            // The end of a value, or the start of how it should look, as in {x:#x}.
+            (None, '}' | ':') if around.last().is_some_and(|(_, open)| *open == 0) => {
+                (quote, has_values) = (around.pop().map(|(q, _)| q), true);
+            }
+            (None, '(' | '[' | '{' | ')' | ']' | '}') if !around.is_empty() => {
+                around.last_mut().unwrap().1 += if matches!(c, '(' | '[' | '{') { 1 } else { -1 };
+            }
+            (None, '#') if language == Indent::Python && around.is_empty() => {
                 found.in_comment = true;
                 break;
             }
@@ -151,11 +170,17 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
             found.last = Some(c);
         }
     }
-    found.in_string = quote.is_some();
+    found.in_string = quote.is_some() || !around.is_empty();
     if let Some(q) = quote.filter(|_| continued) {
-        *within = Within::Continued(q);
+        *within = Within::Continued(q, has_values);
     }
     found
+}
+
+/// Whether what's before a quote makes it a string with values, as in f"{x}".
+fn can_have_values(before: &str) -> bool {
+    let prefix = &before[before.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_').len()..];
+    prefix.len() <= 2 && prefix.contains(['f', 'F', 't', 'T']) && prefix.chars().all(|c| "rRfFtT".contains(c))
 }
 
 /// The name in R"name(, from just after the quote.

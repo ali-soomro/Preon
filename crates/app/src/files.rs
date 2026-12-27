@@ -23,6 +23,10 @@ impl Stamp {
         Stamp { modified: metadata.modified().ok(), length: metadata.len(), inode: metadata.ino() }
     }
 
+    pub fn changed_after(self, time: SystemTime) -> bool {
+        self.modified.is_none_or(|modified| modified > time)
+    }
+
     pub fn to_json(self) -> Value {
         let since = self.modified.and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok());
         json!({ "modified": since.map(|time| [time.as_secs(), time.subsec_nanos() as u64]), "length": self.length, "inode": self.inode })

@@ -25,7 +25,7 @@ use gpui::{
 use std::{
     collections::HashMap,
     sync::{Arc, LazyLock, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime},
     ops::Range,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -184,7 +184,8 @@ enum Ask {
     Hover,
     Definition,
     /// Holds the name it had.
-    Rename(String),
+    /// The old name, and when you asked.
+    Rename(String, SystemTime),
     Format,
 }
 
@@ -280,7 +281,8 @@ pub(crate) enum Then {
     /// To a place in the file, and then perhaps a little further.
     GoTo(Position, Option<Motion>),
     /// Changes that replace this name everywhere they're made.
-    Apply(Vec<TextEdit>, String),
+    /// Changes that replace this name, asked for at this time.
+    Apply(Vec<TextEdit>, String, SystemTime),
 }
 
 impl Workspace {
@@ -788,10 +790,10 @@ impl Workspace {
                         this.add_tab(Some(path), document, disk);
                         this.active
                     });
-                    if let Then::Apply(..) = then {
+                    if let Then::Apply(.., asked) = &then {
                         // Stay where you were. And edits made since make the changes out of date.
                         this.active = this.index_of(before).unwrap_or(this.active);
-                        if this.tabs[index].document.version() != 0 {
+                        if this.tabs[index].document.version() != 0 || disk.is_some_and(|disk| disk.changed_after(*asked)) {
                             this.message = format!("{} changed meanwhile, so it wasn't renamed there", this.tabs[index].name());
                             return cx.notify();
                         }
@@ -821,7 +823,7 @@ impl Workspace {
                 }
                 self.tab_mut().reveal = true;
             }
-            Then::Apply(edits, name) => {
+            Then::Apply(edits, name, _) => {
                 // The file may have changed since the language server read it.
                 let document = &self.tabs[index].document;
                 let python = self.tabs[index].path.as_ref().is_some_and(|path| path.extension().is_some_and(|it| it == "py" || it == "pyi"));
@@ -1237,7 +1239,7 @@ impl Workspace {
                 if !name.is_empty() {
                     let document = &self.tab().document;
                     let old = document.slice(name_at(document, document.offset(position)));
-                    self.ask_with(Ask::Rename(old), |client, path, _| client.rename(path, position, &name));
+                    self.ask_with(Ask::Rename(old, SystemTime::now()), |client, path, _| client.rename(path, position, &name));
                 }
             }
             command => {
@@ -1807,7 +1809,7 @@ impl Workspace {
             Event::Response { id, result } => {
                 let Some(pending) = self.pending.remove(&(generation, id)) else { return };
                 if pending.edits != self.edits || pending.tab != self.tab().id {
-                    if matches!(pending.ask, Ask::Rename(_) | Ask::Format) {
+                    if matches!(pending.ask, Ask::Rename(..) | Ask::Format) {
                         self.message = "Cancelled, because something changed while waiting".into();
                     }
                     return;
@@ -1867,7 +1869,7 @@ impl Workspace {
             Ask::Format => {
                 self.apply(self.active, lsp::text_edits(&value));
             }
-            Ask::Rename(name) => {
+            Ask::Rename(name, asked) => {
                 let Some(files) = lsp::workspace_edit(&value).filter(|files| !files.is_empty()) else {
                     self.message = "That can't be renamed".into();
                     return;
@@ -1881,7 +1883,7 @@ impl Workspace {
                     count => format!("Renamed in {count} files. Remember to save them all."),
                 };
                 for (path, edits) in files {
-                    self.open_then(path, Then::Apply(edits, name.clone()), window, cx);
+                    self.open_then(path, Then::Apply(edits, name.clone(), asked), window, cx);
                 }
             }
         }
@@ -2592,21 +2594,25 @@ mod tests {
     fn a_rename_never_touches_text_that_changed(cx: &mut TestAppContext) {
         let folder = std::env::temp_dir().join(format!("editor-rename-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let files = ["a.h", "b.h", "c.h"].map(|name| folder.canonicalize().unwrap().join(name));
+        let files = ["a.h", "b.h", "c.h", "d.h"].map(|name| folder.canonicalize().unwrap().join(name));
         std::fs::write(&files[0], "int data;\n").unwrap();
         std::fs::write(&files[1], "int f;\n").unwrap();
         std::fs::write(&files[2], "int ff;\n").unwrap();
+        // The last one changes after you asked, and could mean another f now.
+        let asked = SystemTime::now();
+        std::thread::sleep(Duration::from_millis(5));
+        std::fs::write(&files[3], "int f;\n").unwrap();
         let (workspace, cx) = with(cx, "f();");
         cx.executor().allow_parking();
         workspace.update_in(cx, |w, window, cx| {
             let edit = json!([{ "range": { "start": { "line": 0, "character": 4 }, "end": { "line": 0, "character": 5 } }, "newText": "g" }]);
             let changes: serde_json::Map<_, _> = files.iter().map(|file| (format!("file://{}", file.display()), edit.clone())).collect();
-            w.answered(Ask::Rename("f".into()), json!({ "changes": changes }), window, cx);
+            w.answered(Ask::Rename("f".into(), asked), json!({ "changes": changes }), window, cx);
         });
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| {
             let texts: Vec<_> = files.iter().map(|file| w.tabs.iter().find(|tab| tab.path.as_ref() == Some(file)).unwrap().text()).collect();
-            assert_eq!(texts, ["int data;\n", "int g;\n", "int ff;\n"]);
+            assert_eq!(texts, ["int data;\n", "int g;\n", "int ff;\n", "int f;\n"]);
             assert!(w.message().contains(".h changed meanwhile"), "{}", w.message());
         });
         // Two ways to write é, which are one name in Python. The last é is part of another.
@@ -2622,7 +2628,7 @@ mod tests {
                 w.tab_mut().document = Document::new(text);
                 w.tab_mut().path = Some(files[0].with_extension("py"));
                 let edits = lsp::text_edits(&json!([part(0, second - 3), part(second, end)]));
-                w.opened(w.active, Then::Apply(edits, name.into()), cx);
+                w.opened(w.active, Then::Apply(edits, name.into(), SystemTime::now()), cx);
                 assert_eq!(w.text(), after.unwrap_or(text), "{name:?}");
                 assert_eq!(name_at(&Document::new(text), text.chars().next().unwrap().len_utf8()), 0..second - 3);
                 let _ = window;
@@ -2705,7 +2711,7 @@ mod tests {
         workspace.update_in(cx, |w, window, cx| {
             let key: ServerKey = ("C++", PathBuf::from("/"));
             w.servers.insert(key.clone(), Server { generation: 9, client: None });
-            let pending = Pending { ask: Ask::Rename("foo".into()), tab: w.tab().id, edits: w.edits, cursor: w.cursor() };
+            let pending = Pending { ask: Ask::Rename("foo".into(), SystemTime::now()), tab: w.tab().id, edits: w.edits, cursor: w.cursor() };
             w.pending.insert((9, 1), pending);
             w.remove_tab(w.tabs[0].id, cx);
             w.server_event(key, 9, Event::Response { id: 1, result: Ok(json!({})) }, window, cx);
