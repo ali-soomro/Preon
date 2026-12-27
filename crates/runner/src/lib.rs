@@ -643,7 +643,8 @@ impl Job {
             Ended::TimedOut => return Ok(Some((failed(name, self.too_slow(), started.elapsed(), output), None))),
             Ended::Exited(status) => status,
         };
-        let millis = started.elapsed().as_secs_f64() * 1000.;
+        let took = started.elapsed();
+        let millis = took.as_secs_f64() * 1000.;
         if let Some(problem) = problem {
             return Ok(Some((TestResult { millis, ..self.result(name, &problem, output) }, None)));
         }
@@ -666,7 +667,7 @@ impl Job {
             errors.truncate(errors.trim_end_matches(['=', '\n']).len());
             output = printed + &errors;
         }
-        Ok(Some((TestResult { place, ..failed(name, message, started.elapsed(), output) }, at)))
+        Ok(Some((TestResult { place, ..failed(name, message, took, output) }, at)))
     }
 
     /// The calls that led to a crash, with their files and lines, the last one first.
@@ -689,8 +690,8 @@ impl Job {
         if let Some(first) = found.first() {
             let mut command = self.command("/usr/bin/atos");
             command.args(["-i", "-fullPath", "-arch", &first[2], "-o"]).arg(program).args(found.iter().map(|found| &found[3]));
-            // Without it, the message still helps.
-            let _ = self.watch(&mut command, Some(self.tools.limit), |line, _| {
+            // It's quick, unless the computer is very busy. Without it, the message still helps.
+            let _ = self.watch(&mut command, Some(Duration::from_secs(30)), |line, _| {
                 lines.push(line);
                 true
             });
