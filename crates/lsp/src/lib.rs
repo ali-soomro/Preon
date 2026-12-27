@@ -50,6 +50,8 @@ pub struct Completion {
     /// What to insert. Without a range, it replaces the word before the cursor.
     pub text: String,
     pub range: Option<Range<Position>>,
+    /// Lines after the first one are indented already. Otherwise that's up to the editor.
+    pub as_is: bool,
     /// Changes elsewhere in the file, such as a new `#include`.
     pub extra: Vec<TextEdit>,
 }
@@ -159,7 +161,10 @@ impl Client {
                     "textDocument": {
                         "synchronization": { "didSave": true },
                         "publishDiagnostics": { "versionSupport": true },
-                        "completion": { "completionItem": { "snippetSupport": false } },
+                        "completion": {
+                            "completionItem": { "snippetSupport": false, "insertTextModeSupport": { "valueSet": [1, 2] } },
+                            "insertTextMode": 2
+                        },
                         "hover": { "contentFormat": ["plaintext", "markdown"] },
                         "definition": { "linkSupport": true },
                         "rename": {}, "formatting": {}
@@ -464,6 +469,7 @@ pub fn completions(value: &Value) -> Vec<Completion> {
                 filter: item["filterText"].as_str().unwrap_or(&label).to_string(),
                 sort: item["sortText"].as_str().unwrap_or(&label).to_string(),
                 range,
+                as_is: item["insertTextMode"] == 1,
                 extra: text_edits(&item["additionalTextEdits"])?,
                 text,
                 label,

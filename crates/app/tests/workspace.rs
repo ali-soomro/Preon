@@ -294,6 +294,18 @@ fn python_errors_completion_rename_and_format(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn python_completions_of_several_lines_are_indented(cx: &mut TestAppContext) {
+    let path = folder("method").join("cache.py");
+    fs::write(&path, "class LRUCache:\r\n").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    cx.simulate_keystrokes("cmd-down");
+    cx.simulate_input("    def __ini");
+    wait("completions", &w, cx, |w| w.completions().first().is_some_and(|c| c == "__init__"));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(text(&w, cx), "class LRUCache:\r\n    def __init__(self) -> None:\r\n        pass");
+}
+
+#[gpui::test]
 fn closing_during_a_save_waits_and_asks(cx: &mut TestAppContext) {
     let path = folder("closing").join("a.txt");
     fs::write(&path, "A").unwrap();

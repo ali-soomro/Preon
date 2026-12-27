@@ -388,7 +388,7 @@ impl Document {
     }
 
     /// How this line ends, or the one before if it's the last.
-    fn line_ending(&self, line: usize) -> &'static str {
+    pub fn line_ending(&self, line: usize) -> &'static str {
         let next = if line + 1 < self.line_count() { self.line_start(line + 1) } else { self.line_start(line) };
         if next >= 2 && self.text.byte(next - 2) == b'\r' { "\r\n" } else { "\n" }
     }

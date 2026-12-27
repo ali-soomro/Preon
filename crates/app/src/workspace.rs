@@ -2116,12 +2116,23 @@ impl Workspace {
         let typed = self.typed_word();
         let document = &mut self.tabs[self.active].document;
         let (start, after) = popup.replaces[index].unwrap_or((typed.start, 0));
-        let main = Edit { range: start.min(typed.end)..document.floor(typed.end + after), text: popup.items[index].text.clone() };
+        let start = start.min(typed.end);
+        // Servers write "\n", and leave the indentation of the lines after the first one to us.
+        let adapted = |text: &str, at: usize, indentation: &str| {
+            let ending = document.line_ending(document.line_of(at));
+            text.replace("\r\n", "\n").replace('\n', &format!("{ending}{indentation}"))
+        };
+        let before = document.slice(document.line_start(document.line_of(start))..start);
+        let indentation = &before[..before.len() - before.trim_start_matches([' ', '\t']).len()];
+        let item = &popup.items[index];
+        let text = adapted(&item.text, start, if item.as_is { "" } else { indentation });
+        let main = Edit { range: start..document.floor(typed.end + after), text };
         let mut edits: Vec<Edit> = popup.extra[index]
             .iter()
             .map(|(after, edit)| {
                 let base = if *after { typed.end } else { 0 };
-                Edit { range: base + edit.range.start..base + edit.range.end, text: edit.text.clone() }
+                let range = base + edit.range.start..base + edit.range.end;
+                Edit { text: adapted(&edit.text, range.start, ""), range }
             })
             .collect();
         // Text before it may change too, such as an import that's added, and then it moves.
@@ -2733,6 +2744,27 @@ mod tests {
                 w.run(&Run(Command::Newline), window, cx);
                 assert_eq!(w.pending.drain().count(), !moves as usize);
                 assert_eq!(w.message().starts_with("Cancelled"), moves, "{}", w.message());
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn completed_lines_fit_into_the_file(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "");
+        workspace.update_in(cx, |w, window, cx| {
+            let start = json!({ "line": 0, "character": 0 });
+            let extra = json!([{ "range": { "start": start, "end": start }, "newText": "import a\n" }]);
+            for (mode, ending, expected) in [(json!(null), "\n", "\n    f:\n      pass"), (json!(1), "\n", "\n    f:\n  pass"), (json!(null), "\r\n", "\r\n    f:\r\n      pass")] {
+                w.tab_mut().document = Document::new(&format!("x{ending}      "));
+                // Not what's after the cursor.
+                let at = w.tab().document.len() - 2;
+                w.tab_mut().document.set_selections(vec![Selection::cursor(at)]);
+                w.typed("f");
+                w.answered(Ask::Completion, json!([{ "label": "f", "insertText": "f:\n  pass", "insertTextMode": mode, "additionalTextEdits": extra }]), window, cx);
+                w.accept_completion();
+                assert_eq!(w.text(), format!("import a{ending}x{expected}  "));
+                w.typed("|");
+                assert!(w.text().ends_with("pass|  "), "{:?}", w.text());
             }
         });
     }
