@@ -788,10 +788,11 @@ impl Document {
         let needle = self.slice(last.clone());
         // Search a copy: simple, and only runs when the key is pressed.
         let text = self.text.to_string();
-        let taken = |start: usize| self.selections.iter().any(|s| s.range().start < start + needle.len() && start < s.range().end);
-        let after = text[last.end..].match_indices(&needle).map(|(i, _)| i + last.end);
-        let wrapped = text[..last.start].match_indices(&needle).map(|(i, _)| i);
-        let found = after.chain(wrapped).find(|start| !taken(*start));
+        // Between the selections, so it can't overlap one.
+        let ends = std::iter::once(0).chain(self.selections.iter().map(|s| s.range().end));
+        let before = ends.zip(self.selections.iter().map(|s| s.range().start)).map(|(end, start)| end..start);
+        let gaps = std::iter::once(last.end..text.len()).chain(before);
+        let found = gaps.into_iter().find_map(|gap| Some(gap.start + text[gap].find(&needle)?));
         if let Some(start) = found {
             let mut selections = self.selections.clone();
             selections.push(Selection { anchor: start, head: start + needle.len() });
