@@ -13,6 +13,7 @@ use std::{
     fmt, fs,
     io::Write,
     path::{Path, PathBuf},
+    sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -164,6 +165,9 @@ struct Journal {
     looked: u64,
 }
 
+/// Changes that aren't in a journal yet: its folder, the setting, and when.
+static NOTES: Mutex<Vec<(PathBuf, String, u64)>> = Mutex::new(vec![]);
+
 impl Journal {
     fn write(&self, path: &Path) -> Result<(), Error> {
         let text = json!({ "values": self.values, "times": self.times, "looked": self.looked }).to_string();
@@ -304,27 +308,11 @@ impl Sync {
         self.write_down(&self.journal_turn()?, store, &Values::new()).map(drop)
     }
 
-    /// Writes down one change that you made at this time, without looking at the settings. For
-    /// changes that can follow each other faster than those can be read.
-    pub fn note(&self, key: &str, value: &Value, time: SystemTime) -> Result<(), Error> {
-        self.create_folder()?;
-        let _turn = self.journal_turn()?;
-        let path = self.folder.join("changes.json");
-        let mut journal = Journal::read(&path);
-        // A later one can get here first.
-        if journal.times.get(key).is_some_and(|last| *last > millis(time)) {
-            return Ok(());
-        }
-        journal.times.insert(key.to_string(), millis(time));
-        // If the settings were read since, it's known better what they are now.
-        if journal.looked <= millis(time) {
-            if value.is_null() {
-                journal.values.remove(key);
-            } else {
-                journal.values.insert(key.to_string(), value.clone());
-            }
-        }
-        journal.write(&path)
+    /// Remembers that you changed this setting at this time. It never waits, so it can be used
+    /// for changes that follow each other faster than the settings can be read. The next look
+    /// writes it down.
+    pub fn note(&self, key: &str, time: SystemTime) {
+        NOTES.lock().unwrap().push((self.folder.clone(), key.to_string(), millis(time)));
     }
 
     /// Only one at a time can look at the settings and write in the journal.
@@ -358,6 +346,17 @@ impl Sync {
             }
             changed = true;
         }
+        // After reading, so that nothing that's older than what was read is missed. It counts
+        // even if the setting is what it was before, because then you've changed it back.
+        NOTES.lock().unwrap().retain(|(folder, key, time)| {
+            let mine = *folder == self.folder;
+            if mine {
+                let last = journal.times.entry(key.clone()).or_default();
+                *last = (*last).max(*time);
+                changed = true;
+            }
+            !mine
+        });
         journal.looked = now;
         let written = journal.write(&path);
         // Otherwise there's nothing to lose.

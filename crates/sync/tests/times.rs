@@ -188,17 +188,46 @@ fn changes_can_be_noted_faster_than_they_can_be_read() {
     let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
     a.set("size", json!(14)); a.set("gone", json!(1)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
     b.set("size", json!(20)); b.set("gone", json!(2)); b.sync(&remote).unwrap();
-    let mut notes = vec![];
+    // Nobody looks in between.
     for (key, value) in [("size", json!(16)), ("size", json!(14)), ("gone", json!(3)), ("gone", Value::Null)] {
-        a.set(key, value.clone());
-        notes.push((key, value, UNIX_EPOCH + Duration::from_millis(CLOCK.get().0)));
+        a.set(key, value);
+        a.engine().note(key, UNIX_EPOCH + Duration::from_millis(CLOCK.get().0));
     }
-    // All of them only now, not in order, and after it has looked by itself.
-    a.notice();
-    for (key, value, time) in notes.iter().rev() { a.engine().note(key, value, *time).unwrap(); }
     a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
     assert_eq!((&a.values, &b.values), (&Values::from([("size".into(), json!(14))]), &a.values));
     assert_eq!((a.sync(&remote).unwrap(), b.sync(&remote).unwrap()), (Report::default(), Report::default()));
+}
+
+/// The same in the middle of the last look before a sync puts something in place.
+#[test]
+fn changes_during_the_last_look_are_kept() {
+    let folder = folder("last");
+    let remote = server(&folder);
+    let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+    a.set("size", json!(14)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    b.set("size", json!(20)); b.sync(&remote).unwrap();
+    struct Slow(Machine, usize);
+    impl Store for Slow {
+        fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
+            let found = self.0.read();
+            self.1 += 1;
+            if self.1 == 2 {
+                for size in [15, 14] {
+                    self.0.set("size", json!(size));
+                    self.0.engine().note("size", UNIX_EPOCH + Duration::from_millis(CLOCK.get().0));
+                }
+            }
+            found
+        }
+        fn changed_at(&self, key: &str) -> Option<SystemTime> { self.0.changed_at(key) }
+        fn apply(&mut self, changes: &Values, before: &Values) -> Result<(), Error> { self.0.apply(changes, before) }
+    }
+    let mut slow = Slow(a, 0);
+    slow.0.engine().run(&remote, &mut slow, &|| true).unwrap();
+    assert!(slow.1 >= 2);
+    let mut a = slow.0;
+    a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    assert_eq!((a.get("size"), b.get("size")), (json!(14), json!(14)));
 }
 
 #[test]

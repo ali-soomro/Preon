@@ -209,8 +209,8 @@ impl Workspace {
         self.config_version += 1;
         self.apply_look(look::read(), cx);
         if self.sync.remote.is_some() && layer == Layer::Everywhere {
-            let name = setting_key(name);
-            cx.background_spawn(async move { drop(engine().note(&name, &value.unwrap_or_default(), made)) }).detach();
+            engine().note(&setting_key(name), made);
+            cx.background_spawn(async { notice() }).detach();
         }
         cx.notify();
         Ok(())
