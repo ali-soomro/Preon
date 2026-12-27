@@ -90,7 +90,23 @@ fn random_editing_undoes_and_redoes_exactly() {
         let mut document = Document::new(&original);
         let mut server = original.clone();
         for _ in 0..200 {
-            match rng.below(15) {
+            match rng.below(17) {
+                16 => document.insert_to_step(4),
+                15 => {
+                    // Characters that are composed in parts, and finished or left as they are.
+                    let steps = document.undo.len();
+                    for part in 0..3 {
+                        let edits = document.selections().iter().map(|s| Edit { range: s.range(), text: ["´", "ni", "漢"][part].into() }).collect();
+                        document.compose(edits, part > 0);
+                        let selected = document.selections().iter().map(|s| Selection { anchor: s.head - ["´", "ni", "漢"][part].len(), head: s.head }).collect();
+                        document.set_selections(selected);
+                    }
+                    if rng.below(2) == 0 {
+                        document.finish_composing();
+                        document.insert("é");
+                    }
+                    assert_eq!(document.undo.len(), steps + 1);
+                }
                 13 => document.backspace("    "),
                 14 => { document.type_aligned([")", "}", ":"][rng.below(3)], [Indent::Python, Indent::Braces][rng.below(2)]); }
                 12 => document.move_lines(rng.below(2) == 0),
@@ -194,11 +210,43 @@ fn knows_what_is_in_a_string_or_comment() {
     for text in ["// a\nb", "s = \"\\\n\\\n\" b", "s = \"a\\\\\nn\" + ", "s = \"a\\\n\" + ", "// a \\\nb\nc", "# a \\\nb"] { assert!(!inside(text, Indent::Braces), "{text}"); }
     assert!(!inside("# a \\\nb", Indent::Python));
     // Something far above could be a string that's still open.
-    let long = "x = 1\n".repeat(6000);
+    let long = "x = 1\n".repeat(60_000);
+    assert_eq!(Document::new(&long).is_in_text(100_000, Indent::Python), Some(false));
+    assert_eq!(Document::new(&format!("{}{long}", "\"\"\"\n")).is_in_text(100_000, Indent::Python), Some(true));
     assert_eq!([100, long.len()].map(|at| Document::new(&long).is_in_text(at, Indent::Python)), [Some(false), None]);
     assert_eq!(Document::new("'a").is_in_text(2, Indent::Keep), None);
     assert!(inside("// é", Indent::Braces) && inside("/* a\n b", Indent::Braces) && !inside("/* a */ ", Indent::Braces) && !inside("a / b", Indent::Braces));
     assert!(inside("auto s = R\"(a\n", Indent::Braces) && !inside("int n = 1'0", Indent::Braces) && !inside("\"a", Indent::Keep));
+}
+
+#[test]
+fn indentation_far_down_a_file() {
+    let string = format!("s = \"\"\"\n{}  (\n        |\n\"\"\"", "x\n".repeat(6000));
+    assert!(typing(&string, ")", Indent::Python).ends_with("\n        )|\n\"\"\""));
+    // Whatever is a few thousand lines above.
+    let block = "def f():\n    \"\"\"One.\n\n    Two.\n    \"\"\"\n    return 1\n\n";
+    for lines in 0..7 {
+        let text = format!("{}{}def g():|", block.repeat(900), "\n".repeat(lines));
+        assert!(typing(&text, "⏎", Indent::Python).ends_with("def g():\n    |"), "{lines}");
+    }
+}
+
+#[test]
+fn enter_with_very_long_lines() {
+    // Going through the line again for each of these would take minutes.
+    let started = std::time::Instant::now();
+    let count = 100_000;
+    let mut document = Document::new(&"{\"n\": 1},".repeat(count));
+    document.set_selections((1..=count).map(|i| Selection::cursor(i * 9)).collect());
+    document.newline_as(Indent::Braces, "    ");
+    assert!(text(&document) == "{\"n\": 1},\n".repeat(count));
+    document.undo();
+    document.newline_as(Indent::Keep, "    ");
+    assert!(text(&document) == "{\"n\": 1},\n".repeat(count));
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    // Shorter ones are still read, and what's kept is the same as anywhere.
+    assert_eq!(typing("  f(1,| g {|}", "⏎", Indent::Braces), "  f(1,\n  | g {\n      |\n  }");
+    assert_eq!(typing("\t \u{a0}|x|", "⏎", Indent::Keep), "\t \u{a0}\n\t |x\n\t |");
 }
 
 #[test]
@@ -246,6 +294,15 @@ fn several_cursors() {
 }
 
 #[test]
+fn selecting_the_next_one_leaves_the_others_as_they_are() {
+    for (before, after) in [("a[aa]aa", "a[aa][aa]"), ("--[---]-----", "--[---][---]--"), (" [    ]   ", " [    ]   "), ("ab[aba]b aba", "ab[aba]b [aba]")] {
+        let mut document = doc(before);
+        for _ in 0..3 { document.select_next(); }
+        assert_eq!(show(&document), after, "{before}");
+    }
+}
+
+#[test]
 fn cursors_that_meet_become_one() {
     let mut document = doc("a|b|c");
     document.delete(Motion::Left);
@@ -271,12 +328,111 @@ fn moving() {
 }
 
 #[test]
+fn line_start_with_many_cursors_in_a_line() {
+    for (before, after) in [(" \t é|", " \t |é"), ("a\n  |\r\nb", "a\n|  \r\nb"), ("a\n | \r\n  b", "a\n  |\r\n  b"), ("|", "|")] {
+        let mut document = doc(before);
+        document.move_all(Motion::LineStart, false);
+        assert_eq!(show(&document), after, "{before:?}");
+    }
+    // Copying the line for each of them would take minutes.
+    let (item, count) = ("{\"name\": \"some value here\", \"n\": 12345},", 100_000);
+    let mut document = Document::new(&format!("  {}", item.repeat(count)));
+    let cursors: Vec<_> = (1..=count).map(|i| Selection::cursor(2 + i * item.len())).collect();
+    document.set_selections(cursors.clone());
+    let started = std::time::Instant::now();
+    document.move_all(Motion::LineStart, false);
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    assert_eq!(document.selections(), [Selection::cursor(2)]);
+    document.set_selections(cursors);
+    let started = std::time::Instant::now();
+    document.delete(Motion::LineStart);
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    assert_eq!(show(&document), "  |");
+}
+
+#[test]
+fn words_keep_their_accents() {
+    // An accent, vowel signs and joiners of their own, which belong to the letter before them.
+    for word in ["cafe\u{301}s", "re\u{301}sume\u{301}", "नमस्ते", "می\u{200c}خواهم"] {
+        let text = format!("a {word} = 1");
+        let (start, end) = (2, 2 + word.len());
+        let document = Document::new(&text);
+        for at in start..=end {
+            assert_eq!(document.word_at(document.floor(at)), start..end, "{word} at {at}");
+        }
+        let after = |at: usize, motion: Motion| {
+            let mut document = Document::new(&text);
+            document.set_selections(vec![Selection::cursor(at)]);
+            document.delete(motion);
+            self::text(&document)
+        };
+        assert_eq!([after(end, Motion::WordLeft), after(start, Motion::WordRight)], ["a  = 1"; 2], "{word}");
+    }
+    // From inside a letter, it goes to the end of the word too.
+    let mut document = Document::new("e\u{301}t x");
+    document.set_selections(vec![Selection::cursor(1)]);
+    document.move_all(Motion::WordRight, false);
+    assert_eq!(document.selections()[0].head, 4);
+    let family = "👨\u{200d}👩\u{200d}👧🇬🇧";
+    let mut document = Document::new(&format!("a{family}b"));
+    document.set_selections(vec![Selection::cursor(1)]);
+    document.move_all(Motion::WordRight, false);
+    assert_eq!(document.selections()[0].head, 1 + family.len());
+    document.move_all(Motion::WordLeft, false);
+    assert_eq!(document.selections()[0].head, 1);
+}
+
+#[test]
 fn up_and_down_remember_the_column() {
     let mut document = doc("abcdef|\nab\nabcdef");
     document.move_all(Motion::Down, false);
     assert_eq!(show(&document), "abcdef\nab|\nabcdef");
     document.move_all(Motion::Down, false);
     assert_eq!(show(&document), "abcdef\nab\nabcdef|");
+    // Cursors that are added do too, and so does moving all of them afterwards.
+    let mut document = doc("abcdef|\nab\n\nabcdef\nabcdef");
+    for _ in 0..3 { document.add_cursor(true); }
+    assert_eq!(show(&document), "abcdef|\nab|\n|\nabcdef|\nabcdef");
+    document.move_all(Motion::Down, false);
+    assert_eq!(show(&document), "abcdef\nab|\n|\nabcdef|\nabcdef|");
+    let mut document = doc("abcdef\nab\nabc[def]");
+    for _ in 0..2 { document.add_cursor(false); }
+    assert_eq!(show(&document), "abcdef|\nab|\nabc[def]");
+}
+
+#[test]
+fn up_and_down_with_many_cursors_in_a_line() {
+    // The same as each of them by itself.
+    let line = "aé漢🇬🇧e\u{301}\tb".repeat(3);
+    let text = format!("{line}\nab\n\n{line}{line}\nabc\n{line}");
+    let mut rng = Rng(7);
+    for _ in 0..300 {
+        let heads: Vec<usize> = (0..8).map(|_| rng.below(text.len() + 1)).collect();
+        let motion = [Motion::Up, Motion::Down, Motion::Rows(2), Motion::Rows(-3)][rng.below(4)];
+        let after = |heads: &[usize]| {
+            let mut document = Document::new(&text);
+            document.set_selections(heads.iter().map(|at| Selection::cursor(*at)).collect());
+            document.move_all(motion, false);
+            document.selections().to_vec()
+        };
+        let mut single: Vec<Selection> = heads.iter().flat_map(|at| after(&[*at])).collect();
+        single.sort_by_key(|cursor| cursor.head);
+        single.dedup();
+        assert_eq!(after(&heads), single, "{heads:?} {motion:?}");
+    }
+    // Columns that were remembered can be in any order.
+    let mut document = doc("abcdef|\nab|\nabcdef");
+    document.move_all(Motion::Rows(5), false);
+    assert_eq!(show(&document), "abcdef\nab\nab|cdef|");
+    // Reading the line again for each of them would take many minutes.
+    let count = 40_000;
+    let mut document = Document::new(&format!("{0}\n{0}", "{\"n\": 1},".repeat(count)));
+    document.set_selections((1..=count).map(|i| Selection::cursor(i * 9)).collect());
+    let started = std::time::Instant::now();
+    document.move_all(Motion::Down, false);
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    assert_eq!(document.selections()[count - 1], Selection::cursor(document.len()));
+    assert_eq!(document.selections()[0], Selection::cursor(count * 9 + 1 + 9));
 }
 
 #[test]
@@ -432,6 +588,9 @@ fn text_isnt_mistaken_for_code() {
     let raw = "auto s = R\"tag(\n    (\n        |\n)tag\";";
     assert_eq!(typing(raw, ")", Indent::Braces), raw.replace('|', ")|"));
     assert_eq!(typing("auto s = R\"(\n)x\n)\"; f() {|", "⏎", Indent::Braces), "auto s = R\"(\n)x\n)\"; f() {\n    |");
+    // The longest name there can be, and what only starts like a raw string.
+    assert_eq!(typing("f(R\"0123456789abcdef(\n)x\n)0123456789abcdef\", {|", "⏎", Indent::Braces), "f(R\"0123456789abcdef(\n)x\n)0123456789abcdef\", {\n    |");
+    assert_eq!(typing("R\"\" (x) {|", "⏎", Indent::Braces), "R\"\" (x) {\n    |");
     assert_eq!(typing("x = \"\"\"\n        |\n\"\"\"", "⏎", Indent::Python), "x = \"\"\"\n        \n        |\n\"\"\"");
     assert_eq!(typing("void f() {\n    use(0xFF'FFFF);\n    |", "}", Indent::Braces), "void f() {\n    use(0xFF'FFFF);\n}|");
     assert_eq!(typing("void f() {\n    use(L'(');\n    |", "}", Indent::Braces), "void f() {\n    use(L'(');\n}|");

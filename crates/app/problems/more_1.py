@@ -33,7 +33,17 @@ big_numbers: sorted(two_sum([1_000_000_000, 5, -1_000_000_000, 7], 0)) == [0, 2]
 long_list:
   vector<int> numbers = joined(range(0, 400'000), {1'000'000, 2'000'000});
   assert(sorted(two_sum(numbers, 3'000'000)) == vector<int>{400'000, 400'001});
-""")
+""", wrong=["""
+unordered_map<int, int> seen;
+
+vector<int> two_sum(vector<int>& numbers, int target) {
+    for (int i = 0; i < numbers.size(); i++) {
+        if (seen.count(target - numbers[i])) return {seen[target - numbers[i]], i};
+        seen[numbers[i]] = i;
+    }
+    return {};
+}
+"""])
 
 def make(r):
     def balanced(depth):
@@ -192,7 +202,16 @@ long_text:
   string first = repeated(string("ab"), 1'000'000);
   string second = string(1'000'000, 'b') + string(1'000'000, 'a');
   assert(is_anagram(first, second) == true);
-""")
+""", wrong=["""
+int cnt[256];
+
+bool is_anagram(string first, string second) {
+    if (first.size() != second.size()) return false;
+    for (char c : first) cnt[c]++;
+    for (char c : second) if (--cnt[c] < 0) return false;
+    return true;
+}
+"""])
 
 def make(r):
     numbers = sorted(different(r, -40, 40, 1, 10))
@@ -879,7 +898,21 @@ public:
         
     }
 };
-""")
+""", wrong=["""
+#include <set>
+set<string> words;
+
+class Trie {
+public:
+    Trie() { words.clear(); }
+    void insert(string word) { words.insert(word); }
+    bool search(string word) { return words.count(word); }
+    bool starts_with(string prefix) {
+        auto next = words.lower_bound(prefix);
+        return next != words.end() && next->substr(0, prefix.size()) == prefix;
+    }
+};
+"""])
 
 M("coin-change", """
 int coin_change(vector<int>& coins, int amount) {
@@ -984,7 +1017,15 @@ all_different: longest("abcdef") == 1
 three_of_a_kind: longest("ccc") == 3
 pairs_and_one: longest("aabbc") == 5
 three_odd_groups: longest("aaabbbccc") == 7
-""")
+""", wrong=["""
+int cnt[256];
+
+int longest(string letters) {
+    int odd = 0;
+    for (char c : letters) odd += ++cnt[c] % 2 ? 1 : -1;
+    return letters.size() - max(0, odd - 1);
+}
+"""])
 
 def make(r):
     calls, size = [], 0

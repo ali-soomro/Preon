@@ -198,3 +198,19 @@ void test_random_25() {
     vector<int> citations = {1, 1, 5, 6, 6, 7, 7};
     assert(h_index(citations) == 5);
 }
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_mostly_ones, test_never_cited, test_one_famous_paper,
+                         test_exactly_enough, test_more_papers_than_citations, test_two_papers,
+                         test_one_paper_never_cited, test_all_very_famous, test_cited_once_each,
+                         test_half_never_cited, test_falling, test_the_fourth_isnt_enough,
+                         test_already_in_order, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
+}

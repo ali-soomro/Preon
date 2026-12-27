@@ -167,3 +167,15 @@ def test_random_24():
 
 def test_random_25():
     assert described(build([[0, 1, 0, 1], [0, 0, 1, 1], [1, 1, 1, 0], [0, 0, 0, 1]])) == '[[0, 1, 0, 0], [0, 1, 1, 1], [1, 1, 0, 0], [1, 0, 0, 1]]'
+
+
+def test_every_call_starts_fresh():
+    tests = [test_one_cell_with_a_one, test_all_zeros, test_top_and_bottom, test_left_and_right,
+             test_every_quarter_is_mixed, test_one_different_cell_in_a_big_grid, test_random_1,
+             test_random_2, test_random_3, test_random_4, test_random_5, test_random_6, test_random_8,
+             test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+             test_random_14, test_random_16, test_random_17, test_random_18, test_random_19,
+             test_random_20, test_random_21, test_random_22, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

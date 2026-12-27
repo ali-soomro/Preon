@@ -159,3 +159,19 @@ void test_random_24() {
 void test_random_25() {
     assert(is_palindrome(23228232) == false);
 }
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_negative, test_ends_with_zero, test_zero, test_even_length,
+                         test_nearly, test_zeros_inside, test_one_digit, test_two_equal_digits,
+                         test_negative_digit, test_only_zeros_after_the_first,
+                         test_biggest_possible_number, test_backwards_its_too_big, test_ten_digits,
+                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
+                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+                         test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
+}

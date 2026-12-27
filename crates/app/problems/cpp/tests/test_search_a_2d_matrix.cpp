@@ -4,7 +4,7 @@
 #include "../search_a_2d_matrix.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -13,7 +13,7 @@ vector<int> range(int start, int end, int step = 1) {
     return items;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<vector<int>> grid = {{1, 3, 5, 7}, {10, 11, 16, 20}, {23, 30, 34, 60}};
@@ -52,7 +52,7 @@ void test_one_number() {
 
 void test_few_looks() {
     vector<vector<int>> grid;
-    for (int row = 0; row < 1'000; row++) grid.push_back(test::range(row * 1'000, row * 1'000 + 1'000));
+    for (int row = 0; row < 1'000; row++) grid.push_back(preon_test::range(row * 1'000, row * 1'000 + 1'000));
     for (int i = 0; i < 100'000; i++) assert(contains(grid, i * 10) == true);
 }
 
@@ -214,4 +214,19 @@ void test_random_24() {
 void test_random_25() {
     vector<vector<int>> grid = {{-19, -17, -15, -6}, {-3, 3, 8, 9}, {11, 20, 31, 32}, {47, 50, 55, 58}};
     assert(contains(grid, -3) == true);
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_not_there, test_between_two_rows, test_the_first,
+                         test_the_last, test_too_big, test_one_number, test_last_of_a_wide_grid,
+                         test_one_row, test_one_column, test_one_column_not_there, test_too_small,
+                         test_last_in_its_row, test_first_in_its_row, test_random_1, test_random_2,
+                         test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
+                         test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
+                         test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
+                         test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
+                         test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

@@ -167,3 +167,20 @@ void test_random_24() {
 void test_random_25() {
     assert(calculate("8+( (10))- 24 ") == -6);
 }
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_spaces, test_minus_a_bracket, test_starts_with_minus,
+                         test_long_numbers, test_nested_minus, test_only_a_number,
+                         test_plus_after_a_minus_bracket, test_several_minuses, test_number_in_brackets,
+                         test_minus_inside_a_bracket, test_two_brackets_after_a_minus,
+                         test_minus_a_minus_bracket, test_spaces_around_everything, test_order_matters,
+                         test_zero, test_random_1, test_random_2, test_random_3, test_random_4,
+                         test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+                         test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+                         test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+                         test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
+}

@@ -151,3 +151,14 @@ def test_random_24():
 
 def test_random_25():
     assert sorted(combinations('567')) == ['jmp', 'jmq', 'jmr', 'jms', 'jnp', 'jnq', 'jnr', 'jns', 'jop', 'joq', 'jor', 'jos', 'kmp', 'kmq', 'kmr', 'kms', 'knp', 'knq', 'knr', 'kns', 'kop', 'koq', 'kor', 'kos', 'lmp', 'lmq', 'lmr', 'lms', 'lnp', 'lnq', 'lnr', 'lns', 'lop', 'loq', 'lor', 'los']
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_none, test_one_digit, test_four_letters, test_each_only_once,
+             test_same_digit_twice, test_order_of_the_digits_matters, test_seven_has_four_letters,
+             test_eight_has_three_letters, test_random_2, test_random_3, test_random_5, test_random_7,
+             test_random_8, test_random_11, test_random_12, test_random_13, test_random_14,
+             test_random_15, test_random_16, test_random_24]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

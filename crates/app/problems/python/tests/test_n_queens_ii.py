@@ -42,3 +42,11 @@ def test_nine():
 
 def test_one_after_the_other():
     assert [count_queens(n) for n in [4, 1, 5, 2, 4]] == [2, 1, 10, 0, 2]
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_one, test_no_way, test_five, test_six, test_normal_board, test_two,
+             test_seven, test_nine, test_one_after_the_other]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

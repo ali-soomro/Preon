@@ -1,6 +1,6 @@
 //! Drives the whole window with key presses, using real files and the real clangd.
 
-use editor::{keymap::{self, Command, Run}, workspace::Workspace};
+use editor::{keymap::{self, Command, QuitEditor, Run}, quit, workspace::Workspace};
 use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
 use std::{cell::RefCell, fs, path::{Path, PathBuf}, sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard}, time::{Duration, Instant}};
 
@@ -478,6 +478,46 @@ fn quitting_from_the_dock_keeps_unsaved_text(cx: &mut TestAppContext) {
     let (session, problem) = editor::session::Store::open(&store).unwrap().read();
     let text: Vec<String> = session.tabs.iter().filter_map(|tab| Some(tab.unsaved.as_ref()?.to_string())).collect();
     assert_eq!((text, problem), (vec!["typed in the second editor".into()], None));
+}
+
+#[gpui::test]
+fn quitting_from_the_dock_asks_before_text_is_lost(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let store = folder("dock-full").join("store");
+    let (w, cx) = start(cx, &[]);
+    let may_quit = |cx: &mut VisualTestContext| cx.cx.update(quit::may_quit);
+    cx.simulate_input("typed while it starts");
+    w.update_in(cx, |w, window, cx| w.restore(&store, vec![], window, cx));
+    assert!(!may_quit(cx) && cx.has_pending_prompt(), "nothing can be kept yet");
+    cx.simulate_prompt_answer("Go Back");
+    cx.run_until_parked();
+    assert!(may_quit(cx) && !cx.has_pending_prompt(), "it comes back, so there's nothing to ask");
+    fs::set_permissions(&store, fs::Permissions::from_mode(0o500)).unwrap();
+    cx.simulate_input("more");
+    // Minimised. Nobody would see the question there.
+    cx.deactivate_window();
+    for _ in 0..2 { assert!(!may_quit(cx)); }
+    assert!(cx.cx.update(|cx| cx.active_window().is_some()));
+    cx.simulate_prompt_answer("Go Back");
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt(), "it asks once at a time");
+    assert!(!may_quit(cx));
+    cx.simulate_prompt_answer("Discard Changes");
+    cx.run_until_parked();
+    assert!(cx.cx.update(|cx| cx.windows().is_empty()) && may_quit(cx));
+    fs::set_permissions(&store, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[gpui::test]
+fn quit_works_while_the_window_is_minimised(cx: &mut TestAppContext) {
+    let (_w, cx) = start(cx, &[]);
+    cx.cx.update(quit::watch);
+    cx.update(|window, _| window.activate_window());
+    let works = |cx: &mut VisualTestContext| cx.cx.update(|cx| (cx.is_action_available(&QuitEditor), cx.is_action_available(&Run(Command::Paste))));
+    assert_eq!(works(cx), (true, true));
+    cx.deactivate_window();
+    // Pasting would go to the file behind the system's save dialog, which looks the same from here.
+    assert_eq!(works(cx), (true, false));
 }
 
 /// Lets background searches and parsing finish.
@@ -1264,6 +1304,11 @@ fn the_shortcuts_you_expect(cx: &mut TestAppContext) {
     assert!(!config().join("settings.json").exists(), "zooming must not change your other computers");
     cx.simulate_keystrokes("cmd-0");
     assert_eq!(look().font_size, 14.);
+    for screen in ["cmd-,", "cmd-k cmd-s"] {
+        cx.simulate_keystrokes(&format!("{screen} cmd-="));
+        assert_eq!(look().font_size, 15., "{screen}");
+        cx.simulate_keystrokes("cmd-0 escape");
+    }
     for keys in ["ctrl-`", "cmd-j"] {
         cx.simulate_keystrokes(keys);
         assert!(w.read_with(cx, |w, _| w.is_panel_open()), "{keys}");
@@ -1403,6 +1448,40 @@ fn solving_a_problem_ticks_it_off(cx: &mut TestAppContext) {
     assert_eq!((fs::read_to_string(&file).unwrap(), kept(3).exists()), ("theirs".into(), false));
 }
 
+/// Such as a pipe, which could wait forever.
+#[gpui::test]
+fn problems_that_arent_files_are_left_alone(cx: &mut TestAppContext) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let _turn = PROGRESS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (w, cx) = start(cx, &[]);
+    let _ = fs::remove_file(editor::settings_screen::data_folder().join("problem-language.json"));
+    let practice = editor::problems::practice_folder();
+    fs::create_dir_all(&practice).unwrap();
+    let pipe = practice.join("climbing_stairs.py");
+    assert!(std::process::Command::new("/usr/bin/mkfifo").arg(&pipe).status().unwrap().success());
+    // Opening it to write only works while something waits to read it, which this then ends.
+    let (done, read, started) = (std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicBool::new(false), Instant::now());
+    std::thread::scope(|scope| {
+        use std::sync::atomic::Ordering::Relaxed;
+        scope.spawn(|| while !done.load(Relaxed) && started.elapsed().as_secs() < 60 {
+            const O_NONBLOCK: i32 = 4;
+            if fs::OpenOptions::new().write(true).custom_flags(O_NONBLOCK).open(&pipe).is_ok() { read.store(true, Relaxed); }
+            std::thread::sleep(Duration::from_millis(5));
+        });
+        cx.simulate_keystrokes("cmd-l");
+        cx.simulate_input("climbing");
+        let rows = w.read_with(cx, |w, _| w.problem_rows());
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        w.update_in(cx, |w, window, cx| w.start_over("Climbing Stairs", window, cx));
+        done.store(true, Relaxed);
+        assert_eq!(rows, [("Climbing Stairs".into(), "new")]);
+    });
+    fs::remove_file(&pipe).unwrap();
+    assert!(!read.load(std::sync::atomic::Ordering::Relaxed), "it was read");
+    assert_eq!(w.read_with(cx, |w, _| (w.tab_names(), w.message().to_string())), (vec!["untitled".to_string()], "Couldn't start over, so your answer wasn't changed: it isn't a file".to_string()));
+}
+
 /// In earlier versions, the tests were in the same file as the answer.
 #[gpui::test]
 fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
@@ -1443,6 +1522,11 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     run(&w, cx);
     assert_eq!((ran(&w, "test_mine", cx), fs::read_to_string(&tests).unwrap(), text(&w, cx)), (0, now_tests.clone(), now_tests.clone()));
     assert!(!w.read_with(cx, |w, _| w.is_modified()));
+    // Also with Run again.
+    fs::remove_file(&tests).unwrap();
+    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    wait("the tests", &w, cx, |w| !w.tests_running());
+    assert_eq!((w.read_with(cx, |w, _| w.test_summary().ends_with(" passed")), fs::read_to_string(&tests).unwrap()), (true, now_tests.clone()));
     // Unless you were still writing: then saving asks first, as always. Also if the folder is gone.
     cx.simulate_keystrokes("cmd-down");
     cx.simulate_input("def test_mine(): pass\n");

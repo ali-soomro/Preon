@@ -58,3 +58,11 @@ def test_seven():
 
 def test_nine():
     check(9, 4_862)
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_one, test_two, test_all_four, test_five, test_six, test_seven,
+             test_nine]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

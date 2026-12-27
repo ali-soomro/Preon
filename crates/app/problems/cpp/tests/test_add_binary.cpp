@@ -4,7 +4,7 @@
 #include "../add_binary.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 template <class T> T joined(T first, const T& second) {
     first.insert(first.end(), second.begin(), second.end());
@@ -18,7 +18,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     assert(add_binary("11", "1") == "100");
@@ -37,7 +37,7 @@ void test_different_lengths() {
 }
 
 void test_long_numbers() {
-    assert(add_binary(test::repeated(string("1"), 300), "1") == test::joined(string("1"), test::repeated(string("0"), 300)));
+    assert(add_binary(preon_test::repeated(string("1"), 300), "1") == preon_test::joined(string("1"), preon_test::repeated(string("0"), 300)));
 }
 
 void test_one_and_one_and_one() {
@@ -66,7 +66,7 @@ void test_carrying_stops_halfway() {
 }
 
 void test_both_long() {
-    assert(add_binary(test::repeated(string("1"), 200), test::repeated(string("1"), 200)) == test::joined(test::repeated(string("1"), 200), string("0")));
+    assert(add_binary(preon_test::repeated(string("1"), 200), preon_test::repeated(string("1"), 200)) == preon_test::joined(preon_test::repeated(string("1"), 200), string("0")));
 }
 
 void test_random_1() {
@@ -167,4 +167,19 @@ void test_random_24() {
 
 void test_random_25() {
     assert(add_binary("1111001011", "110111111011") == "1000111000110");
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_carrying, test_zeros, test_different_lengths,
+                         test_one_and_one_and_one, test_one_is_much_longer, test_zero_and_something,
+                         test_one_and_one, test_nothing_to_carry, test_carrying_stops_halfway,
+                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
+                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+                         test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

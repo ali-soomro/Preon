@@ -5,6 +5,7 @@ use editor_core::{Document, Edit, Motion, Position};
 use editor_runner::{Status, TestResult};
 use editor_syntax::Grammar;
 use gpui::{Context, MouseButton, ScrollHandle, Window, div, prelude::*, px, rgb};
+use regex::Regex;
 use serde_json::{Map, Value};
 use std::{
     collections::HashSet,
@@ -102,6 +103,8 @@ const CLANGD: &str = "CompileFlags:\n  Add: [-std=c++20]\nDiagnostics:\n  Unused
 /// Tests used to be in the same file as the answer, below this.
 const OLD_TESTS: &str = "# ---- Tests ----";
 
+static OLD_SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\bnamespace\s+)test\b|((?:^|[^\w:])(?:::)?)test(::)").unwrap());
+
 /// The same as in build.py (FNV-1a).
 fn fingerprint(text: &str) -> String {
     format!("{:016x}", fingerprint_on(START, text))
@@ -161,7 +164,7 @@ fn is_same(open: &Path, path: &Path) -> bool {
 
 /// What you last chose here, such as a list or a language.
 fn last(what: &str) -> Option<String> {
-    let text = std::fs::read_to_string(data_folder().join(format!("problem-{what}.json"))).ok()?;
+    let text = files::read_config(&data_folder().join(format!("problem-{what}.json"))).ok()?;
     serde_json::from_str(&text).ok()
 }
 
@@ -187,7 +190,7 @@ fn progress_file() -> PathBuf {
 }
 
 fn solved() -> Result<Map<String, Value>, String> {
-    match std::fs::read_to_string(progress_file()) {
+    match files::read_config(&progress_file()) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
         Err(error) => Err(error.to_string()),
         Ok(text) => serde_json::from_str(&text).map_err(|error| error.to_string()),
@@ -244,7 +247,7 @@ impl Version {
     }
 
     fn is_written(&self) -> bool {
-        std::fs::read_to_string(self.path()).is_ok_and(|text| self.renewed(&text) != self.start)
+        files::read_config(&self.path()).is_ok_and(|text| self.renewed(&text) != self.start)
     }
 
     /// What has to change to give a file that you've started the latest description, and to take
@@ -290,7 +293,10 @@ impl Version {
         if text.trim().is_empty() {
             self.tests.to_string()
         } else if let Some(end) = known_part(text, &self.earlier_tests, self.tests).filter(|_| !text.starts_with(latest)) {
-            format!("{latest}{}", &text[end..])
+            let own = &text[end..];
+            // The helpers for C++ used to be in a namespace called `test`, and yours may use them.
+            let moved = text[..end].contains("namespace test {").then(|| OLD_SPACE.replace_all(own, "${1}${2}preon_test${3}"));
+            format!("{latest}{}", moved.as_deref().unwrap_or(own))
         } else {
             text.to_string()
         }
@@ -319,9 +325,14 @@ impl Version {
     fn has_its_tests(&self, text: &str) -> bool {
         let text = text.replace("\r\n", "\n");
         let Some((before, after)) = text.split_once(self.tests.trim()) else { return false };
+        // The last assertion mustn't go on, as in `== 4 or True`.
+        let rest = after.lines().next().unwrap_or("").trim();
+        if self.language == Language::Python && !rest.is_empty() && !rest.starts_with('#') {
+            return false;
+        }
         // In Python, the last thing with a name counts. So nothing of yours may have the name of
-        // a test, or of something that the tests use.
-        let names = Grammar::python_names;
+        // a test, or of something that the tests use. Python sees some different letters as the same.
+        let names = |text: &str| Grammar::python_names(text).into_iter().map(|(name, what)| (normal(&name), normal(&what))).collect::<HashSet<_>>();
         let mut theirs = if self.language == Language::Python { names(self.tests) } else { HashSet::new() };
         // Such as `all` and `sorted`.
         if !theirs.is_empty() {
@@ -436,8 +447,7 @@ impl Workspace {
         let Some(screen) = &mut self.problems_screen else { return false };
         let shown = screen.shown();
         match command {
-            Command::New | Command::Open | Command::Quit | Command::Settings | Command::Keybindings => return false,
-            Command::Goto | Command::GotoCommand | Command::GotoFolder | Command::ZoomIn | Command::ZoomOut | Command::ZoomReset => return false,
+            command if command != Command::Problems && command.works_everywhere() => return false,
             Command::NextTab | Command::PreviousTab => self.activate(self.active, cx),
             Command::Cancel if !screen.search.is_empty() => screen.search = Document::new(""),
             Command::CloseTab | Command::Cancel | Command::Problems => {
@@ -506,7 +516,7 @@ impl Workspace {
 
         let text = match main {
             Some(index) => self.tabs[index].document.snapshot().to_string(),
-            None => std::fs::read_to_string(&path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) })?,
+            None => files::read_config(&path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) })?,
         };
         let new = version.renewed(&text);
         // You can delete them to get the original ones back, even while they're open.
@@ -514,7 +524,7 @@ impl Workspace {
         let old_tests = match tests {
             _ if deleted => String::new(),
             Some(index) => self.tabs[index].document.snapshot().to_string(),
-            None => std::fs::read_to_string(&tests_path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) })?,
+            None => files::read_config(&tests_path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) })?,
         };
         let new_tests = version.renewed_tests(&old_tests);
 
@@ -564,7 +574,7 @@ impl Workspace {
         // The tab can have changes that aren't in the file yet.
         let answer = match open {
             Some(index) => Ok(self.tabs[index].document.snapshot().to_string()),
-            None => std::fs::read_to_string(&path),
+            None => files::read_config(&path),
         };
         let result = answer.and_then(|answer| {
             let kept = problem.keep(&answer)?;
@@ -596,7 +606,7 @@ impl Workspace {
     pub(crate) fn check_solved(&mut self, file: &Path, results: &[TestResult]) {
         let found = PROBLEMS.iter().find_map(|problem| Some((problem, problem.versions.iter().find(|version| is_same(file, &version.tests_path()))?)));
         let Some((problem, version)) = found.filter(|(_, version)| version.is_solved_by(results)) else { return };
-        if !std::fs::read_to_string(file).is_ok_and(|text| version.has_its_tests(&text)) {
+        if !files::read_config(file).is_ok_and(|text| version.has_its_tests(&text)) {
             self.message = format!("All passed, but the tests were changed, so it isn't ticked off. Delete tests/test_{} to get them back.", version.file);
             return;
         }
@@ -838,18 +848,28 @@ mod tests {
         for changed in [tests.replace("== 0", "== 9").replace("def test_b", "def  test_b"), format!("{earlier_tests}\n\n    print('more')\n")] {
             assert_eq!(version.renewed_tests(&changed), changed);
         }
+        // Your C++ tests follow the helpers to their new namespace.
+        let (old, tests) = ("namespace test {\nint two();\n}\n\nvoid test_a() {}", "namespace preon_test {\nint two();\n}\n\nvoid test_a() {}\n");
+        let version = Version { language: Language::Cpp, file: "sum.cpp".into(), start: "", tests, earlier: vec![], earlier_tests: vec![fingerprint(old)] };
+        let own = "\n\nnamespace test { int three(); }\nusing test::two;\nvoid test_mine() { assert(test::two() + ::test::two(my::test::x) == a_test::y); }\nstruct test {};\n";
+        let new = "\n\nnamespace preon_test { int three(); }\nusing preon_test::two;\nvoid test_mine() { assert(preon_test::two() + ::preon_test::two(my::test::x) == a_test::y); }\nstruct test {};\n";
+        assert_eq!(version.renewed_tests(&format!("{old}{own}")), format!("{}{new}", tests.trim_end()));
+        assert_eq!(version.renewed_tests(&format!("{tests}{own}")), format!("{tests}{own}"));
     }
 
     /// Every problem's tests accept correct answers, reject an empty one completely, and
-    /// reject the wrong ones that people often give. In both languages.
+    /// reject the wrong ones that people often give. In both languages, but most of the wrong
+    /// ones are in Python. Those in C++ are for mistakes that only show there.
     #[test]
     fn every_problem_has_working_tests() {
         assert_eq!((PROBLEMS.len(), LISTS.iter().map(|list| list.problems.len()).collect::<Vec<_>>()), (177, vec![75, 150]));
         let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("problems");
         // Files such as candy_1.py, for candy.py.
-        let answers = |kind: &str, stem: &str| {
+        let answers = |kind: &str, file: &str| {
+            let (stem, extension) = file.rsplit_once('.').unwrap();
             let names = std::fs::read_dir(own.join(kind)).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap());
-            names.filter(|name| name.trim_end_matches(".py").rsplit_once('_').is_some_and(|(of, _)| of == stem)).map(|name| own.join(kind).join(name)).collect::<Vec<_>>()
+            let fits = |name: &String| name.rsplit_once('.').is_some_and(|(name, end)| end == extension && name.rsplit_once('_').is_some_and(|(of, _)| of == stem));
+            names.filter(fits).map(|name| own.join(kind).join(name)).collect::<Vec<_>>()
         };
         let folder = std::env::temp_dir().join(format!("editor-problems-{}", std::process::id()));
         let place = |version: &Version, kind: &str, answer: &str| {
@@ -882,15 +902,12 @@ mod tests {
                     assert!(failed.iter().all(|result| result.status == Status::Failed), "{name}: {failed:#?}");
                     assert!(matches!(version.beginning(), Then::GoTo(..)), "{name}: there's a place to start");
                     assert!(!version.start.contains("def test_") && !version.start.contains("void test_"), "{name}");
-                    if version.language == Language::Python {
-                        let stem = name.trim_end_matches(".py");
-                        for file in answers("right", stem) {
-                            assert!(version.is_solved_by(&run(place(version, "right", &read(&file)))), "{} was rejected", file.display());
-                        }
-                        for file in answers("wrong", stem) {
-                            let results = run_until(place(version, "wrong", &read(&file)), Duration::from_secs(10), |result| result.status != Status::Passed);
-                            assert!(results.last().is_some_and(|result| result.status != Status::Passed), "{} was accepted", file.display());
-                        }
+                    for file in answers("right", name) {
+                        assert!(version.is_solved_by(&run(place(version, "right", &read(&file)))), "{} was rejected", file.display());
+                    }
+                    for file in answers("wrong", name) {
+                        let results = run_until(place(version, "wrong", &read(&file)), Duration::from_secs(10), |result| result.status != Status::Passed);
+                        assert!(results.last().is_some_and(|result| result.status != Status::Passed && result.name.starts_with("test_")), "{} wasn't rejected by a test", file.display());
                     }
                     assert!(version.has_its_tests(&(version.tests.to_string() + "\ndef test_mine():\n    pass\n")));
                     assert!(!version.has_its_tests(&version.tests.replacen("test_", "test_my_", 2)), "{name}");
@@ -910,8 +927,18 @@ mod tests {
             assert!(with(own), "{own}");
         }
         for own in ["def test_example():\n    pass", "async def test_example(): pass", "test_example = print", "a, tree = 1, 2", "def level_order(x): return 1", "from other import invert", "from other import (\n    invert,\n)", "from other import *",
-            "import x as tree", "class invert: pass", "for tree in []: pass", "del test_example"] {
+            "import x as tree", "class invert: pass", "for tree in []: pass", "del test_example",
+            // Python takes these letters as t and v.
+            "def \u{ff54}est_example(): pass", "from other import in\u{ff56}ert"] {
             assert!(!with(own), "{own}");
+        }
+        // The last assertion can't go on, but a comment changes nothing.
+        let ends_with = |rest: &str| version.has_its_tests(&format!("{}{rest}", version.tests.trim_end()));
+        for rest in ["", " \n\n", "  # mine", "\r\n", "\n    pass"] {
+            assert!(ends_with(rest), "{rest:?}");
+        }
+        for rest in ["0", " or True", ", 1\n", " \\\n or True"] {
+            assert!(!ends_with(rest), "{rest:?}");
         }
         let peak = PROBLEMS.iter().find(|problem| problem.title == "Find Peak Element").unwrap().version(Language::Python);
         assert!(!peak.has_its_tests(&format!("{}\n\nfrom numpy import all\n", peak.tests)));

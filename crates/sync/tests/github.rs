@@ -1,6 +1,6 @@
 //! Uses a stand-in for GitHub's `gh` tool, so nothing is created on GitHub.
 use editor_sync::{Remote, github};
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
 
 fn fake(name: &str, repo: &str) -> (PathBuf, PathBuf) {
     let folder = std::env::temp_dir().join(format!("editor-gh-{}-{name}", std::process::id()));
@@ -44,4 +44,35 @@ fn public_repositories_are_refused_by_address_too() {
     let (program, _) = fake("unknown", "echo 'HTTP 502' >&2; exit 1");
     let remote = Remote::new("https://GitHub.com/you/dots", Some(program), "/usr/bin:/bin".into()).unwrap();
     assert!(github::check_private(&remote).is_err());
+}
+
+/// Without `gh`, Git is asked. It runs in the folder the editor was started from, which can be
+/// someone else's repository.
+#[test]
+fn the_settings_of_a_repository_you_started_in_dont_count() {
+    const ADDRESS: &str = "https://github.com/preon-nobody/settings.git";
+    if std::env::var_os("PREON_STARTED_THERE").is_some() {
+        let remote = Remote::new(ADDRESS, None, "/usr/bin:/bin".into()).unwrap();
+        assert!(github::check_private(&remote).is_err(), "there's no connection");
+        return;
+    }
+    let folder = std::env::temp_dir().join(format!("editor-gh-{}-started", std::process::id()));
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).unwrap();
+    let ran = folder.join("ran");
+    let settings = [("url.ssh://audit.invalid/.insteadOf", "https://github.com/".to_string()), ("core.sshCommand", format!("touch '{}'; false", ran.display()))];
+    let git = |args: &[&str]| assert!(Command::new("git").args(args).current_dir(&folder).status().unwrap().success());
+    git(&["init", "--quiet"]);
+    for (name, value) in &settings { git(&["config", name, value]); }
+    // Only a process of its own can start in another folder. Nothing listens on that port, so it
+    // never reaches GitHub.
+    let start = |place: &std::path::Path, more: &[(&str, &str)]| {
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child.args(["--exact", "the_settings_of_a_repository_you_started_in_dont_count"]).current_dir(place);
+        child.env("PREON_STARTED_THERE", "1").env("https_proxy", "http://127.0.0.1:9").envs(more.iter().copied());
+        assert!(child.status().unwrap().success());
+        assert!(!ran.exists(), "it ran a command from there");
+    };
+    start(&folder, &[]);
+    start(std::path::Path::new("/"), &[("GIT_CONFIG_COUNT", "2"), ("GIT_CONFIG_KEY_0", settings[0].0), ("GIT_CONFIG_VALUE_0", &settings[0].1), ("GIT_CONFIG_KEY_1", settings[1].0), ("GIT_CONFIG_VALUE_1", &settings[1].1)]);
 }

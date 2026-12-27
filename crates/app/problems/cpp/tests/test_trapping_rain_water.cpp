@@ -4,14 +4,14 @@
 #include "../trapping_rain_water.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 template <class T> T joined(T first, const T& second) {
     first.insert(first.end(), second.begin(), second.end());
     return first;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> heights = {0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1};
@@ -39,7 +39,7 @@ void test_flat() {
 }
 
 void test_long_wall() {
-    vector<int> heights = test::joined(test::joined({1'000}, vector<int>(299'998, 0)), {1});
+    vector<int> heights = preon_test::joined(preon_test::joined({1'000}, vector<int>(299'998, 0)), {1});
     assert(water(heights) == 299'998);
 }
 
@@ -206,4 +206,19 @@ void test_random_24() {
 void test_random_25() {
     vector<int> heights = {7, 2, 2, 7, 4, 1};
     assert(water(heights) == 10);
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_one_big_gap, test_only_up, test_nothing_there, test_flat,
+                         test_two_equal_walls, test_only_down, test_one_wall, test_two_walls,
+                         test_a_hill, test_smaller_walls_under_water, test_steps_inside,
+                         test_highest_in_the_middle, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

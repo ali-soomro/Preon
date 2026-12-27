@@ -35,6 +35,17 @@ pub(crate) struct Tests {
     pub(crate) after_saving: Option<PathBuf>,
 }
 
+impl Tests {
+    fn add(&mut self, result: TestResult) {
+        let failed = result.status == Status::Failed;
+        let failures = self.results.iter().filter(|result| result.status == Status::Failed).count();
+        let at = if failed { failures } else { self.results.len() };
+        self.results.insert(at, result);
+        // It moves down with the others.
+        self.selected = self.selected.map(|selected| selected + usize::from(selected >= at));
+    }
+}
+
 fn tools(file: &Path) -> Tools {
     // A project's own Python comes first, because it has the project's packages.
     let own = file.ancestors().skip(1).flat_map(|folder| {
@@ -61,20 +72,25 @@ impl Workspace {
             self.message = "Only Python, C and C++ files can be run so far".into();
             return;
         }
-        let tests = match self.prepare_tests(&path, cx) {
-            Ok(tests) => tests,
-            Err(error) => {
-                self.message = format!("Couldn't prepare the tests: {error}");
-                return;
-            }
-        };
-        self.tests.after_saving = Some(tests.unwrap_or(path));
+        let Some(file) = self.prepared(path, cx) else { return };
+        self.tests.after_saving = Some(file);
         for index in 0..self.tabs.len() {
             if self.tabs[index].path.is_some() && self.tabs[index].document.is_modified() {
                 self.save(index, window, cx);
             }
         }
         self.run_if_saved(cx);
+    }
+
+    /// The file whose tests to run for this one, with its problem's latest tests if it has one.
+    fn prepared(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Option<PathBuf> {
+        match self.prepare_tests(&path, cx) {
+            Ok(tests) => Some(tests.unwrap_or(path)),
+            Err(error) => {
+                self.message = format!("Couldn't prepare the tests: {error}");
+                None
+            }
+        }
     }
 
     /// Called whenever a save has finished.
@@ -131,11 +147,7 @@ impl Workspace {
                 tests.file = file;
             }
             Event::Progress(what) => tests.progress = what,
-            Event::Result(result) => {
-                let failed = result.status == Status::Failed;
-                let failures = tests.results.iter().filter(|result| result.status == Status::Failed).count();
-                tests.results.insert(if failed { failures } else { tests.results.len() }, result);
-            }
+            Event::Result(result) => tests.add(result),
             Event::Finished(note) => {
                 tests.run = None;
                 tests.note = note;
@@ -245,11 +257,7 @@ impl Workspace {
             .child(if running {
                 action("Stop".into(), cx, |this, _, _| this.stop_tests())
             } else {
-                action("Run again".into(), cx, |this, _, cx| {
-                    // The same file, even if you've since moved to another one.
-                    this.tests.after_saving = Some(this.tests.file.clone());
-                    this.save_all_then_run(cx);
-                })
+                action("Run again".into(), cx, |this, _, cx| this.run_tests_again(cx))
             })
             .child(action("Hide  `".into(), cx, |this, _, _| this.tests.open = false));
 
@@ -303,7 +311,10 @@ impl Workspace {
         Some(div().flex().flex_col().h(px(230.)).bg(rgb(look().theme.panel)).border_t_1().border_color(rgb(look().theme.selected)).child(header).child(list))
     }
 
-    fn save_all_then_run(&mut self, cx: &mut Context<Self>) {
+    /// The same file, even if you've since moved to another one.
+    pub fn run_tests_again(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.prepared(self.tests.file.clone(), cx) else { return };
+        self.tests.after_saving = Some(file);
         if self.tabs.iter().any(|tab| tab.path.is_some() && tab.document.is_modified()) {
             self.tests.after_saving = None;
             self.message = "Save your changes first, or use the shortcut to do both".into();
@@ -318,4 +329,26 @@ const MAX_LINES: usize = 30;
 /// Very long lines would be slow to draw and impossible to read.
 fn clip(line: &str) -> String {
     if line.chars().count() > 300 { line.chars().take(300).chain(['…']).collect() } else { line.replace('\n', "⏎") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_selected_result_stays_selected() {
+        let mut tests = Tests::default();
+        let add = |tests: &mut Tests, name: &str, status| {
+            tests.add(TestResult { name: name.into(), status, millis: 0., message: String::new(), sides: None, place: None, code: String::new(), output: String::new() });
+            tests.selected.map(|index| tests.results[index].name.clone())
+        };
+        add(&mut tests, "a", Status::Passed);
+        assert_eq!(add(&mut tests, "b", Status::Failed), None);
+        for selected in ["a", "b"] {
+            tests.selected = tests.results.iter().position(|result| result.name == selected);
+            for status in [Status::Failed, Status::Passed, Status::Skipped, Status::Failed] {
+                assert_eq!(add(&mut tests, "c", status).as_deref(), Some(selected));
+            }
+        }
+    }
 }
