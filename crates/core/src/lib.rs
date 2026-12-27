@@ -82,6 +82,8 @@ pub enum Motion {
 enum Kind {
     Typing,
     Deleting,
+    /// Characters that aren't finished, such as an accent that waits for its letter.
+    Composing,
     Other,
 }
 
@@ -110,6 +112,8 @@ pub struct Document {
     redo: Vec<Group>,
     /// Whether the next edit may join the current undo group.
     group_open: bool,
+    /// Whether the next edit belongs to the characters that were being composed.
+    composed: bool,
     /// Identifies the current text. Undo returns to earlier states; every edit makes a new one.
     state: u64,
     newest_state: u64,
@@ -130,6 +134,7 @@ impl Document {
             undo: vec![],
             redo: vec![],
             group_open: false,
+            composed: false,
             state: 0,
             newest_state: 0,
             saved: 0,
@@ -238,7 +243,20 @@ impl Document {
         self.edit_as(edits, Kind::Other);
     }
 
+    /// Like `edit`, for characters that are still being composed. If they replace what was composed
+    /// so far, it `continues` that, so that one undo takes away all of it.
+    pub fn compose(&mut self, edits: Vec<Edit>, continues: bool) {
+        self.composed = continues;
+        self.edit_as(edits, Kind::Composing);
+    }
+
+    /// Makes the next edit the last one of what was being composed.
+    pub fn finish_composing(&mut self) {
+        self.composed = true;
+    }
+
     fn edit_as(&mut self, mut edits: Vec<Edit>, kind: Kind) {
+        let composed = std::mem::take(&mut self.composed);
         edits.retain(|edit| !(edit.range.is_empty() && edit.text.is_empty()));
         if edits.is_empty() {
             return;
@@ -249,9 +267,8 @@ impl Document {
         let before = self.selections.clone();
         let undo = self.apply(&edits);
         let step = Step { undo, before, kind };
-        let joins = self.group_open
-            && kind != Kind::Other
-            && self.undo.last().and_then(|group| group.steps.last()).is_some_and(|last| last.kind == kind);
+        let last = self.undo.last().and_then(|group| group.steps.last()).map(|step| step.kind);
+        let joins = if composed { last == Some(Kind::Composing) } else { self.group_open && last == Some(kind) };
         if joins {
             self.undo.last_mut().unwrap().steps.push(step);
         } else {
@@ -260,7 +277,7 @@ impl Document {
         self.newest_state += 1;
         self.state = self.newest_state;
         self.redo.clear();
-        self.group_open = kind != Kind::Other;
+        self.group_open = matches!(kind, Kind::Typing | Kind::Deleting);
         self.goals = vec![None; self.selections.len()];
     }
 

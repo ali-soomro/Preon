@@ -775,6 +775,8 @@ impl Workspace {
     pub(crate) fn activate(&mut self, index: usize, cx: &mut Context<Self>) {
         self.active = index;
         self.front = None;
+        // It was for the other file.
+        self.find.jump = None;
         if let Some(path) = self.tab().path.clone() {
             self.used(path);
         }
@@ -1446,6 +1448,8 @@ impl Workspace {
                 let all = ranges.iter().map(|range| Selection { anchor: range.start, head: range.end }).collect();
                 self.tab_mut().document.set_selections(all);
                 self.find.focus = None;
+                // What was being composed is in the box that had the keyboard.
+                self.marked = None;
                 return;
             }
         };
@@ -2439,12 +2443,19 @@ impl EntityInputHandler for Workspace {
         // Ordinary typing goes to every cursor. The system names a range only when it's
         // replacing something, such as the end of a composed character.
         if range.is_some() || self.marked.is_some() {
+            let composed = self.marked.is_some();
             let ranges = self.input_ranges(range);
+            // Either way it's not a key on its own, which could mean something else.
+            self.marked = ranges.first().cloned();
             let selections = ranges.into_iter().map(|range| Selection { anchor: range.start, head: range.end });
-            self.input_document().set_selections(selections.collect());
+            let document = self.input_document();
+            document.set_selections(selections.collect());
+            if composed {
+                document.finish_composing();
+            }
         }
-        self.marked = None;
         self.typed(text);
+        self.marked = None;
         window.notify_text_input_changed(&self.focus);
         cx.notify();
     }
@@ -2459,8 +2470,9 @@ impl EntityInputHandler for Workspace {
             starts.push(range.start.strict_add_signed(shift));
             shift += text.len() as isize - range.len() as isize;
         }
+        let continues = self.marked.is_some();
         let document = self.input_document();
-        document.edit(ranges.into_iter().map(|range| Edit { range, text: text.to_string() }).collect());
+        document.compose(ranges.into_iter().map(|range| Edit { range, text: text.to_string() }).collect(), continues);
         let within = selected.map_or(text.len()..text.len(), |s| from_utf16(text, s.start)..from_utf16(text, s.end));
         document.set_selections(starts.iter().map(|start| Selection { anchor: start + within.start, head: start + within.end }).collect());
         self.marked = (!text.is_empty()).then_some(starts[0]..starts[0] + text.len());
@@ -2751,6 +2763,68 @@ mod tests {
     }
 
     #[gpui::test]
+    fn composing_is_one_undo_step(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "");
+        workspace.update_in(cx, |w, window, cx| {
+            let undo = |w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+                w.run(&Run(Command::Undo), window, cx);
+                w.text()
+            };
+            for letter in ["c", "a", "f"] { w.replace_text_in_range(None, letter, window, cx); }
+            w.replace_and_mark_text_in_range(None, "´", None, window, cx);
+            w.replace_text_in_range(None, "é", window, cx);
+            w.replace_text_in_range(None, "s", window, cx);
+            assert_eq!(w.text(), "cafés");
+            assert_eq!([undo(w, window, cx), undo(w, window, cx)], ["caf", ""]);
+            for _ in 0..2 { w.run(&Run(Command::Redo), window, cx); }
+            assert_eq!(w.text(), "cafés");
+            // In parts, over a selection, at two cursors.
+            w.tab_mut().document = Document::new("ab ab");
+            w.tab_mut().document.set_selections([0, 3].map(|at| Selection { anchor: at, head: at + 2 }).to_vec());
+            for part in ["n", "ni", "ni h", "ni hao"] { w.replace_and_mark_text_in_range(None, part, None, window, cx); }
+            w.replace_text_in_range(None, "你好", window, cx);
+            assert_eq!(w.text(), "你好 你好");
+            assert_eq!(undo(w, window, cx), "ab ab");
+            assert_eq!(w.selected(), ["ab", "ab"]);
+            // The next one is a step of its own, also if the first is left as it is.
+            w.tab_mut().document = Document::new("");
+            for part in ["n", "ni"] { w.replace_and_mark_text_in_range(None, part, None, window, cx); }
+            w.unmark_text(window, cx);
+            w.replace_and_mark_text_in_range(None, "h", None, window, cx);
+            w.replace_text_in_range(None, "好", window, cx);
+            assert_eq!([undo(w, window, cx), undo(w, window, cx)], ["ni", ""]);
+            // And so is what's typed somewhere else after leaving one unfinished.
+            w.replace_and_mark_text_in_range(None, "´", None, window, cx);
+            w.mouse_down(0, 1, false, false, cx);
+            w.replace_text_in_range(None, "x", window, cx);
+            assert_eq!([undo(w, window, cx), undo(w, window, cx)], ["´", ""]);
+            // The boxes have their own.
+            w.run(&Run(Command::Find), window, cx);
+            w.replace_and_mark_text_in_range(None, "´", None, window, cx);
+            w.replace_text_in_range(None, "é", window, cx);
+            assert_eq!(w.find.options.query, "é");
+            w.run(&Run(Command::Undo), window, cx);
+            assert_eq!(w.find.options.query, "");
+        });
+    }
+
+    #[gpui::test]
+    fn a_composed_backtick_is_only_typed(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "x = 1\n");
+        workspace.update_in(cx, |w, window, cx| {
+            w.tab_mut().path = Some("/a.py".into());
+            w.replace_and_mark_text_in_range(None, "`", None, window, cx);
+            w.replace_text_in_range(None, "`", window, cx);
+            assert_eq!((w.text(), w.selected(), w.tests.open), ("`x = 1\n".into(), vec![String::new()], false));
+            w.replace_text_in_range(Some(0..1), "`", window, cx);
+            assert_eq!((w.text(), w.tests.open), ("`x = 1\n".into(), false));
+            // By itself, it still shows them.
+            w.replace_text_in_range(None, "`", window, cx);
+            assert_eq!((w.text(), w.tests.open), ("`x = 1\n".into(), true));
+        });
+    }
+
+    #[gpui::test]
     fn a_late_shortcut_never_replaces_newer_settings(cx: &mut TestAppContext) {
         let (workspace, cx) = with(cx, "");
         let file = std::env::temp_dir().join(format!("editor-late-{}", std::process::id()));
@@ -2855,6 +2929,38 @@ mod tests {
         });
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| assert_eq!(w.selected(), [""]));
+    }
+
+    #[gpui::test]
+    fn finding_all_late_changes_only_what_you_searched(cx: &mut TestAppContext) {
+        for (text, after) in [("🙂 foo", "🙂 nih"), ("abcdef foo", "abcdef nih")] {
+            let (workspace, cx) = with(cx, text);
+            workspace.update_in(cx, |w, window, cx| {
+                w.run(&Run(Command::FindReplace), window, cx);
+                w.typed("foo");
+                w.run(&Run(Command::Indent), window, cx);
+                w.run(&Run(Command::FindAll), window, cx);
+                // The search isn't done yet.
+                w.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+                assert_eq!(w.find.focus, Some(1));
+            });
+            cx.run_until_parked();
+            workspace.update_in(cx, |w, window, cx| {
+                assert_eq!((w.find.focus, w.selected()), (None, vec!["foo".to_string()]));
+                w.replace_and_mark_text_in_range(None, "nih", None, window, cx);
+                assert_eq!(w.text(), after);
+            });
+        }
+        let (workspace, cx) = with(cx, "foo foo");
+        workspace.update_in(cx, |w, window, cx| {
+            w.add_tab(None, Document::new("a foo foo"), None);
+            w.run(&Run(Command::Find), window, cx);
+            w.typed("foo");
+            w.run(&Run(Command::FindAll), window, cx);
+            w.activate(1, cx);
+        });
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| assert_eq!((w.selected(), w.match_count()), (vec![String::new()], 2)));
     }
 
     #[test]
