@@ -318,6 +318,48 @@ fn formatting_keeps_windows_line_endings(cx: &mut TestAppContext) {
     assert_eq!(text(&w, cx).matches("//\r\n").count(), 1, "{:?}", text(&w, cx));
 }
 
+/// Servers don't look at the disk themselves.
+#[gpui::test]
+fn python_finds_files_that_are_added_later(cx: &mut TestAppContext) {
+    let folder = folder("added");
+    fs::write(folder.join("main.py"), "import helper\nimport other\nprint(helper.one, other.one)\n").unwrap();
+    let (w, cx) = start(cx, &[&folder.join("main.py")]);
+    let has = |w: &Workspace, what: &str| w.problems().iter().any(|problem| problem.contains(what));
+    wait("both errors", &w, cx, |w| has(w, "\"helper\"") && has(w, "\"other\""));
+    // Like the answer to a problem, and the tests that come with it.
+    fs::create_dir_all(folder.join("tests")).unwrap();
+    fs::write(folder.join("late.py"), "one = 1\n").unwrap();
+    fs::write(folder.join("tests/test_late.py"), "import late\nprint(late.one, wrong)\n").unwrap();
+    for file in ["late.py", "tests/test_late.py"] {
+        w.update_in(cx, |w, window, cx| w.open(folder.join(file), window, cx));
+        cx.run_until_parked();
+    }
+    wait("only the real error", &w, cx, |w| has(w, "\"wrong\"") && !has(w, "\"late\""));
+    // One that you make here, and one that another program makes meanwhile.
+    w.update_in(cx, |w, window, cx| w.open(folder.join("helper.py"), window, cx));
+    cx.run_until_parked();
+    cx.simulate_input("one = 1");
+    cx.simulate_keystrokes("cmd-s ctrl-tab");
+    cx.run_until_parked();
+    wait("the first file to be found", &w, cx, |w| !has(w, "\"helper\"") && has(w, "\"other\""));
+    let come_back = |cx: &mut VisualTestContext| {
+        cx.deactivate_window();
+        cx.run_until_parked();
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+    };
+    fs::write(folder.join("other.py"), "one = 1\n").unwrap();
+    come_back(cx);
+    wait("the second one", &w, cx, |w| w.problems().is_empty());
+    // And changes to one that isn't open.
+    fs::write(folder.join("other.py"), "two = 22\n").unwrap();
+    come_back(cx);
+    wait("the change", &w, cx, |w| has(w, "\"one\""));
+    fs::remove_file(folder.join("other.py")).unwrap();
+    come_back(cx);
+    wait("the error to return", &w, cx, |w| has(w, "\"other\""));
+}
+
 #[gpui::test]
 fn closing_during_a_save_waits_and_asks(cx: &mut TestAppContext) {
     let path = folder("closing").join("a.txt");

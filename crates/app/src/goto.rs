@@ -50,7 +50,7 @@ fn project(file: &Path) -> Option<PathBuf> {
 }
 
 /// The files in a folder and the folders in it.
-fn list(root: &Path) -> Vec<PathBuf> {
+pub(crate) fn list(root: &Path) -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     // Everything you own would take very long, and isn't a folder of code.
     let deep = root.parent().is_some() && home.as_deref() != Some(root);

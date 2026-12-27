@@ -229,6 +229,17 @@ struct Server {
     /// Tells apart events from this server and one it replaced.
     generation: u64,
     client: Option<Client>,
+    /// Its files as they were on disk when last looked at, once that's done.
+    files: Option<languages::Files>,
+    /// They may have changed since, and they're being looked at right now.
+    outdated: bool,
+    looking: bool,
+}
+
+impl Server {
+    fn new(generation: u64, client: Option<Client>) -> Self {
+        Server { generation, client, files: None, outdated: true, looking: false }
+    }
 }
 
 enum Ask {
@@ -370,9 +381,12 @@ impl Workspace {
             async {}
         })
         .detach();
-        cx.observe_window_activation(window, |this, window, _| {
+        cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.window_activated();
+                // Another program may have changed files meanwhile.
+                this.servers.values_mut().for_each(|server| server.outdated = true);
+                cx.notify();
             }
         })
         .detach();
@@ -1048,6 +1062,7 @@ impl Workspace {
                 let close = std::mem::take(&mut this.tabs[index].close_when_saved);
                 match result {
                     Ok(disk) => {
+                        this.servers.values_mut().for_each(|server| server.outdated = true);
                         let tab = &mut this.tabs[index];
                         tab.disk = Some(disk);
                         // If you kept typing during the save, those edits are still unsaved.
@@ -1562,6 +1577,38 @@ impl Workspace {
     pub(crate) fn update_background(&mut self, cx: &mut Context<Self>) {
         self.update_colours(cx);
         self.update_matches(cx);
+        self.update_files(cx);
+    }
+
+    /// Tells the language servers which files were added, changed or removed.
+    fn update_files(&mut self, cx: &mut Context<Self>) {
+        for (key, server) in &mut self.servers {
+            if !server.outdated || server.looking || server.client.is_none() {
+                continue;
+            }
+            (server.outdated, server.looking) = (false, true);
+            let (key, generation, before) = (key.clone(), server.generation, server.files.take());
+            let looking = cx.background_spawn({
+                let (name, root) = key.clone();
+                async move { languages::look_at_files(name, &root, before) }
+            });
+            cx.spawn(async move |this, cx| {
+                let (files, changes) = looking.await;
+                this.update(cx, |this, cx| {
+                    let Some(server) = this.servers.get_mut(&key).filter(|server| server.generation == generation) else { return };
+                    server.looking = false;
+                    server.files = Some(files);
+                    if let Some(client) = &server.client {
+                        client.files_changed(&changes);
+                    }
+                    if server.outdated {
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
     }
 
     fn update_matches(&mut self, cx: &mut Context<Self>) {
@@ -1851,6 +1898,10 @@ impl Workspace {
             self.start_server(language, key.clone());
         }
         self.tabs[index].server = Some(key.clone());
+        // It can be a new file, such as a problem you open for the first time, and its tests.
+        if let Some(server) = self.servers.get_mut(&key) {
+            server.outdated = true;
+        }
         // One that couldn't start before hasn't heard of the files that were opened then.
         for other in 0..self.tabs.len() {
             if other != index && (running || self.tabs[other].server.as_ref() != Some(&key)) {
@@ -1879,7 +1930,7 @@ impl Workspace {
         });
         match started {
             Ok(client) => {
-                self.servers.insert(key, Server { generation, client: Some(client) });
+                self.servers.insert(key, Server::new(generation, Some(client)));
             }
             Err(error) => self.message = format!("Couldn't start the {} language server: {error}", language.name),
         }
@@ -2811,7 +2862,7 @@ mod tests {
         workspace.update_in(cx, |w, window, cx| {
             let key: ServerKey = ("C++", PathBuf::from("/"));
             let client = Client::start("/bin/cat", &[], std::ffi::OsStr::new(""), Path::new("/"), json!({}), |_| {}).unwrap();
-            w.servers.insert(key.clone(), Server { generation: 9, client: Some(client) });
+            w.servers.insert(key.clone(), Server::new(9, Some(client)));
             (w.tab_mut().server, w.tab_mut().path) = (Some(key), Some("/a.cpp".into()));
             w.tab_mut().document.set_selections(vec![Selection::cursor(2)]);
             for moves in [false, true] {
@@ -2873,7 +2924,7 @@ mod tests {
             let key: ServerKey = ("C++", PathBuf::from("/"));
             w.tab_mut().document.set_selections(vec![Selection::cursor(2)]);
             for open in [false, true] {
-                w.servers.insert(key.clone(), Server { generation: 9, client: None });
+                w.servers.insert(key.clone(), Server::new(9, None));
                 for (id, ask) in [(1, Ask::Completion), (2, Ask::Hover)] {
                     w.pending.insert((9, id), Pending { ask, tab: w.tab().id, edits: w.edits, cursor: w.cursor() });
                 }
@@ -2893,7 +2944,7 @@ mod tests {
         let (workspace, cx) = with(cx, "al\nal");
         workspace.update_in(cx, |w, window, cx| {
             let key: ServerKey = ("C++", PathBuf::from("/"));
-            w.servers.insert(key.clone(), Server { generation: 9, client: None });
+            w.servers.insert(key.clone(), Server::new(9, None));
             let both = vec![Selection::cursor(2), Selection::cursor(5)];
             w.tab_mut().document.set_selections(both.clone());
             w.run(&Run(Command::Complete), window, cx);
@@ -3066,7 +3117,7 @@ mod tests {
         let (workspace, cx) = with(cx, "fo fo");
         workspace.update_in(cx, |w, window, cx| {
             let key: ServerKey = ("C++", PathBuf::from("/"));
-            w.servers.insert(key.clone(), Server { generation: 9, client: None });
+            w.servers.insert(key.clone(), Server::new(9, None));
             let cursor = Position { line: 0, utf16: 2 };
             w.pending.insert((9, 1), Pending { ask: Ask::Completion, tab: w.tab().id, edits: w.edits, cursor });
             w.tab_mut().document.set_selections(vec![Selection::cursor(5)]);
@@ -3109,7 +3160,7 @@ mod tests {
         let (workspace, cx) = with(cx, "int foo;");
         workspace.update_in(cx, |w, window, cx| {
             let key: ServerKey = ("C++", PathBuf::from("/"));
-            w.servers.insert(key.clone(), Server { generation: 9, client: None });
+            w.servers.insert(key.clone(), Server::new(9, None));
             let pending = Pending { ask: Ask::Rename("foo".into(), SystemTime::now()), tab: w.tab().id, edits: w.edits, cursor: w.cursor() };
             w.pending.insert((9, 1), pending);
             w.remove_tab(w.tabs[0].id, cx);

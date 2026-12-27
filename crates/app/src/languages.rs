@@ -1,7 +1,10 @@
 //! Which language server handles which files.
 
+use crate::{files::{self, Stamp}, goto};
+use editor_lsp::FileChange;
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     ffi::OsString,
     path::{Path, PathBuf},
 };
@@ -57,6 +60,23 @@ pub fn search_path() -> OsString {
 
 pub fn find(program: &str) -> Option<PathBuf> {
     std::env::split_paths(&search_path()).map(|folder| folder.join(program)).find(|program| program.is_file())
+}
+
+pub type Files = HashMap<PathBuf, Stamp>;
+
+/// The files of a language in a folder, and what has changed since `before`.
+pub fn look_at_files(name: &str, root: &Path, before: Option<Files>) -> (Files, Vec<(PathBuf, FileChange)>) {
+    let its = |path: &PathBuf| for_path(path).is_some_and(|language| language.name == name);
+    let now: Files = goto::list(root).into_iter().filter(its).filter_map(|path| Some((path.clone(), files::stamp(&path)?))).collect();
+    let mut changes = vec![];
+    if let Some(before) = before {
+        changes.extend(now.iter().filter_map(|(path, stamp)| match before.get(path) {
+            None => Some((path.clone(), FileChange::Added)),
+            Some(old) => (old != stamp).then(|| (path.clone(), FileChange::Changed)),
+        }));
+        changes.extend(before.into_keys().filter(|path| !now.contains_key(path)).map(|path| (path, FileChange::Removed)));
+    }
+    (now, changes)
 }
 
 impl Language {

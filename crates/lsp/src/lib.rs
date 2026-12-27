@@ -73,6 +73,14 @@ pub enum Event {
     Exited(String),
 }
 
+/// What happened to a file on disk, numbered as in the protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileChange {
+    Added = 1,
+    Changed = 2,
+    Removed = 3,
+}
+
 enum Outgoing {
     Message(Value),
     /// Built on the writing thread, because it holds a whole file.
@@ -269,6 +277,13 @@ impl Client {
     }
     pub fn did_close(&self, path: &Path) {
         self.notify("textDocument/didClose", json!({ "textDocument": { "uri": uri(path) } }));
+    }
+    /// Servers remember what's in a folder, and don't look again unless they're told.
+    pub fn files_changed(&self, changes: &[(PathBuf, FileChange)]) {
+        let changes: Vec<Value> = changes.iter().map(|(path, change)| json!({ "uri": uri(path), "type": *change as u8 })).collect();
+        if !changes.is_empty() {
+            self.notify("workspace/didChangeWatchedFiles", json!({ "changes": changes }));
+        }
     }
 
     // Each request returns an id. The answer arrives later as `Event::Response`.
