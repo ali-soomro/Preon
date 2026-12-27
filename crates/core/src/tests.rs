@@ -271,6 +271,38 @@ fn moving() {
 }
 
 #[test]
+fn words_keep_their_accents() {
+    // An accent, vowel signs and joiners of their own, which belong to the letter before them.
+    for word in ["cafe\u{301}s", "re\u{301}sume\u{301}", "नमस्ते", "می\u{200c}خواهم"] {
+        let text = format!("a {word} = 1");
+        let (start, end) = (2, 2 + word.len());
+        let document = Document::new(&text);
+        for at in start..=end {
+            assert_eq!(document.word_at(document.floor(at)), start..end, "{word} at {at}");
+        }
+        let after = |at: usize, motion: Motion| {
+            let mut document = Document::new(&text);
+            document.set_selections(vec![Selection::cursor(at)]);
+            document.delete(motion);
+            self::text(&document)
+        };
+        assert_eq!([after(end, Motion::WordLeft), after(start, Motion::WordRight)], ["a  = 1"; 2], "{word}");
+    }
+    // From inside a letter, it goes to the end of the word too.
+    let mut document = Document::new("e\u{301}t x");
+    document.set_selections(vec![Selection::cursor(1)]);
+    document.move_all(Motion::WordRight, false);
+    assert_eq!(document.selections()[0].head, 4);
+    let family = "👨\u{200d}👩\u{200d}👧🇬🇧";
+    let mut document = Document::new(&format!("a{family}b"));
+    document.set_selections(vec![Selection::cursor(1)]);
+    document.move_all(Motion::WordRight, false);
+    assert_eq!(document.selections()[0].head, 1 + family.len());
+    document.move_all(Motion::WordLeft, false);
+    assert_eq!(document.selections()[0].head, 1);
+}
+
+#[test]
 fn up_and_down_remember_the_column() {
     let mut document = doc("abcdef|\nab\nabcdef");
     document.move_all(Motion::Down, false);

@@ -628,41 +628,55 @@ impl Document {
         }
     }
 
-    fn word_right(&self, at: usize) -> usize {
-        let mut index = self.text.byte_to_char(at);
-        let mut chars = self.text.chars_at(index).peekable();
-        while chars.next_if(|c| c.is_whitespace()).is_some() {
-            index += 1;
-        }
-        if let Some(class) = chars.peek().map(|c| Self::class(*c)) {
-            while chars.next_if(|c| Self::class(*c) == class).is_some() {
-                index += 1;
+    /// Where the visible character that `at` is in starts.
+    fn grapheme_start(&self, at: usize) -> usize {
+        if at < self.len() { self.previous_grapheme(self.next_grapheme(at)) } else { at }
+    }
+
+    /// How far characters of this class go on from `at`. Accents and the like, which can be code
+    /// points of their own, belong to the letter before them.
+    fn class_end(&self, mut at: usize, class: u8) -> usize {
+        for c in self.text.chars_at(self.text.byte_to_char(at)) {
+            if Self::class(c) != class && (c.is_ascii() || self.grapheme_start(at) == at) {
+                break;
             }
+            at += c.len_utf8();
         }
-        self.text.char_to_byte(index)
+        at
+    }
+
+    /// The same to the left.
+    fn class_start(&self, at: usize, class: u8) -> usize {
+        let (mut start, mut before) = (at, at);
+        for c in self.text.chars_at(self.text.byte_to_char(at)).reversed() {
+            before -= c.len_utf8();
+            if !c.is_ascii() && self.grapheme_start(before) != before {
+                continue;
+            }
+            if Self::class(c) != class {
+                break;
+            }
+            start = before;
+        }
+        start
+    }
+
+    fn word_right(&self, at: usize) -> usize {
+        let start = self.class_end(self.grapheme_start(at), 0);
+        let next = self.text.get_char(self.text.byte_to_char(start));
+        next.map_or(start, |c| self.class_end(start, Self::class(c)))
     }
 
     fn word_left(&self, at: usize) -> usize {
-        let mut index = self.text.byte_to_char(at);
-        let mut chars = self.text.chars_at(index).reversed().peekable();
-        while chars.next_if(|c| c.is_whitespace()).is_some() {
-            index -= 1;
-        }
-        if let Some(class) = chars.peek().map(|c| Self::class(*c)) {
-            while chars.next_if(|c| Self::class(*c) == class).is_some() {
-                index -= 1;
-            }
-        }
-        self.text.char_to_byte(index)
+        let end = self.class_start(at, 0);
+        let next = self.text.get_char(self.text.byte_to_char(self.previous_grapheme(end)));
+        next.map_or(end, |c| self.class_start(end, Self::class(c)))
     }
 
     /// The word touching `at`, or an empty range.
     pub fn word_at(&self, at: usize) -> Range<usize> {
-        let index = self.text.byte_to_char(at);
-        let word = |c: &char| Self::class(*c) == 1;
-        let after = self.text.chars_at(index).take_while(word).count();
-        let before = self.text.chars_at(index).reversed().take_while(word).count();
-        self.text.char_to_byte(index - before)..self.text.char_to_byte(index + after)
+        let at = self.grapheme_start(at);
+        self.class_start(at, 1)..self.class_end(at, 1)
     }
 
     pub fn select_all(&mut self) {
