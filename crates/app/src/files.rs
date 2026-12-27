@@ -20,7 +20,7 @@ pub struct Stamp {
 }
 
 impl Stamp {
-    fn of(metadata: &fs::Metadata) -> Self {
+    pub fn of(metadata: &fs::Metadata) -> Self {
         Stamp { modified: metadata.modified().ok(), length: metadata.len(), inode: metadata.ino() }
     }
 

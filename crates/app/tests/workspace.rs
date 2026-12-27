@@ -810,6 +810,31 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     assert_eq!(notes(), 1);
 }
 
+/// When it was removed is only known from the folder, so that has to be from after it.
+#[gpui::test]
+fn a_theme_removed_while_reading_has_the_right_time(_: &mut TestAppContext) {
+    use editor::synced::read_themes;
+    alone();
+    let themes = config().join("themes");
+    let _ = fs::remove_dir_all(&themes);
+    assert!(read_themes(&mut || ()).unwrap().is_none());
+    fs::create_dir_all(&themes).unwrap();
+    for name in ["One", "Two"] { fs::write(themes.join(format!("{name}.json")), "{}").unwrap(); }
+    std::thread::sleep(Duration::from_millis(20));
+    let before = std::time::SystemTime::now();
+    let mut looks = 0;
+    let (values, times) = read_themes(&mut || {
+        looks += 1;
+        if looks == 1 { fs::remove_file(themes.join("Two.json")).unwrap(); }
+    }).unwrap().unwrap();
+    assert_eq!(values.keys().collect::<Vec<_>>(), ["themes/one"]);
+    assert!(times["themes/"] > before - Duration::from_millis(5) && times["themes/one"] < before && !times.contains_key("themes/two"));
+    // It never waits forever.
+    let mut i = 0;
+    assert!(read_themes(&mut || { i += 1; fs::write(themes.join(format!("more-{i}.txt")), "").unwrap(); }).is_err());
+    fs::remove_dir_all(&themes).unwrap();
+}
+
 /// The answer to the first sync gets lost, so this computer doesn't know that it has worked.
 #[gpui::test]
 fn changes_count_after_a_first_sync_that_failed(cx: &mut TestAppContext) {

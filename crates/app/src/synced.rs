@@ -1,6 +1,6 @@
 //! Connects your settings, shortcuts and themes files to the sync engine.
 
-use crate::{files, keymap, look::{self, Layer}, jsonc};
+use crate::{files::{self, Stamp}, keymap, look::{self, Layer}, jsonc};
 use editor_sync::{Error, Store, Values};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet}, io, path::{Path, PathBuf}, time::SystemTime};
@@ -149,6 +149,41 @@ fn is_good_theme(name: &str, text: &str) -> bool {
     look::is_theme_name(short) && theme_key(short) == name && text.len() as u64 <= look::MAX_THEME && look::parse_theme(text).is_ok()
 }
 
+/// All themes, and when each was changed. For those that aren't there, that's when the folder
+/// was, because removing one changes it. `None` if there's no folder. `meanwhile` is for tests.
+#[doc(hidden)]
+#[allow(clippy::type_complexity)]
+pub fn read_themes(meanwhile: &mut dyn FnMut()) -> Result<Option<(Values, BTreeMap<String, SystemTime>)>, Error> {
+    let failed = |error: io::Error| Error(format!("couldn't read the themes folder: {error}"));
+    let folder = || match std::fs::metadata(look::themes_folder()) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        found => found.map(Some).map_err(failed),
+    };
+    // What's in it and its time have to belong together, so it's read again if it changes.
+    for _ in 0..10 {
+        let before = folder()?;
+        let (mut values, mut times) = (Values::new(), BTreeMap::new());
+        times.extend(before.as_ref().and_then(|folder| folder.modified().ok()).map(|time| (THEME.to_string(), time)));
+        for (name, path) in look::theme_files().map_err(failed)? {
+            meanwhile();
+            if std::fs::metadata(&path).is_ok_and(|file| file.len() > look::MAX_THEME) {
+                return Err(mistake(&format!("themes/{name}.json"), "it's too big".into()));
+            }
+            // It can disappear between listing and reading.
+            let Some((text, time)) = read_with_time(&path)? else { continue };
+            times.extend(time.map(|time| (theme_key(&name), time)));
+            look::parse_theme(&text).map_err(|problem| mistake(&format!("themes/{name}.json"), problem))?;
+            if values.insert(theme_key(&name), Value::from(text)).is_some() {
+                return Err(mistake(&format!("themes/{name}.json"), "another theme's name differs only in capitals".into()));
+            }
+        }
+        if folder()?.map(|folder| Stamp::of(&folder)) == before.as_ref().map(Stamp::of) {
+            return Ok(before.map(|_| (values, times)));
+        }
+    }
+    Err(failed(io::Error::other("another program keeps changing it")))
+}
+
 impl Store for SettingsFolder {
     fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
         let (mut values, mut missing) = (Values::new(), vec![]);
@@ -168,24 +203,12 @@ impl Store for SettingsFolder {
             }
             None => missing.push(KEYS.to_string()),
         }
-        match std::fs::metadata(look::themes_folder()) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => missing.push(THEME.to_string()),
-            Err(error) => return Err(Error(format!("couldn't read the themes folder: {error}"))),
-            // Removing a theme changes the folder.
-            Ok(folder) => drop(changed(THEME, folder.modified().ok())),
-        }
-        let themes = look::theme_files().map_err(|error| Error(format!("couldn't read the themes folder: {error}")))?;
-        for (name, path) in themes {
-            if std::fs::metadata(&path).is_ok_and(|file| file.len() > look::MAX_THEME) {
-                return Err(mistake(&format!("themes/{name}.json"), "it's too big".into()));
+        match read_themes(&mut || ())? {
+            Some((themes, times)) => {
+                values.extend(themes);
+                self.changed.extend(times);
             }
-            // It can disappear between listing and reading.
-            let Some((text, time)) = read_with_time(&path)? else { continue };
-            changed(&theme_key(&name), time);
-            look::parse_theme(&text).map_err(|problem| mistake(&format!("themes/{name}.json"), problem))?;
-            if values.insert(theme_key(&name), Value::from(text)).is_some() {
-                return Err(mistake(&format!("themes/{name}.json"), "another theme's name differs only in capitals".into()));
-            }
+            None => missing.push(THEME.to_string()),
         }
         Ok((values, missing))
     }
