@@ -1,6 +1,6 @@
 //! Running tests with one key, and the panel that shows the results.
 
-use crate::{languages, look::look, paint::*, problems, workspace::*};
+use crate::{files::{self, Stamp}, languages, look::look, paint::*, problems, workspace::*};
 use editor_core::{Motion, Position};
 use editor_runner::{Event, Run, Status, TestResult, Tools, can_run};
 use futures::{StreamExt, channel::mpsc};
@@ -23,6 +23,8 @@ pub(crate) struct Tests {
     /// Failures first.
     pub(crate) results: Vec<TestResult>,
     file: PathBuf,
+    /// The version of that file when the run started.
+    stamp: Option<Stamp>,
     progress: String,
     note: String,
     started: Option<Instant>,
@@ -95,6 +97,7 @@ impl Workspace {
         tests.progress = "Starting".into();
         tests.started = Some(Instant::now());
         tests.file = file.clone();
+        tests.stamp = files::stamp(&file);
         let number = tests.number;
         // Replacing the old run stops it.
         tests.run = Some(Run::start(file, tools, move |event| {
@@ -121,7 +124,12 @@ impl Workspace {
     fn test_event(&mut self, event: Event) {
         let tests = &mut self.tests;
         match event {
-            Event::File(file) => tests.file = file,
+            Event::File(file) => {
+                if tests.file != file {
+                    tests.stamp = None;
+                }
+                tests.file = file;
+            }
             Event::Progress(what) => tests.progress = what,
             Event::Result(result) => {
                 let failed = result.status == Status::Failed;
@@ -133,12 +141,18 @@ impl Workspace {
                 tests.note = note;
                 tests.took = tests.started.take().map_or(Duration::ZERO, |started| started.elapsed());
                 // Something is written in the note if not everything was run.
-                if tests.note.is_empty() {
+                // And it only says something about these tests if they're still the same.
+                if tests.note.is_empty() && tests.stamp.is_some() && files::stamp(&tests.file) == tests.stamp {
                     let (file, results) = (tests.file.clone(), tests.results.clone());
                     self.check_solved(&file, &results);
                 }
             }
         }
+    }
+
+    /// Leaves nothing behind when the editor quits.
+    pub(crate) fn end_tests(&mut self) {
+        self.tests.run = None;
     }
 
     pub(crate) fn stop_tests(&mut self) {

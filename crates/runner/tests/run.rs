@@ -472,3 +472,123 @@ fn crashes_are_found_in_files_with_any_name() {
     let (results, _) = run(&file);
     assert_eq!((results[0].place.clone(), results[1].place.clone()), (Some((main, 3)), Some((file, 8))), "{results:?}");
 }
+
+fn outcome(results: &[TestResult], name: &str) -> (Status, String) {
+    let result = get(results, name);
+    (result.status, result.message.clone())
+}
+
+#[test]
+fn a_test_only_passes_if_it_gets_to_its_end() {
+    let early = "It stopped before the test had finished";
+    for (name, code) in [
+        ("early.cpp", "#include <cstdlib>\n#include <cassert>\nvoid test_exit() { exit(0); }\nvoid test_quick() { _Exit(0); }\nvoid test_fine() { assert(1 == 1); }\n"),
+        ("early.c", "#include <stdlib.h>\n#include <assert.h>\nvoid test_exit(void) { exit(0); }\nvoid test_quick(void) { _Exit(0); }\nvoid test_fine(void) { assert(1); }\n"),
+    ] {
+        let (results, _) = run(&write(name, code));
+        for test in ["test_exit", "test_quick"] {
+            let (status, message) = outcome(&results, test);
+            assert!(status == Status::Failed && message.starts_with(early), "{name} {test}: {message}");
+        }
+        assert_eq!(get(&results, "test_fine").status, Status::Passed);
+    }
+    // A program that ends well is still fine.
+    let (results, _) = run(&write("ends.cpp", "#include <cstdlib>\nint main() { exit(0); }\n"));
+    assert_eq!(results[0].status, Status::Passed);
+    // unittest doesn't run these by itself, and calls them passed.
+    let (results, _) = run(&write("never.py", "import unittest\nclass T(unittest.TestCase):\n    async def test_async(self): assert False\n    async def test_fine(self): assert True\n    def test_generator(self):\n        yield 1\n        assert False\nclass I(unittest.IsolatedAsyncioTestCase):\n    async def test_async(self): assert False\n"));
+    let status = |name| get(&results, name).status;
+    assert_eq!([status("T.test_async"), status("T.test_fine"), status("T.test_generator"), status("I.test_async")], [Status::Failed, Status::Passed, Status::Failed, Status::Failed], "{results:#?}");
+}
+
+#[test]
+fn assert_in_cpp_means_what_it_says() {
+    let (results, note) = run(&write("asserts.cpp", r#"#include <cassert>
+#include <map>
+#include <string>
+#include <vector>
+using namespace std;
+int add(int, int) { return 0; }
+constexpr int twice(int x) { assert(x > 0); return 2 * x; }
+static_assert(twice(2) == 4);
+void test_message() { assert(add(1, 2) == 3, "adds"); }
+void test_fine() {
+    assert(add(1, 2) == 0, "adds");
+    assert(vector<int>{1, 2} == vector<int>{1, 2});
+    assert((map<int, int>{{1, 2}}.size()) == 1u, string("one"));
+    assert(true, "yes");
+}
+void test_doubles() { assert(0.1 + 0.2 == 0.3); }
+void test_float() { assert(0.1f == 0.1); }
+void test_text() { char* a = new char[1]{'a'}; char* b = new char[1]{'b'}; assert(a == b); }
+void test_word() { const char* a = "a"; assert(a == string("b")); }
+"#));
+    assert_eq!(note, "", "{results:#?}");
+    assert_eq!(outcome(&results, "test_message"), (Status::Failed, "adds".into()));
+    assert_eq!(get(&results, "test_message").sides, Some(("0".into(), "3".into())));
+    assert_eq!(get(&results, "test_fine").status, Status::Passed);
+    assert_eq!(get(&results, "test_doubles").sides, Some(("0.30000000000000004".into(), "0.3".into())));
+    let (left, right) = get(&results, "test_float").sides.clone().unwrap();
+    assert!(left != right && right == "0.1", "{left} {right}");
+    let text = get(&results, "test_text");
+    assert!(text.message.contains("is false") && text.sides.as_ref().unwrap().0.starts_with("0x"), "{text:?}");
+    assert_eq!(get(&results, "test_word").sides, Some(("\"a\"".into(), "\"b\"".into())));
+    let (results, _) = run(&write("two.cpp", "#include <cassert>\nvoid test_a() { int a = 1, b = 2; assert(a == b, a == 1); }\n"));
+    assert_eq!(results[0].name, "Compiler error", "two conditions can't be meant");
+}
+
+#[test]
+fn odd_but_ordinary_cpp_files() {
+    let (results, note) = run(&write("odd.cpp", "#include <cassert>\r\n#define int long long\r\n#define CHECK(x) \\\r\n  do { assert(x); } while (0)\r\nint big() { return 3000000000; }\r\nvoid test_first() {\r\n    CHECK(big() == 3000000000);\r\n}\r\n#if 0\r\nvoid test_old() { missing(); }\r\n#endif\r\nvoid test_last() { assert(big() == 1); }\r\n"));
+    let found: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
+    assert_eq!((found, note.as_str()), (vec![("test_first", Status::Passed), ("test_last", Status::Failed)], ""), "{results:#?}");
+}
+
+#[test]
+fn python_tests_with_processes_and_odd_text() {
+    let (results, note) = run(&write("helpers_mp.py", r#"
+from concurrent.futures import ProcessPoolExecutor
+import multiprocessing
+def double(x): return 2 * x
+def test_executor():
+    with ProcessPoolExecutor(2) as pool: assert list(pool.map(double, [1, 2])) == [2, 4]
+def test_pool():
+    with multiprocessing.get_context("spawn").Pool(2) as pool: assert pool.map(double, [1, 2]) == [2, 4]
+def test_half(): print("\ud83d")
+def test_message(): raise ValueError("\ud83d")
+def test_last(): assert 1 == 2
+"#));
+    let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
+    let (passed, failed) = (Status::Passed, Status::Failed);
+    assert_eq!(status, [("test_executor", passed), ("test_pool", passed), ("test_half", passed), ("test_message", failed), ("test_last", failed)], "{results:#?} {note}");
+    assert_eq!((get(&results, "test_half").output.as_str(), get(&results, "test_last").output.as_str()), ("?", ""));
+}
+
+/// Not a test by itself: the next one runs it in a process of its own.
+#[test]
+#[ignore]
+fn quit_during_a_run() {
+    for (name, code) in [("quit-endless.py", "while True: pass\n"), ("quit-endless.cpp", "int main() { volatile int x = 0; while (true) x = 1; }\n")] {
+        let (send, events) = channel();
+        let run = Run::start(write(name, code), |_| tools(), move |event| { let _ = send.send(event); });
+        while !matches!(events.recv_timeout(Duration::from_secs(30)).unwrap(), Event::Progress(what) if what == name) {}
+        std::thread::sleep(Duration::from_millis(300));
+        drop(run);
+    }
+    std::process::exit(0);
+}
+
+/// Quitting ends the thread that watches the program, so dropping the run has to do it all.
+#[test]
+fn nothing_is_left_after_quitting_during_a_run() {
+    let mut quits = std::process::Command::new(std::env::current_exe().unwrap()).args(["--ignored", "--exact", "quit_during_a_run"]).spawn().unwrap();
+    let id = quits.id();
+    assert!(quits.wait().unwrap().success());
+    std::thread::sleep(Duration::from_millis(300));
+    for left in ["quit-endless.py".to_string(), format!("editor-run-{id}-")] {
+        let found = std::process::Command::new("/usr/bin/pgrep").args(["-fl", &left]).output().unwrap();
+        assert!(!found.status.success(), "{}", String::from_utf8_lossy(&found.stdout));
+    }
+    let scratch = fs::read_dir(std::env::temp_dir()).unwrap().filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().starts_with(&format!("editor-run-{id}-")));
+    assert_eq!(scratch.count(), 0);
+}

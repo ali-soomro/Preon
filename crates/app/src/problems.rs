@@ -3,6 +3,7 @@
 use crate::{files, keymap::{self, Command}, look::look, paint::*, settings_screen::data_folder, workspace::*};
 use editor_core::{Document, Edit, Motion, Position};
 use editor_runner::{Status, TestResult};
+use regex::Regex;
 use gpui::{Context, MouseButton, ScrollHandle, Window, div, prelude::*, px, rgb};
 use serde_json::{Map, Value};
 use std::{
@@ -103,8 +104,13 @@ const OLD_TESTS: &str = "# ---- Tests ----";
 
 /// The same as in build.py (FNV-1a).
 fn fingerprint(text: &str) -> String {
-    let number = text.bytes().fold(0xcbf29ce484222325u64, |number, byte| (number ^ byte as u64).wrapping_mul(0x100000001b3));
-    format!("{number:016x}")
+    format!("{:016x}", fingerprint_on(START, text))
+}
+
+const START: u64 = 0xcbf29ce484222325;
+
+fn fingerprint_on(number: u64, text: &str) -> u64 {
+    text.bytes().fold(number, |number, byte| (number ^ byte as u64).wrapping_mul(0x100000001b3))
 }
 
 /// How long the description at the top is.
@@ -311,7 +317,12 @@ impl Version {
     /// Whether the tests it came with are all still there, exactly as they were. Adding your
     /// own at the end is fine.
     fn has_its_tests(&self, text: &str) -> bool {
-        text.replace("\r\n", "\n").contains(self.tests.trim())
+        let text = text.replace("\r\n", "\n");
+        let Some((before, after)) = text.split_once(self.tests.trim()) else { return false };
+        // In Python, the last thing with a name counts. So nothing of yours may have the name of
+        // a test, or of something that the tests use.
+        let names: HashSet<&str> = self.tests.lines().flat_map(outer_names).collect();
+        self.language != Language::Python || !before.lines().chain(after.lines()).flat_map(outer_names).any(|name| name == "*" || names.contains(name))
     }
 
     /// Whether these results mean it's solved: all the tests it came with have passed, so
@@ -323,6 +334,16 @@ impl Version {
     }
 }
 
+/// What a line of Python gives a name to, outside of functions and classes.
+fn outer_names(line: &str) -> Vec<&str> {
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:async )?(?:def|class) (\w+)|^(?:from .* )?import (.+)|^(?:for|del) (.+)|^(\w+(?: *, *\w+)*) *(?::[^=]*)?=(?:[^=]|$)").unwrap()
+    });
+    let Some(found) = NAMED.captures(line) else { return vec![] };
+    let names = found.iter().skip(1).flatten().next().map_or("", |names| names.as_str());
+    names.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '*').filter(|name| !name.is_empty()).collect()
+}
+
 fn test_names(text: &str) -> impl Iterator<Item = &str> {
     let tests = text.lines().filter_map(|line| line.strip_prefix("def ").or_else(|| line.strip_prefix("void ")));
     tests.filter_map(|line| line.split_once('(')).map(|(name, _)| name).filter(|name| name.starts_with("test_"))
@@ -331,9 +352,17 @@ fn test_names(text: &str) -> impl Iterator<Item = &str> {
 /// How much of the text is exactly what the editor once wrote. Your own tests can follow after
 /// an empty line.
 fn known_part(text: &str, earlier: &[String], latest: &str) -> Option<usize> {
-    let ends = text.match_indices("\n\n").map(|(end, _)| end).chain([text.trim_end().len()]);
+    let whole = text.trim_end().len();
+    let ends = text.match_indices("\n\n").map(|(end, _)| end).filter(|end| *end < whole).chain([whole]);
+    // Each part continues the one before it, so the text is only read once.
+    let (mut number, mut read) = (START, 0);
+    let parts = ends.map(|end| {
+        number = fingerprint_on(number, &text[read..end]);
+        read = end;
+        (end, format!("{number:016x}"))
+    });
     // The latest tests can begin with all the earlier ones.
-    let end = ends.filter(|end| earlier.contains(&fingerprint(&text[..*end]))).max()?;
+    let end = parts.filter(|(_, part)| earlier.contains(part)).last()?.0;
     // If what follows has one of the latest tests, it isn't all yours: one was changed.
     // Nor if it's still inside the last test.
     if text[end..].lines().find(|line| !line.trim().is_empty()).is_some_and(|line| line.starts_with([' ', '\t'])) {
@@ -826,9 +855,16 @@ mod tests {
             tests
         };
         let read = |path: &Path| std::fs::read_to_string(path).unwrap();
-        let waiting = Mutex::new(PROBLEMS.iter().flat_map(|problem| &problem.versions).collect::<Vec<_>>());
+        // Several computers can share the work: PRACTICE_PART=0/3 is the first third. Whole
+        // problems, because C++ takes much longer than Python.
+        let part = std::env::var("PRACTICE_PART").unwrap_or("0/1".into());
+        let (part, parts) = part.split_once('/').map(|(part, parts)| (part.parse::<usize>().unwrap(), parts.parse::<usize>().unwrap())).unwrap();
+        assert!(part < parts, "{part}/{parts}");
+        let mine = PROBLEMS.iter().enumerate().filter(|(i, _)| i % parts == part).flat_map(|(_, problem)| &problem.versions);
+        let waiting = Mutex::new(mine.collect::<Vec<_>>());
         std::thread::scope(|scope| {
-            for _ in 0..std::thread::available_parallelism().map_or(4, usize::from) {
+            // Much of the time goes into starting programs, so more than there are cores.
+            for _ in 0..std::thread::available_parallelism().map_or(4, usize::from) * 3 / 2 {
                 scope.spawn(|| loop {
                     let Some(version) = waiting.lock().unwrap().pop() else { return };
                     let name = &version.file;
@@ -858,6 +894,30 @@ mod tests {
             }
         });
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_problem_isnt_solved_by_other_tests_with_the_same_names() {
+        let version = PROBLEMS.iter().find(|problem| problem.title == "Invert Binary Tree").unwrap().version(Language::Python);
+        let with = |own: &str| version.has_its_tests(&format!("{}\n\n{own}\n", version.tests));
+        for own in ["def test_mine():\n    assert invert(None) is None", "from math import sqrt\nx = invert(None)", "assert invert(None) == None", "class TestMine:\n    def test_example(self): pass", "# def test_example():"] {
+            assert!(with(own), "{own}");
+        }
+        for own in ["def test_example():\n    pass", "async def test_example(): pass", "test_example = print", "a, tree = 1, 2", "def level_order(x): return 1", "from other import invert", "from other import *",
+            "import x as tree", "class invert: pass", "for tree in []: pass", "del test_example"] {
+            assert!(!with(own), "{own}");
+        }
+        assert!(!version.has_its_tests(&format!("def invert(x): pass\n{}", version.tests)));
+    }
+
+    #[test]
+    fn finding_earlier_tests_is_quick() {
+        let text = format!("one\n\ntwo{}\n\n\n", "\n\n# extra".repeat(100_000));
+        let started = std::time::Instant::now();
+        assert_eq!(known_part(&text, &[fingerprint("one"), fingerprint("one\n\ntwo")], ""), Some(8));
+        assert_eq!(known_part("one\n\ntwo\n\n\n", &[fingerprint("one\n\ntwo")], ""), Some(8));
+        assert_eq!(known_part(&text, &[], ""), None);
+        assert!(started.elapsed().as_secs() < 3);
     }
 
     /// The same tests are there in both languages.

@@ -84,7 +84,28 @@ impl Language {
             .ancestors()
             .find(|folder| has(folder, self.roots))
             .or_else(|| folder.ancestors().find(|folder| has(folder, &[".git"])))
+            // Tests in a folder of their own are for what's next to that folder.
+            .or_else(|| folder.parent().filter(|_| folder.ends_with("tests")))
             .unwrap_or(folder)
             .to_path_buf()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tests_belong_to_the_folder_above_them() {
+        let folder = std::env::temp_dir().join(format!("editor-roots-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("project/tests")).unwrap();
+        std::fs::create_dir_all(folder.join("practice/tests")).unwrap();
+        std::fs::write(folder.join("project/tests/setup.py"), "").unwrap();
+        let root = |file: &str| for_path(Path::new(file)).unwrap().root(&folder.join(file));
+        assert_eq!(root("practice/a.py"), folder.join("practice"));
+        assert_eq!(root("practice/tests/test_a.py"), folder.join("practice"));
+        assert_eq!(root("practice/tests/test_a.cpp"), folder.join("practice"));
+        assert_eq!(root("project/tests/test_a.py"), folder.join("project/tests"), "what marks a project comes first");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

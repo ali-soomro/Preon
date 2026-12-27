@@ -6,6 +6,7 @@ Needs nothing beyond Python itself.
 import ast
 import asyncio
 import contextlib
+import functools
 import inspect
 import io
 import json
@@ -16,14 +17,17 @@ import traceback
 import types
 import unittest
 
-path, marker = sys.argv[1], sys.argv[2]
+# A process that a test starts imports this file again, only to find its own way around.
+is_main = __name__ == "__main__"
+path, marker = sys.argv[1:3] if is_main else ("", "")
 # Tests in a folder of their own can import what's next to that folder.
 folders = [os.path.dirname(path)]
 if os.path.basename(folders[0]) == "tests":
     folders.append(os.path.dirname(folders[0]))
 # Deep recursion is normal in these answers. Endless recursion still ends quickly.
 sys.setrecursionlimit(10_000)
-events = os.fdopen(os.dup(1), "w", encoding="utf-8", errors="backslashreplace")
+# Half an emoji can't be sent, so it becomes a question mark.
+events = os.fdopen(os.dup(1), "w", encoding="utf-8", errors="replace")
 results = 0
 # Where the running test's code is: a file, and the first and last line inside the test.
 source = None
@@ -313,6 +317,14 @@ def main():
         run_module(module)
 
 
+def checked(case):
+    """unittest never runs the body of a method that's a generator, or async in an ordinary TestCase."""
+    method = getattr(case, case._testMethodName)
+    if inspect.isgeneratorfunction(method) or inspect.isasyncgenfunction(method) or not isinstance(case, unittest.IsolatedAsyncioTestCase):
+        setattr(case, case._testMethodName, functools.wraps(method)(lambda: call(method)))
+    return case
+
+
 def run_module(module):
     cases = unittest.TestSuite()
     found = []
@@ -321,7 +333,7 @@ def run_module(module):
         if getattr(thing, "__module__", None) != module.__name__:
             continue
         if inspect.isclass(thing) and issubclass(thing, unittest.TestCase):
-            cases.addTest(unittest.defaultTestLoader.loadTestsFromTestCase(thing))
+            cases.addTests([checked(case) for case in unittest.defaultTestLoader.loadTestsFromTestCase(thing)])
         elif inspect.isclass(thing) and name.startswith("Test") or inspect.isfunction(thing) and name.startswith("test"):
             found.append((name, thing))
     if found and shared("setup_module", module, module):
@@ -338,8 +350,9 @@ def run_module(module):
             cases.run(Reporter())
 
 
-main()
-send(event="end", results=results)
-events.flush()
-# Threads left behind by a test mustn't keep the run going.
-os._exit(0)
+if is_main:
+    main()
+    send(event="end", results=results)
+    events.flush()
+    # Threads left behind by a test mustn't keep the run going.
+    os._exit(0)

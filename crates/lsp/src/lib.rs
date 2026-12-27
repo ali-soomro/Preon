@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     ffi::OsStr,
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     ops::Range,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -118,7 +118,8 @@ impl Client {
             move || {
                 let mut stderr = BufReader::new(stderr);
                 let mut line = Vec::new();
-                while stderr.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+                // Endless lines are kept in pieces, so they can't fill up the memory.
+                while stderr.by_ref().take(64 << 10).read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
                     let mut log = log.lock().unwrap();
                     if log.len() == 20 {
                         log.remove(0);
@@ -345,8 +346,11 @@ fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
     let mut length = None;
     loop {
         let mut line = String::new();
-        if input.read_line(&mut line)? == 0 {
+        if input.by_ref().take(8 << 10).read_line(&mut line)? == 0 {
             return Ok(None);
+        }
+        if line.len() == 8 << 10 {
+            return Err(invalid("the server sent something that isn't a message"));
         }
         let line = line.trim_end();
         if line.is_empty() {
@@ -364,7 +368,8 @@ fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
     }
     let mut body = vec![0; length];
     input.read_exact(&mut body)?;
-    serde_json::from_slice(&body).map(Some).map_err(|error| invalid(&error.to_string()))
+    // One that can't be read, such as with half an emoji in it, doesn't affect the next.
+    Ok(Some(serde_json::from_slice(&body).unwrap_or(Value::Null)))
 }
 
 // ---- Turning JSON into our types. Anything malformed is skipped, never a crash. ----
@@ -479,9 +484,15 @@ mod tests {
         assert_eq!(read_message(&mut input).unwrap(), Some(message));
         assert_eq!(read_message(&mut input).unwrap(), Some(json!(1)));
         assert_eq!(read_message(&mut input).unwrap(), None);
-        for bad in ["nonsense\r\n\r\n", "Content-Length: 5\r\n\r\n{", "Content-Length: 99999999999999\r\n\r\n"] {
+        let endless = "x".repeat(100_000);
+        for bad in ["nonsense\r\n\r\n", "Content-Length: 5\r\n\r\n{", "Content-Length: 99999999999999\r\n\r\n", &endless] {
             assert!(read_message(&mut bad.as_bytes()).is_err(), "{bad:?}");
         }
+        // One that can't be read doesn't end the conversation.
+        let half = r#"{"text":"\ud83d"}"#;
+        let bytes = format!("Content-Length: {}\r\n\r\n{half}Content-Length: 1\r\n\r\n2", half.len());
+        let mut input = bytes.as_bytes();
+        assert_eq!((read_message(&mut input).unwrap(), read_message(&mut input).unwrap()), (Some(Value::Null), Some(json!(2))));
     }
 
     #[test]
