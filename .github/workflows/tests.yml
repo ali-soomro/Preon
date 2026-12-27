@@ -17,24 +17,48 @@ env:
   RUST: 1.101.0
 
 jobs:
+  # Which parts there are to run. The practice problems take the longest by far, so a pull request
+  # only runs them if it touches something they use. After a merge, they always run.
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      parts: ${{ steps.parts.outputs.parts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request is checked out as merged into main, which is the commit before that.
+          fetch-depth: 2
+      - id: parts
+        run: |
+          parts='{"name": "Everything else", "run": "cargo test --release --workspace -- --skip every_problem"}'
+          practice=1
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # 0 if nothing here has changed, 1 if something has. File names are never shown or
+            # compared here, because a pull request can call a file anything.
+            git diff --quiet --no-renames HEAD^1 HEAD -- \
+              crates/runner crates/syntax crates/app/problems crates/app/src/problems.rs crates/app/src/languages.rs \
+              ':(glob)**/Cargo.toml' ':(glob)**/Cargo.lock' .github/workflows && practice=0 || practice=$?
+          fi
+          # Anything else means that it couldn't tell. Then nothing runs, instead of too little.
+          [ "$practice" -le 1 ]
+          if [ "$practice" = 1 ]; then
+            # In thirds, so that they finish sooner.
+            for part in 0 1 2; do
+              parts="$parts, {\"name\": \"Practice problems $((part + 1))\", \"run\": \"cargo test --release -p editor --lib -- every_problem\", \"part\": \"$part/3\"}"
+            done
+          fi
+          echo "parts=[$parts]" | tee -a "$GITHUB_OUTPUT"
+
   tests:
+    needs: plan
     strategy:
       # One failing part shouldn't hide the results of the others.
       fail-fast: false
       matrix:
-        include:
-          - name: Everything else
-            run: cargo test --release --workspace -- --skip every_problem
-          # In thirds, because this takes the longest.
-          - name: Practice problems 1
-            run: cargo test --release -p editor --lib -- every_problem
-            part: 0/3
-          - name: Practice problems 2
-            run: cargo test --release -p editor --lib -- every_problem
-            part: 1/3
-          - name: Practice problems 3
-            run: cargo test --release -p editor --lib -- every_problem
-            part: 2/3
+        include: ${{ fromJSON(needs.plan.outputs.parts) }}
     name: ${{ matrix.name }}
     runs-on: macos-26
     timeout-minutes: 45
