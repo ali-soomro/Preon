@@ -128,7 +128,7 @@ fn engine() -> Sync {
 /// Writes down when you changed a setting, also while a sync is running. With a mistake in a file,
 /// it waits until that's fixed.
 pub(crate) fn notice() {
-    let _ = engine().notice(&mut SettingsFolder);
+    let _ = engine().notice(&mut SettingsFolder::default());
 }
 
 /// Changes to the settings that couldn't be written down yet are kept when the editor quits.
@@ -146,13 +146,13 @@ pub(crate) fn note_save(shared: &Shared, before: &str, after: &str) -> Vec<Chang
 fn sync(remote: &Remote, new: bool, cancelled: &AtomicBool) -> Result<Report, Error> {
     let engine = engine();
     // First, so that a change made without a connection keeps the time you made it.
-    engine.notice(&mut SettingsFolder)?;
+    engine.notice(&mut SettingsFolder::default())?;
     github::check_private(remote)?;
     // Any window can turn it off, and that has to count for all of them.
     let allowed = || {
         !cancelled.load(Ordering::Relaxed) && (new || saved_remote().is_some_and(|saved| saved.address() == remote.address()))
     };
-    engine.run(remote, &mut SettingsFolder, &allowed)
+    engine.run(remote, &mut SettingsFolder::default(), &allowed)
 }
 
 impl Workspace {

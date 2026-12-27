@@ -580,7 +580,7 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     assert!(values.0["themes/sand 2"].as_str().unwrap().contains("// mine"));
 
     // Without a connection, a change still counts from when you made it.
-    let font_size = || SettingsFolder.read().unwrap().0["settings/font_size"].clone();
+    let font_size = || SettingsFolder::default().read().unwrap().0["settings/font_size"].clone();
     look::change("font_size", Some(&json!(30)), Layer::Everywhere).unwrap();
     fs::rename(folder.join("server"), folder.join("away")).unwrap();
     w.update(cx, |w, cx| w.sync_now(cx));
@@ -683,18 +683,35 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     lock.unlock().unwrap();
 
     // A sync leaves everything alone that you're changing at that moment.
-    let before = SettingsFolder.read().unwrap().0;
+    let before = SettingsFolder::default().read().unwrap().0;
     let theirs = before["themes/sea"].as_str().unwrap().replace("#001122", "#221100");
     let incoming: Values = [("settings/font_size", json!(33)), ("keys/mac//f9", json!("edit.undo")), ("themes/sea", json!(theirs)), ("themes/sand 2", json!(null))]
         .into_iter().map(|(name, value)| (name.to_string(), value)).collect();
-    SettingsFolder.apply(&incoming, &before, &|name| incoming.contains_key(name)).unwrap();
-    assert_eq!(SettingsFolder.read().unwrap().0, before);
-    SettingsFolder.apply(&incoming, &before, &|_| false).unwrap();
-    let after = SettingsFolder.read().unwrap().0;
+    SettingsFolder::default().apply(&incoming, &before, &|name| incoming.contains_key(name)).unwrap();
+    assert_eq!(SettingsFolder::default().read().unwrap().0, before);
+    SettingsFolder::default().apply(&incoming, &before, &|_| false).unwrap();
+    let after = SettingsFolder::default().read().unwrap().0;
     assert!(incoming.iter().all(|(name, value)| after.get(name).unwrap_or(&json!(null)) == value), "{after:?}");
     let back = incoming.keys().map(|name| (name.clone(), before[name].clone())).collect();
-    SettingsFolder.apply(&back, &after, &|_| false).unwrap();
-    assert_eq!(SettingsFolder.read().unwrap().0, before);
+    SettingsFolder::default().apply(&back, &after, &|_| false).unwrap();
+    assert_eq!(SettingsFolder::default().read().unwrap().0, before);
+
+    // When something was changed is about the text that was read, not about what's there now.
+    let mut read = SettingsFolder::default();
+    let settings_text = fs::read_to_string(config().join("settings.json")).unwrap();
+    let names = ["settings/font_size", "keys/mac//f9", "themes/sea", "themes/gone"];
+    read.read().unwrap();
+    let times = names.map(|name| read.changed_at(name).unwrap());
+    std::thread::sleep(Duration::from_millis(20));
+    for name in ["settings.json", "keybindings.json", "themes/Sea.json", "themes/Sand.json"] {
+        let path = config().join(name);
+        fs::write(path.with_extension("tmp"), fs::read(&path).unwrap()).unwrap();
+        fs::rename(path.with_extension("tmp"), &path).unwrap();
+    }
+    assert_eq!(names.map(|name| read.changed_at(name).unwrap()), times);
+    read.read().unwrap();
+    assert!(names.into_iter().zip(times).all(|(name, time)| read.changed_at(name).unwrap() > time));
+    assert_eq!(fs::read_to_string(config().join("settings.json")).unwrap(), settings_text);
 
     // A change that couldn't be saved isn't one.
     values.0.insert("settings/font_size".into(), json!(41));
@@ -718,7 +735,7 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     fs::remove_dir(config().join("themes")).unwrap();
     w.update(cx, |w, cx| w.sync_now(cx));
     wait("the restoring sync", &w, cx, |w| !w.is_syncing());
-    let (values, _) = SettingsFolder.read().unwrap();
+    let (values, _) = SettingsFolder::default().read().unwrap();
     assert_eq!((&values["settings/font_size"], &values["settings/theme"], &values["keys/mac//cmd-d"]), (&json!(41), &json!("Sea"), &json!(false)));
     assert!(values["themes/sea"].as_str().unwrap().contains("#001122"));
     assert!(!config().join("themes/Evil.json").exists() && !config().join("themes/Odd.json").exists());
@@ -726,7 +743,7 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     use std::os::unix::fs::PermissionsExt;
     let themes = config().join("themes");
     fs::set_permissions(&themes, fs::Permissions::from_mode(0o111)).unwrap();
-    let unreadable = SettingsFolder.read().is_err();
+    let unreadable = SettingsFolder::default().read().is_err();
     fs::set_permissions(&themes, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(unreadable);
 

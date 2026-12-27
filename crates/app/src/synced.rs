@@ -3,10 +3,15 @@
 use crate::{files, keymap, look::{self, Layer}, jsonc};
 use editor_sync::{Error, Store, Values};
 use serde_json::Value;
-use std::{collections::BTreeSet, io, path::{Path, PathBuf}, time::SystemTime};
+use std::{collections::{BTreeMap, BTreeSet}, io, path::{Path, PathBuf}, time::SystemTime};
 
 /// Reads and changes the files in the settings folder. `this-machine.json` is left out.
-pub struct SettingsFolder;
+#[derive(Default)]
+pub struct SettingsFolder {
+    /// When each file was changed that was read last, by the names of what's in it. Not when it
+    /// was changed after that, which can be something else.
+    changed: BTreeMap<String, SystemTime>,
+}
 
 const SETTING: &str = "settings/";
 const KEYS: &str = "keys/";
@@ -22,8 +27,13 @@ fn theme_key(name: &str) -> String {
 }
 
 fn read(path: &Path) -> Result<Option<String>, Error> {
-    match files::read_config(path) {
-        Ok(text) => Ok(Some(text)),
+    Ok(read_with_time(path)?.map(|(text, _)| text))
+}
+
+/// With when this text was written, even if there's another one by now.
+fn read_with_time(path: &Path) -> Result<Option<(String, Option<SystemTime>)>, Error> {
+    match files::read_config_with_time(path) {
+        Ok(found) => Ok(Some(found)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(Error(format!("couldn't read {}: {error}", path.display()))),
     }
@@ -112,18 +122,27 @@ impl Shared {
 impl Store for SettingsFolder {
     fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
         let (mut values, mut missing) = (Values::new(), vec![]);
-        match read(&look::settings_file(Layer::Everywhere))? {
-            Some(text) => values.extend(settings(&text)?),
+        self.changed.clear();
+        let mut changed = |name: &str, time: Option<SystemTime>| time.map(|time| self.changed.insert(name.to_string(), time));
+        match read_with_time(&look::settings_file(Layer::Everywhere))? {
+            Some((text, time)) => {
+                changed(SETTING, time);
+                values.extend(settings(&text)?);
+            }
             None => missing.push(SETTING.to_string()),
         }
-        match read(&keymap::user_file())? {
-            Some(text) => values.extend(shortcuts(&text)?),
+        match read_with_time(&keymap::user_file())? {
+            Some((text, time)) => {
+                changed(KEYS, time);
+                values.extend(shortcuts(&text)?);
+            }
             None => missing.push(KEYS.to_string()),
         }
         match std::fs::metadata(look::themes_folder()) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => missing.push(THEME.to_string()),
             Err(error) => return Err(Error(format!("couldn't read the themes folder: {error}"))),
-            Ok(_) => {}
+            // Removing a theme changes the folder.
+            Ok(folder) => drop(changed(THEME, folder.modified().ok())),
         }
         let themes = look::theme_files().map_err(|error| Error(format!("couldn't read the themes folder: {error}")))?;
         for (name, path) in themes {
@@ -131,7 +150,8 @@ impl Store for SettingsFolder {
                 return Err(mistake(&format!("themes/{name}.json"), "it's too big".into()));
             }
             // It can disappear between listing and reading.
-            let Some(text) = read(&path)? else { continue };
+            let Some((text, time)) = read_with_time(&path)? else { continue };
+            changed(&theme_key(&name), time);
             look::parse_theme(&text).map_err(|problem| mistake(&format!("themes/{name}.json"), problem))?;
             if values.insert(theme_key(&name), Value::from(text)).is_some() {
                 return Err(mistake(&format!("themes/{name}.json"), "another theme's name differs only in capitals".into()));
@@ -141,15 +161,8 @@ impl Store for SettingsFolder {
     }
 
     fn changed_at(&self, name: &str) -> Option<SystemTime> {
-        let path = if name.starts_with(SETTING) {
-            look::settings_file(Layer::Everywhere)
-        } else if name.starts_with(KEYS) {
-            keymap::user_file()
-        } else {
-            // Removing a theme changes the folder.
-            look::theme_file(name.strip_prefix(THEME)?).ok()?.unwrap_or_else(look::themes_folder)
-        };
-        std::fs::metadata(path).ok()?.modified().ok()
+        let part = [SETTING, KEYS, THEME].into_iter().find(|part| name.starts_with(part))?;
+        self.changed.get(name).or_else(|| self.changed.get(part)).copied()
     }
 
     /// A theme can be an evening of work. For anything else, the shared value is fine.

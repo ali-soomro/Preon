@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
-    io::{self, Write},
+    io::{self, Read, Write},
     os::unix::fs::MetadataExt,
     path::Path,
     time::{Duration, SystemTime},
@@ -57,10 +57,18 @@ pub fn read(path: &Path) -> io::Result<(String, Option<Stamp>)> {
 /// Reads a file from the settings folder. Anything but an ordinary file, such as a pipe, could
 /// wait forever.
 pub fn read_config(path: &Path) -> io::Result<String> {
+    Ok(read_config_with_time(path)?.0)
+}
+
+/// Also when this text was written. If the file is replaced meanwhile, both are of the old one.
+pub fn read_config_with_time(path: &Path) -> io::Result<(String, Option<SystemTime>)> {
     if !fs::metadata(path)?.is_file() {
         return Err(io::Error::other("it isn't a file"));
     }
-    fs::read_to_string(path)
+    let mut file = File::open(path)?;
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok((text, file.metadata().and_then(|metadata| metadata.modified()).ok()))
 }
 
 /// Writes a new file next to the old one, then swaps it in. A crash at any point leaves
