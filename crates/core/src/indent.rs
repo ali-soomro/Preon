@@ -36,6 +36,8 @@ enum Within {
 struct Line {
     /// How many brackets it opens and doesn't close.
     open: i32,
+    /// How many it closes that were opened in lines above it.
+    closed: i32,
     /// The last character that isn't a space or in a comment.
     last: Option<char>,
     /// Whether it ends in the middle of an ordinary string.
@@ -44,8 +46,10 @@ struct Line {
 
 /// Reads a line that starts `within` something, which becomes what it ends in.
 fn read(line: &str, language: Indent, within: &mut Within) -> Line {
-    let mut found = Line { open: 0, last: None, in_string: false };
+    let mut found = Line { open: 0, closed: 0, last: None, in_string: false };
     let (mut quote, mut next, mut before) = (None, 0, ' ');
+    // Whether the word that's being read is a number, such as 0xFF.
+    let mut number: Option<bool> = None;
     for (at, c) in line.char_indices() {
         // Part of something that was already read.
         if at < next {
@@ -79,12 +83,17 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
             }
             Within::Code => {}
         }
+        // As in 1'000'000 and 0xFF'FF.
+        let separator = c == '\'' && quote.is_none() && language == Indent::Braces && number == Some(true);
+        if !separator {
+            let in_word = c.is_ascii_alphanumeric() || c == '_';
+            number = in_word.then(|| number.unwrap_or(c.is_ascii_digit()));
+        }
         match (quote, c) {
+            _ if separator => {}
             (Some(_), '\\') => next += rest.chars().nth(1).map_or(0, char::len_utf8),
             (Some(q), c) if c == q => quote = None,
             (Some(_), _) => {}
-            // As in 1'000'000 and 0xFF'FF.
-            (None, '\'') if language == Indent::Braces && in_number(&line[..at]) => {}
             (None, '"') if language == Indent::Braces && previous == 'R' && raw_name(&rest[1..]).is_some() => {
                 let (name, length) = raw_name(&rest[1..]).unwrap();
                 (*within, next) = (Within::Raw(name, length), at + length + 2);
@@ -103,7 +112,10 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
                 continue;
             }
             (None, '(' | '[' | '{') => found.open += 1,
-            (None, ')' | ']' | '}') => found.open -= 1,
+            (None, ')' | ']' | '}') => {
+                found.open -= 1;
+                found.closed = found.closed.max(-found.open);
+            }
             _ => {}
         }
         if !c.is_whitespace() {
@@ -112,12 +124,6 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
     }
     found.in_string = quote.is_some();
     found
-}
-
-/// Whether text ends in a number, such as 0xFF.
-fn in_number(text: &str) -> bool {
-    let start = text.rfind(|c: char| !c.is_ascii_alphanumeric() && c != '\'').map_or(0, |at| at + 1);
-    text[start..].starts_with(|c: char| c.is_ascii_digit())
 }
 
 /// The name in R"name(, from just after the quote.
@@ -153,6 +159,15 @@ impl Document {
         Some((top, found))
     }
 
+    /// Whether something typed here is part of a string, also if it isn't closed yet.
+    pub fn is_in_string(&self, at: usize, language: Indent) -> bool {
+        let line = self.line_of(at);
+        let Some((_, found)) = self.withins(line, line, language) else { return false };
+        let mut within = found[found.len() - 1];
+        let read = read(&self.slice(self.line_start(line)..at), language, &mut within);
+        read.in_string || matches!(within, Within::Quotes(_) | Within::Raw(..))
+    }
+
     /// Starts a new line with the indentation that the code asks for. `unit` is one step.
     pub fn newline_as(&mut self, language: Indent, unit: &str) {
         let mut edits = vec![];
@@ -169,11 +184,15 @@ impl Document {
             // A cursor can be inside a Windows line ending, past the end of the line.
             let rest = self.slice(range.end..self.line_end(self.line_of(range.end)).max(range.end));
             let ending = self.line_ending(line);
-            let base = leading(&head);
             // Inside a long string or comment, it's text and not code.
             let mut within = withins.as_ref().map_or(Within::Comment, |(top, found)| found[line - top]);
             let starts_in_code = within == Within::Code;
-            let Line { open, last, .. } = read(&head, language, &mut within);
+            let Line { open, closed, last, .. } = read(&head, language, &mut within);
+            // A line that closes brackets from above belongs to the line that opened them.
+            let above = withins.as_ref().filter(|_| closed > 0 && within == Within::Code);
+            let base = above.and_then(|(top, found)| self.indent_of_opener(*top, &found[..=line - top], language, closed));
+            let base = base.unwrap_or_else(|| leading(&head).to_string());
+            let base = base.as_str();
             let word = if starts_in_code { first_word(&head) } else { "" };
             let mut indent = base.to_string();
             let mut after = String::new();
@@ -236,7 +255,7 @@ impl Document {
             let indent = if above.last() != Some(&Within::Code) {
                 None
             } else if closes {
-                if head.trim().is_empty() { self.indent_of_opener(top, above, language) } else { None }
+                if head.trim().is_empty() { self.indent_of_opener(top, above, language, 1) } else { None }
             } else {
                 self.indent_of_block(top, above, &head)
             };
@@ -255,14 +274,15 @@ impl Document {
         aligned
     }
 
-    /// The indentation of the line with the bracket that's still open. `withins` is what the
-    /// lines from `top` start within, and the last of them has the cursor.
-    fn indent_of_opener(&self, top: usize, withins: &[Within], language: Indent) -> Option<String> {
+    /// The indentation of the line with the bracket that's still open, or with the first of
+    /// `count` of them. `withins` is what the lines from `top` start within, and the last of
+    /// them has the cursor.
+    fn indent_of_opener(&self, top: usize, withins: &[Within], language: Indent, count: i32) -> Option<String> {
         let mut open = 0;
         for (i, within) in withins[..withins.len() - 1].iter().enumerate().rev() {
             let text = self.line_text(top + i);
             open += read(&text, language, &mut within.clone()).open;
-            if open > 0 {
+            if open >= count {
                 return Some(leading(&text).to_string());
             }
         }

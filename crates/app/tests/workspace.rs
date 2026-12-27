@@ -984,3 +984,69 @@ fn backtick_shows_and_hides_the_panel(cx: &mut TestAppContext) {
     cx.simulate_input("`");
     assert_eq!(text(&w, cx), "`");
 }
+
+/// With the real language servers, which offer hundreds of names after a colon if they're asked.
+#[gpui::test]
+fn enter_after_a_colon_starts_a_new_line(cx: &mut TestAppContext) {
+    let folder = folder("colon");
+    let (py, cpp) = (folder.join("a.py"), folder.join("a.cpp"));
+    fs::write(&py, "value = 1\n").unwrap();
+    fs::write(&cpp, "int value = 1;\n").unwrap();
+    let (w, cx) = start(cx, &[&py, &cpp]);
+    for (file, typed, wanted) in [(&py, "if value:", "if value:\n    "), (&cpp, "struct S { public:", "struct S { public:\n")] {
+        w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
+        cx.run_until_parked();
+        // Once it answers for a name, it's ready.
+        cx.simulate_keystrokes("cmd-down");
+        cx.simulate_input("val");
+        wait("completions", &w, cx, |w| w.completions().iter().any(|item| item.contains("value")));
+        cx.simulate_keystrokes("backspace backspace backspace");
+        assert!(w.read_with(cx, |w, _| w.completions().is_empty()), "nothing is typed any more");
+        cx.simulate_input(typed);
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(25));
+            cx.run_until_parked();
+        }
+        cx.simulate_keystrokes("enter");
+        assert!(text(&w, cx).trim_end_matches(' ').ends_with(wanted.trim_end_matches(' ')), "{}", text(&w, cx));
+        cx.simulate_keystrokes("cmd-z cmd-z cmd-z cmd-s");
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn backticks_are_typed_in_text(cx: &mut TestAppContext) {
+    let folder = folder("backticks-in-text");
+    let (py, cpp) = (folder.join("a.py"), folder.join("a.cpp"));
+    fs::write(&py, "").unwrap();
+    fs::write(&cpp, "").unwrap();
+    let (w, cx) = start(cx, &[&py]);
+    for (file, typed) in [(&py, "print(\"use `ls`\")"), (&py, "# é`"), (&cpp, "auto s = \"a`b\";"), (&cpp, "// é`")] {
+        w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("cmd-a backspace");
+        for c in typed.chars() {
+            if c == '`' {
+                // The colours follow a moment after typing.
+                for _ in 0..8 { std::thread::sleep(Duration::from_millis(10)); cx.run_until_parked(); }
+            }
+            cx.simulate_input(&c.to_string());
+        }
+        assert_eq!((text(&w, cx), w.read_with(cx, |w, _| w.is_panel_open())), (typed.to_string(), false));
+        cx.simulate_keystrokes("cmd-s");
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn cutting_leaves_other_cursors_alone(cx: &mut TestAppContext) {
+    let file = folder("cutting").join("a.txt");
+    fs::write(&file, "foo\nbar\nbaz").unwrap();
+    let (w, cx) = start(cx, &[&file]);
+    cx.simulate_keystrokes("shift-right shift-right ctrl-shift-down");
+    if w.read_with(cx, |w, _| w.selected().len()) == 1 { w.update_in(cx, |w, window, cx| w.run(&Run(Command::CursorBelow), window, cx)); }
+    assert_eq!(w.read_with(cx, |w, _| w.selected()), ["fo", ""]);
+    cx.simulate_keystrokes("cmd-x");
+    assert_eq!(text(&w, cx), "o\nbar\nbaz");
+    assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("fo"));
+}

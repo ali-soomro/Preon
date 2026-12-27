@@ -113,15 +113,74 @@ fn random_editing_undoes_and_redoes_exactly() {
             assert_eq!(server, text(&document), "language server went out of step");
         }
         let last = text(&document);
+        // Anything already undone during the run comes back too, so count what was done.
+        let done = document.undo.len();
         while document.undo() { check(&document); }
         assert_eq!(text(&document), original);
         assert!(!document.is_modified());
+        for _ in 0..done { assert!(document.redo()); check(&document); }
+        assert_eq!(text(&document), last);
         while document.redo() { check(&document); }
-        // Anything already undone during the run comes back too, so compare only if none was.
-        if document.undo.len() == 0 { assert_eq!(text(&document), last); }
         replay(&mut server, document.take_changes());
         assert_eq!(server, text(&document));
     }
+}
+
+#[test]
+fn deletes_only_what_it_should() {
+    for (before, after) in [("|    foo", "|    foo"), ("  |  foo", "|  foo"), ("    |foo", "|foo"), ("    fo|o", "    |o")] {
+        let mut document = doc(before);
+        document.delete(Motion::LineStart);
+        assert_eq!(show(&document), after, "{before}");
+    }
+    let mut document = Document::new("foo\nbar\n");
+    document.set_selections(vec![Selection { anchor: 0, head: 2 }, Selection::cursor(6)]);
+    assert_eq!(document.copy(), "fo");
+    document.delete_selected();
+    assert_eq!(text(&document), "o\nbar\n");
+}
+
+#[test]
+fn pasted_lines_end_like_the_others() {
+    let pasted = |into: &str, at: usize, pasted: &str| {
+        let mut document = Document::new(into);
+        document.set_selections(vec![Selection::cursor(at)]);
+        document.paste(pasted);
+        text(&document)
+    };
+    assert_eq!(pasted("a\r\nb\r\n", 3, "x\ny\n"), "a\r\nx\r\ny\r\nb\r\n");
+    assert_eq!(pasted("a\nb\n", 2, "x\r\ny\r\n"), "a\nx\ny\nb\n");
+    assert_eq!(pasted("", 0, "x\r\ny"), "x\r\ny", "as it is, if there's nothing to go by");
+}
+
+#[test]
+fn indentation_with_odd_text() {
+    let enter = |before: &str, language| {
+        let mut document = Document::new(before);
+        document.set_selections(vec![Selection::cursor(before.len())]);
+        document.newline_as(language, "    ");
+        text(&document)[before.len() + 1..].to_string()
+    };
+    // Letters of any size before an apostrophe.
+    for line in ["café'", "élan's", "#error café's {", "漢'"] { enter(line, Indent::Braces); }
+    // Quick, however many separators a number has.
+    let started = std::time::Instant::now();
+    assert_eq!(enter(&format!("  int n = 1{};", "'0".repeat(200_000)), Indent::Braces), "  ");
+    assert!(started.elapsed().as_secs() < 5);
+    assert_eq!(enter("f(0xFF'FF, L'(', u8'{', x_1);", Indent::Braces), "");
+    // The end of brackets that go over several lines belongs to where they began.
+    assert_eq!(enter("  def f(\n        a,\n        b):", Indent::Python), "      ");
+    assert_eq!(enter("x = f(a,\n      g(b,\n        c))", Indent::Python), "");
+    assert_eq!(enter("  void f(int a,\n         int b) {", Indent::Braces), "      ");
+    assert_eq!(enter("f(g(1,\n    2),", Indent::Python), "");
+}
+
+#[test]
+fn knows_what_is_in_a_string() {
+    let inside = |text: &str, language| Document::new(text).is_in_string(text.len(), language);
+    for text in ["print(\"use ", "x = 'a", "\"\"\"a\nb ", "'a\\'"] { assert!(inside(text, Indent::Python), "{text}"); }
+    for text in ["print(\"use\"", "x = ", "# don't ", "\"\"\"a\nb\"\"\" "] { assert!(!inside(text, Indent::Python), "{text}"); }
+    assert!(inside("auto s = R\"(a\n", Indent::Braces) && !inside("int n = 1'0", Indent::Braces) && !inside("\"a", Indent::Keep));
 }
 
 #[test]

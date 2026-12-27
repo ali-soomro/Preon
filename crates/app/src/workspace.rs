@@ -129,7 +129,8 @@ enum Ask {
     Completion,
     Hover,
     Definition,
-    Rename,
+    /// Holds the name it had.
+    Rename(String),
     Format,
 }
 
@@ -151,6 +152,9 @@ pub(crate) struct Popup {
     /// Indices into `items` that match what's typed.
     pub(crate) shown: Vec<usize>,
     pub(crate) selected: usize,
+    /// You opened it yourself, or moved in it. Otherwise it only offers something, and must
+    /// not get in the way of starting a new line.
+    wanted: bool,
 }
 
 impl Popup {
@@ -181,6 +185,10 @@ pub struct Workspace {
     pub(crate) front: Option<Page>,
     pub(crate) changing_shortcut: bool,
     pub(crate) marked: Option<Range<usize>>,
+    /// Where that text starts at every cursor, the first one included.
+    marked_at: Vec<usize>,
+    /// You asked for the next list of completions, instead of it opening while you type.
+    list_wanted: bool,
     pub(crate) bounds: Bounds<Pixels>,
     /// Where the main cursor was last drawn.
     pub(crate) caret: Point<Pixels>,
@@ -213,7 +221,8 @@ pub(crate) enum Then {
     Show,
     /// To a place in the file, and then perhaps a little further.
     GoTo(Position, Option<Motion>),
-    Apply(Vec<TextEdit>),
+    /// Changes that replace this name everywhere they're made.
+    Apply(Vec<TextEdit>, String),
 }
 
 impl Workspace {
@@ -288,6 +297,8 @@ impl Workspace {
             front: None,
             changing_shortcut: false,
             marked: None,
+            marked_at: vec![],
+            list_wanted: false,
             bounds: Bounds::default(),
             caret: Point::default(),
             box_caret: Point::default(),
@@ -345,9 +356,11 @@ impl Workspace {
     }
     /// The colour of the text at an offset, once it's known.
     pub fn style_at(&self, at: usize) -> Option<editor_syntax::Style> {
-        let (tab, end) = (self.tab(), self.tab().document.len().min(at + 1));
+        let (tab, text) = (self.tab(), self.tab().document.snapshot());
         let colours = tab.colours.as_ref()?;
-        let styles = colours.grammar.styles(colours.tree.as_ref()?, &tab.document.snapshot(), at..end);
+        // All of the character, which can be several bytes.
+        let end = text.char_to_byte((text.byte_to_char(at.min(text.len_bytes())) + 1).min(text.len_chars()));
+        let styles = colours.grammar.styles(colours.tree.as_ref()?, &text, at..end);
         styles.first().map(|(_, style)| *style)
     }
     pub fn match_count(&self) -> usize {
@@ -717,7 +730,7 @@ impl Workspace {
                         this.add_tab(Some(path), document, disk);
                         this.active
                     });
-                    if let Then::Apply(_) = then {
+                    if let Then::Apply(..) = then {
                         // Stay where you were. And edits made since make the changes out of date.
                         this.active = this.index_of(before).unwrap_or(this.active);
                         if this.tabs[index].document.version() != 0 {
@@ -750,8 +763,18 @@ impl Workspace {
                 }
                 self.tab_mut().reveal = true;
             }
-            Then::Apply(edits) => {
-                self.apply(index, edits);
+            Then::Apply(edits, name) => {
+                // The file may have changed since the language server read it.
+                let document = &self.tabs[index].document;
+                let there = |edit: &TextEdit| {
+                    let (start, end) = (document.offset(edit.range.start), document.offset(edit.range.end));
+                    start <= end && document.slice(start..end).contains(&name)
+                };
+                if edits.iter().all(there) {
+                    self.apply(index, edits);
+                } else {
+                    self.message = format!("{} changed meanwhile, so it wasn't renamed there", self.tabs[index].name());
+                }
             }
         }
         cx.notify();
@@ -989,9 +1012,14 @@ impl Workspace {
         if let Some(popup) = &mut self.popup {
             let count = popup.shown.len();
             match command {
-                Up => return popup.selected = (popup.selected + count - 1) % count,
-                Down => return popup.selected = (popup.selected + 1) % count,
-                Newline | Indent => return self.accept_completion(),
+                Up | Down => {
+                    popup.wanted = true;
+                    popup.selected = (popup.selected + if *command == Up { count - 1 } else { 1 }) % count;
+                    return;
+                }
+                // Otherwise it starts a new line, as if the list weren't there.
+                Newline if self.is_choosing() => return self.accept_completion(),
+                Indent => return self.accept_completion(),
                 Cancel => return self.popup = None,
                 _ => {}
             }
@@ -1062,7 +1090,10 @@ impl Workspace {
             }
             Cancel => document.single_cursor(),
 
-            Complete => self.ask(Ask::Completion),
+            Complete => {
+                self.list_wanted = true;
+                self.ask(Ask::Completion);
+            }
             Hover => self.ask(Ask::Hover),
             Definition => self.ask(Ask::Definition),
             Format => return self.format(window, cx),
@@ -1140,7 +1171,9 @@ impl Workspace {
                 let (name, position) = (name.slice(0..name.len()).trim().to_string(), *position);
                 self.rename = None;
                 if !name.is_empty() {
-                    self.ask_with(Ask::Rename, |client, path, _| client.rename(path, position, &name));
+                    let document = &self.tab().document;
+                    let old = document.slice(document.word_at(document.offset(position)));
+                    self.ask_with(Ask::Rename(old), |client, path, _| client.rename(path, position, &name));
                 }
             }
             command => {
@@ -1460,7 +1493,8 @@ impl Workspace {
         self.changed(self.active);
         let last = text.chars().last().unwrap_or(' ');
         let word = last.is_alphanumeric() || last == '_';
-        if word || matches!(last, '.' | '>' | ':') {
+        self.list_wanted = false;
+        if word || self.is_after_member_sign() {
             if word { self.filter_popup() } else { self.popup = None }
             if self.tab().document.selections().len() == 1 {
                 self.ask(Ask::Completion);
@@ -1468,6 +1502,25 @@ impl Workspace {
         } else {
             self.popup = None;
         }
+    }
+
+    /// Whether the cursor is after something like `list.` or `std::`, where a name must follow.
+    /// A single `:` or `>` ends something instead.
+    fn is_after_member_sign(&self) -> bool {
+        let document = &self.tab().document;
+        let at = document.selections()[0].head;
+        let before = document.slice(document.floor(at.saturating_sub(2))..at);
+        before.ends_with('.') || self.indentation().0 == Indentation::Braces && (before == "::" || before == "->")
+    }
+
+    /// Whether Enter takes something from the list of completions.
+    fn is_choosing(&self) -> bool {
+        let Some(popup) = &self.popup else { return false };
+        let typed = self.tab().document.slice(self.typed_word());
+        let index = popup.shown[popup.selected];
+        // Taking what's there already would change nothing.
+        let same = popup.items[index].text == typed && popup.extra[index].is_empty() && popup.replaces[index].is_none_or(|(_, after)| after == 0);
+        (popup.wanted || !typed.is_empty()) && !same
     }
 
     /// How this file is indented: the language's rules, and one step.
@@ -1495,7 +1548,8 @@ impl Workspace {
         let after = if at < tab.document.len() { self.style_at(at) } else { None };
         let string = |style| matches!(style, Some(editor_syntax::Style::String | editor_syntax::Style::Escape));
         // Right after a comment still belongs to it. Right after a string doesn't.
-        before != Some(editor_syntax::Style::Comment) && !(string(before) && string(after))
+        let in_string = string(before) && string(after) || tab.document.is_in_string(at, self.indentation().0);
+        before != Some(editor_syntax::Style::Comment) && !in_string
     }
 
     /// Must follow every change to a document, so its language server stays in step.
@@ -1689,7 +1743,7 @@ impl Workspace {
             Event::Response { id, result } => {
                 let Some(pending) = self.pending.remove(&(generation, id)) else { return };
                 if pending.edits != self.edits || pending.tab != self.tab().id {
-                    if matches!(pending.ask, Ask::Rename | Ask::Format) {
+                    if matches!(pending.ask, Ask::Rename(_) | Ask::Format) {
                         self.message = "Cancelled, because something changed while waiting".into();
                     }
                     return;
@@ -1721,14 +1775,15 @@ impl Workspace {
                 let extra = items.iter().map(|item| {
                     let edits = item.extra.iter().map(|edit| {
                         let (start, end) = (document.offset(edit.range.start), document.offset(edit.range.end));
-                        let after = start >= cursor;
+                        // A backwards one stays as it is, so that it's noticed later.
+                        let after = start >= cursor && end >= start;
                         let range = if after { start - cursor..end - cursor } else { start..end };
                         (after, Edit { range, text: edit.text.clone() })
                     });
                     edits.collect()
                 });
                 let (replaces, extra) = (replaces.collect(), extra.collect());
-                self.popup = Some(Popup { items, replaces, extra, shown: vec![], selected: 0 });
+                self.popup = Some(Popup { items, replaces, extra, shown: vec![], selected: 0, wanted: self.list_wanted });
                 self.filter_popup();
             }
             Ask::Hover => {
@@ -1746,17 +1801,22 @@ impl Workspace {
             Ask::Format => {
                 self.apply(self.active, lsp::text_edits(&value));
             }
-            Ask::Rename => {
+            Ask::Rename(name) => {
                 let Some(files) = lsp::workspace_edit(&value).filter(|files| !files.is_empty()) else {
                     self.message = "That can't be renamed".into();
                     return;
                 };
-                let count = files.len();
+                let files: Vec<_> = files.into_iter().map(|(path, edits)| (std::fs::canonicalize(&path).unwrap_or(path), edits)).collect();
+                let only_here = files.len() == 1 && self.tab().path.as_ref() == Some(&files[0].0);
+                // First, because a file that's left out says so instead.
+                self.message = match files.len() {
+                    _ if only_here => "Renamed in this file only".into(),
+                    1 => "Renamed in 1 file. Remember to save it.".into(),
+                    count => format!("Renamed in {count} files. Remember to save them all."),
+                };
                 for (path, edits) in files {
-                    let path = std::fs::canonicalize(&path).unwrap_or(path);
-                    self.open_then(path, Then::Apply(edits), window, cx);
+                    self.open_then(path, Then::Apply(edits, name.clone()), window, cx);
                 }
-                self.message = if count == 1 { "Renamed in this file only".into() } else { format!("Renamed in {count} files. Remember to save them all.") };
             }
         }
     }
@@ -1824,8 +1884,18 @@ impl Workspace {
     }
 
     fn filter_popup(&mut self) {
-        let typed = self.tab().document.slice(self.typed_word()).to_lowercase();
+        let word = self.typed_word();
+        let typed = self.tab().document.slice(word.clone()).to_lowercase();
+        let offers = !typed.is_empty() || self.is_after_member_sign();
         let Some(popup) = &mut self.popup else { return };
+        // After deleting everything that was typed, there's nothing to complete. And after
+        // deleting more than that, the list no longer knows what to replace.
+        let starts = popup.replaces.iter().flatten().map(|(start, _)| *start);
+        let changes = popup.extra.iter().flatten().filter(|(after, _)| !after).map(|(_, edit)| edit.range.end);
+        if !(offers || popup.wanted) || starts.chain(changes).any(|at| at > word.end) {
+            self.popup = None;
+            return;
+        }
         let rank = |item: &Completion| {
             let name = item.filter.to_lowercase();
             if name.starts_with(&typed) {
@@ -1861,26 +1931,24 @@ impl Workspace {
                 Edit { range: base + edit.range.start..base + edit.range.end, text: edit.text.clone() }
             })
             .collect();
+        let (from, length) = (main.range.start, main.text.len());
+        edits.push(main);
+        edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
         // Never apply only part of a completion.
-        if edits.iter().any(|edit| edit.range.end > main.range.start && edit.range.start < main.range.end) {
+        let valid = edits.iter().all(|edit| edit.range.start <= edit.range.end && edit.range.end <= document.len())
+            && edits.windows(2).all(|pair| pair[0].range.end <= pair[1].range.start);
+        if !valid {
             self.message = "That completion doesn't make sense here, so it was ignored".into();
             return;
         }
         // Text after the cursor may be replaced too, so say where the cursor belongs.
-        let shift: isize = edits
-            .iter()
-            .filter(|edit| edit.range.end <= main.range.start)
-            .map(|edit| edit.text.len() as isize - edit.range.len() as isize)
-            .sum();
-        let cursor = (main.range.start + main.text.len()).strict_add_signed(shift);
-        edits.push(main);
-        edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
-        if edits.windows(2).all(|pair| pair[0].range.end <= pair[1].range.start) {
-            document.edit(edits);
-            document.set_selections(vec![Selection::cursor(cursor)]);
-            self.tab_mut().reveal = true;
-            self.changed(self.active);
-        }
+        let earlier = edits.iter().filter(|edit| edit.range.end <= from && edit.range.start < from);
+        let shift: isize = earlier.map(|edit| edit.text.len() as isize - edit.range.len() as isize).sum();
+        let cursor = (from + length).strict_add_signed(shift);
+        document.edit(edits);
+        document.set_selections(vec![Selection::cursor(cursor)]);
+        self.tab_mut().reveal = true;
+        self.changed(self.active);
     }
 
     fn next_problem(&mut self) {
@@ -1953,6 +2021,32 @@ impl Workspace {
         // A huge selection is reported only in part.
         let end = document.floor(line_end.min(from + 2000)).max(start);
         (start, document.slice(start..end))
+    }
+
+    /// The same as `input_range`, at every cursor: composed characters go to all of them, like
+    /// ordinary typing. Only the first one if the others don't have the same text there.
+    fn input_ranges(&self, range: Option<Range<usize>>) -> Vec<Range<usize>> {
+        let document = self.reading_document();
+        let first = self.input_range(range.clone());
+        if range.is_none() && self.marked.is_none() {
+            return document.selections().iter().map(Selection::range).collect();
+        }
+        let places: Vec<usize> = match &self.marked {
+            Some(_) => self.marked_at.clone(),
+            None => document.selections().iter().map(|selection| selection.range().start).collect(),
+        };
+        let Some(main) = places.first().copied() else { return vec![first] };
+        let (before, text) = (first.start as isize - main as isize, document.slice(first.clone()));
+        let ranges: Option<Vec<Range<usize>>> = places
+            .iter()
+            .map(|place| {
+                let start = place.checked_add_signed(before)?;
+                let end = start + first.len();
+                let fits = end <= document.len() && document.floor(start) == start && document.floor(end) == end;
+                (fits && document.slice(start..end) == text).then_some(start..end)
+            })
+            .collect();
+        ranges.filter(|ranges| ranges.windows(2).all(|pair| pair[0].end <= pair[1].start)).unwrap_or_else(|| vec![first])
     }
 
     fn input_range(&self, range: Option<Range<usize>>) -> Range<usize> {
@@ -2030,9 +2124,9 @@ pub(crate) fn edit_text(document: &mut Document, command: Command, page: isize, 
                     });
                     document.set_selections(lines.collect());
                 }
-                // With everything already selected, the direction doesn't matter.
+                // Exactly what was copied, so nothing at the other cursors.
                 if document.selections().iter().any(|s| !s.is_empty()) {
-                    document.delete(Motion::Right);
+                    document.delete_selected();
                 }
             }
             Paste => {
@@ -2203,8 +2297,9 @@ impl EntityInputHandler for Workspace {
         // Ordinary typing goes to every cursor. The system names a range only when it's
         // replacing something, such as the end of a composed character.
         if range.is_some() || self.marked.is_some() {
-            let range = self.input_range(range);
-            self.input_document().set_selections(vec![Selection { anchor: range.start, head: range.end }]);
+            let ranges = self.input_ranges(range);
+            let selections = ranges.into_iter().map(|range| Selection { anchor: range.start, head: range.end });
+            self.input_document().set_selections(selections.collect());
         }
         self.marked = None;
         self.typed(text);
@@ -2214,13 +2309,20 @@ impl EntityInputHandler for Workspace {
 
     fn replace_and_mark_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, selected: Option<Range<usize>>, window: &mut Window, cx: &mut Context<Self>) {
         self.popup = None;
-        let range = self.input_range(range);
-        let start = range.start;
+        let ranges = self.input_ranges(range);
+        // Where each one is once the ones before it are replaced.
+        let mut starts = vec![];
+        let mut shift = 0isize;
+        for range in &ranges {
+            starts.push(range.start.strict_add_signed(shift));
+            shift += text.len() as isize - range.len() as isize;
+        }
         let document = self.input_document();
-        document.edit(vec![Edit { range, text: text.to_string() }]);
+        document.edit(ranges.into_iter().map(|range| Edit { range, text: text.to_string() }).collect());
         let within = selected.map_or(text.len()..text.len(), |s| from_utf16(text, s.start)..from_utf16(text, s.end));
-        document.set_selections(vec![Selection { anchor: start + within.start, head: start + within.end }]);
-        self.marked = (!text.is_empty()).then_some(start..start + text.len());
+        document.set_selections(starts.iter().map(|start| Selection { anchor: start + within.start, head: start + within.end }).collect());
+        self.marked = (!text.is_empty()).then_some(starts[0]..starts[0] + text.len());
+        self.marked_at = starts;
         if self.goto.is_some() {
             self.update_goto();
         } else if self.front.is_some() {
@@ -2317,6 +2419,118 @@ mod tests {
         });
     }
 
+    /// The text after opening a list, doing something, and pressing Enter.
+    fn enter_after(cx: &mut TestAppContext, path: &str, text: &str, item: &str, act: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>)) -> String {
+        let (workspace, cx) = with(cx, "");
+        workspace.update_in(cx, |w, window, cx| {
+            w.tab_mut().path = Some(path.into());
+            w.typed(text);
+            w.answered(Ask::Completion, json!([{ "label": item }, { "label": "Zebra" }]), window, cx);
+            act(w, window, cx);
+            w.run(&Run(Command::Newline), window, cx);
+            w.text()
+        })
+    }
+
+    #[gpui::test]
+    fn enter_starts_a_new_line_unless_you_are_choosing(cx: &mut TestAppContext) {
+        let nothing = |_: &mut Workspace, _: &mut Window, _: &mut Context<Workspace>| {};
+        for (path, text, wanted) in [
+            ("/a.py", "if x:", "if x:\n    "), ("/a.py", "def f() ->", "def f() ->\n"), ("/a.cpp", "case 1:", "case 1:\n    "),
+            ("/a.cpp", "template <typename T>", "template <typename T>\n"), ("/a.py", "# done.", "# done.\n"),
+        ] {
+            assert_eq!(enter_after(cx, path, text, "False", nothing), wanted, "{text}");
+        }
+        // What's there already doesn't need completing.
+        assert_eq!(enter_after(cx, "/a.py", "pass", "pass", nothing), "pass\n");
+        // But a word that's begun does, and so does something that you moved to.
+        assert_eq!(enter_after(cx, "/a.py", "Fal", "False", nothing), "False");
+        assert_eq!(enter_after(cx, "/a.py", "x.", "real", |w, window, cx| w.run(&Run(Command::Down), window, cx)), "x.real");
+        assert_eq!(enter_after(cx, "/a.py", "x.", "real", |w, window, cx| {
+            w.list_wanted = true;
+            w.answered(Ask::Completion, json!([{ "label": "imag" }]), window, cx);
+        }), "x.imag");
+        // Deleting everything that was typed leaves nothing to complete.
+        let delete = |w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| for _ in 0..3 { w.run(&Run(Command::DeleteLeft), window, cx) };
+        assert_eq!(enter_after(cx, "/a.py", "val", "ValueError", delete), "\n");
+        assert_eq!(enter_after(cx, "/a.py", "x.val", "value", delete), "x.\n");
+    }
+
+    #[gpui::test]
+    fn deleting_past_what_a_completion_replaces_closes_the_list(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "ab f");
+        workspace.update_in(cx, |w, window, cx| {
+            w.tab_mut().document.set_selections(vec![Selection::cursor(4)]);
+            w.answered(Ask::Completion, list([3, 4], "foo"), window, cx);
+            for _ in 0..2 { w.run(&Run(Command::DeleteLeft), window, cx); }
+            assert!(w.popup.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn completions_that_make_no_sense_change_nothing(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "aaaa f");
+        workspace.update_in(cx, |w, window, cx| {
+            let range = |from: usize, to: usize| json!({ "start": { "line": 0, "character": from }, "end": { "line": 0, "character": to } });
+            for others in [[(0, 5), (0, 5)], [(5, 3), (0, 0)], [(6, 2), (0, 0)], [(5, 6), (0, 0)]] {
+                w.tab_mut().document.set_selections(vec![Selection::cursor(6)]);
+                let extra: Vec<_> = others.iter().map(|(from, to)| json!({ "range": range(*from, *to), "newText": "" })).collect();
+                w.answered(Ask::Completion, json!([{ "label": "foo", "textEdit": { "newText": "foo", "range": range(5, 6) }, "additionalTextEdits": extra }]), window, cx);
+                w.accept_completion();
+                assert_eq!(w.text(), "aaaa f", "{others:?}");
+                assert!(w.message().contains("doesn't make sense"));
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn a_rename_never_touches_text_that_changed(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("editor-rename-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let files = ["a.h", "b.h"].map(|name| folder.canonicalize().unwrap().join(name));
+        std::fs::write(&files[0], "int data;\n").unwrap();
+        std::fs::write(&files[1], "int f;\n").unwrap();
+        let (workspace, cx) = with(cx, "f();");
+        cx.executor().allow_parking();
+        workspace.update_in(cx, |w, window, cx| {
+            let edit = json!([{ "range": { "start": { "line": 0, "character": 4 }, "end": { "line": 0, "character": 5 } }, "newText": "g" }]);
+            let changes: serde_json::Map<_, _> = files.iter().map(|file| (format!("file://{}", file.display()), edit.clone())).collect();
+            w.answered(Ask::Rename("f".into()), json!({ "changes": changes }), window, cx);
+        });
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| {
+            let texts: Vec<_> = files.iter().map(|file| w.tabs.iter().find(|tab| tab.path.as_ref() == Some(file)).unwrap().text()).collect();
+            assert_eq!(texts, ["int data;\n", "int g;\n"]);
+            assert!(w.message().contains("a.h changed meanwhile"), "{}", w.message());
+        });
+    }
+
+    #[gpui::test]
+    fn composed_characters_go_to_every_cursor(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "a a a");
+        workspace.update_in(cx, |w, window, cx| {
+            let every = |w: &mut Workspace| w.tab_mut().document.set_selections([0, 2, 4].map(|at| Selection { anchor: at, head: at + 1 }).to_vec());
+            // Option-E, then E.
+            every(w);
+            w.replace_and_mark_text_in_range(None, "´", None, window, cx);
+            assert_eq!(w.text(), "´ ´ ´");
+            w.replace_text_in_range(None, "é", window, cx);
+            assert_eq!((w.text(), w.tab().document.selections().len()), ("é é é".into(), 3));
+            // Holding a key replaces what was just typed.
+            w.typed("a");
+            let (at, _) = { let (base, text) = w.input_context(); (to_utf16(&text, w.tab().document.selections()[0].head - base), text) };
+            w.replace_text_in_range(Some(at - 1..at), "á", window, cx);
+            assert_eq!(w.text(), "éá éá éá");
+            // Typing in parts, as for Chinese, and changing your mind.
+            w.replace_and_mark_text_in_range(None, "n", None, window, cx);
+            w.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+            w.replace_and_mark_text_in_range(None, "你", None, window, cx);
+            assert_eq!(w.text(), "éá你 éá你 éá你");
+            w.replace_and_mark_text_in_range(None, "", None, window, cx);
+            assert_eq!((w.text(), w.marked.clone(), w.tab().document.selections().len()), ("éá éá éá".into(), None, 3));
+        });
+    }
+
     #[gpui::test]
     fn completion_for_an_old_cursor_is_dropped(cx: &mut TestAppContext) {
         let (workspace, cx) = with(cx, "fo fo");
@@ -2366,7 +2580,7 @@ mod tests {
         workspace.update_in(cx, |w, window, cx| {
             let key: ServerKey = ("C++", PathBuf::from("/"));
             w.servers.insert(key.clone(), Server { generation: 9, client: None });
-            let pending = Pending { ask: Ask::Rename, tab: w.tab().id, edits: w.edits, cursor: w.cursor() };
+            let pending = Pending { ask: Ask::Rename("foo".into()), tab: w.tab().id, edits: w.edits, cursor: w.cursor() };
             w.pending.insert((9, 1), pending);
             w.remove_tab(w.tabs[0].id, cx);
             w.server_event(key, 9, Event::Response { id: 1, result: Ok(json!({})) }, window, cx);
