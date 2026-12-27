@@ -3,8 +3,9 @@
 // A peak is a number that's bigger than those next to it. The first and last number
 // only need to be bigger than their one neighbour. Neighbours are never equal. Return
 // the position of a peak. If there are several, any one is fine. Don't look at every
-// number. Copying a part counts as looking at everything in it. Numbers can be as
-// small and as big as their type allows, so mind overflow.
+// number. Copying a part counts as looking at everything in it. Some numbers are
+// nearly as big as their type allows, so mind overflow along the way. The result
+// always fits.
 //
 // [1, 2, 3, 1] -> 2
 //

@@ -3,7 +3,8 @@
 // Both lists are in order, and one of them can be empty. Return the median of all the
 // numbers together: the one in the middle, or the average of the two in the middle.
 // Don't look at every number. Copying a part counts as looking at everything in it.
-// Numbers can be as small and as big as their type allows, so mind overflow.
+// Some numbers are nearly as big as their type allows, so mind overflow along the way.
+// The result always fits.
 //
 // [1, 3] and [2] -> 2, and [1, 2] and [3, 4] -> 2.5
 //

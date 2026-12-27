@@ -2,7 +2,8 @@
 //
 // Leave out as many numbers as you like, without changing the order of the rest, so
 // that what's left keeps getting bigger. Return the most numbers that can be left.
-// Numbers can be as small and as big as their type allows, so mind overflow.
+// Some numbers are nearly as big as their type allows, so mind overflow along the way.
+// The result always fits.
 //
 // [10, 9, 2, 5, 3, 7, 101, 18] -> 4, for example 2, 3, 7, 18
 //

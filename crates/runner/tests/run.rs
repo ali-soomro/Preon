@@ -437,3 +437,14 @@ fn editing_during_a_run_doesnt_change_what_is_shown() {
         assert_eq!(shown.as_deref(), Some(code), "{name}");
     }
 }
+
+#[test]
+fn shows_all_of_a_long_assertion() {
+    let (results, _) = run(&write("long.py", "def test_a():\n    x = 1\n    assert (\n        x + 1\n        == 3\n    )\n    y = 2\ndef test_b():\n    assert sorted(\n        [2, 1],\n    ) == [1]\n    y = 2\ndef test_c():\n    for i in range(3):\n        assert i < 2, (\n            'too big'\n        )\n    y = 2\n"));
+    let code = |name| get(&results, name).code.as_str();
+    assert_eq!(code("test_a"), "x = 1\nassert (\n    x + 1\n    == 3\n)");
+    assert_eq!(code("test_b"), "assert sorted(\n    [2, 1],\n) == [1]");
+    assert_eq!(code("test_c"), "for i in range(3):\n    assert i < 2, (\n        'too big'\n    )");
+    let (results, _) = run(&write("long.cpp", "#include <cassert>\nvoid test_a() {\n    int x = 1;\n    assert(\n        x + 1\n        == 3\n    );\n    x = 2;\n}\n"));
+    assert_eq!(results[0].code, "int x = 1;\nassert(\n    x + 1\n    == 3\n);");
+}

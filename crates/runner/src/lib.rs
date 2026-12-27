@@ -382,7 +382,13 @@ impl Job {
             && let Some((file, body)) = origin
         {
             let line = result.place.as_ref().filter(|(place, _)| *place == file).map(|(_, line)| *line);
-            result.code = code_of(self.text(&file), body, at.or(line));
+            let (text, mut at) = (self.text(&file), at.or(line));
+            // All of the statement, if it's written over several lines. Python says so itself.
+            if kind(&file) != Some(Kind::Python) {
+                let ends = |line: &usize| *line >= body.1 || text.lines().nth(line - 1).is_none_or(|line| line.trim_end().ends_with([';', '{', '}']));
+                at = at.map(|line| (line..).find(ends).unwrap_or(line));
+            }
+            result.code = code_of(text, body, at);
         }
         (self.send)(Event::Result(result));
     }

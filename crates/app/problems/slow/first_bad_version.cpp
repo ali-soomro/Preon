@@ -2,8 +2,8 @@
 //
 // Versions are numbered 1 to n. From one version on, all of them are bad.
 // is_bad(version) tells you whether one is. Return the first bad version, asking as
-// few times as you can. Numbers can be as small and as big as their type allows, so
-// mind overflow.
+// few times as you can. Some numbers are nearly as big as their type allows, so mind
+// overflow along the way. The result always fits.
 //
 // n = 5 with 4 and 5 bad -> 4
 //

@@ -326,7 +326,7 @@ def cpp_file(p, info, answer):
     without_text = re.sub(r'"[^"\n]*"', "", p["tests"] + more["tests"] + more["cpp_tests"])
     used = re.findall(r"\d+", re.sub(r"(?<=\d)[_'](?=\d)", "", without_text))
     if not notes and any(int(number) >= 10 ** 8 for number in used) and not re.search(r"32 bits|2147483648", info["about"]):
-        notes.append("Numbers can be as small and as big as their type allows, so mind overflow.")
+        notes.append("Some numbers are nearly as big as their type allows, so mind overflow along the way. The result always fits.")
     first, *rest = info["about"].split("\n")
     info["about"] = "\n".join([" ".join([first, *notes]), *rest])
     parts = [description(info, "//", info["stem"], "cpp"), cpp.INCLUDES, cpp.STRUCTS.get(p["uses"], "").strip("\n"), MORE[p["slug"]]["before"], answer]

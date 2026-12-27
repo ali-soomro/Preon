@@ -29,6 +29,8 @@ results = 0
 source = None
 # The same for every function in the files with tests, by file and first line.
 bodies = {}
+# The first and last line of every simple statement, by file.
+statements = {}
 
 
 def send(**event):
@@ -98,7 +100,9 @@ def failure(error):
     for frame, number in traceback.walk_tb(error.__traceback__):
         # The line of the test itself, which can be waiting for the answer that crashed.
         if source and frame.f_code.co_filename == source[0] and source[1] <= number <= source[2]:
-            at = number
+            # All of it, if it's written over several lines.
+            around = [(last - first, last) for first, last in statements[source[0]] if first <= number <= last]
+            at = min(around)[1] if around else number
         if os.path.dirname(frame.f_code.co_filename) in folders:
             file, line = frame.f_code.co_filename, number
     if isinstance(error, SyntaxError) and os.path.dirname(error.filename or "") in folders:
@@ -283,6 +287,8 @@ def load(file):
     sys.modules[module.__name__] = module
     with open(file, "rb") as text:
         tree = ast.parse(text.read(), file)
+    simple = ast.Assert, ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Expr, ast.Return, ast.Raise, ast.Delete
+    statements[file] = [(node.lineno, node.end_lineno) for node in ast.walk(tree) if isinstance(node, simple)]
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             bodies[file, first_line(node)] = [file, first_line(node.body[0]), node.end_lineno]

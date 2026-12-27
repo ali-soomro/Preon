@@ -2,8 +2,8 @@
 //
 // Every number is in the list exactly three times, except for one that's there once.
 // Return that one. Can you do it with only a few extra variables? The list can be very
-// long, so counting each number separately is too slow. Numbers can be as small and as
-// big as their type allows, so mind overflow.
+// long, so counting each number separately is too slow. Some numbers are nearly as big
+// as their type allows, so mind overflow along the way. The result always fits.
 //
 // [2, 2, 3, 2] -> 3
 //

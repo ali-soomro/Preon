@@ -140,9 +140,11 @@ pub fn practice_folder() -> PathBuf {
     })
 }
 
-/// Whether an open file is this one. Open files have their real path, without links.
+/// Whether an open file is this one. Open files have their real path, without links. This also
+/// works for a file that was deleted meanwhile.
 fn is_same(open: &Path, path: &Path) -> bool {
-    open.file_name() == path.file_name() && std::fs::canonicalize(path).is_ok_and(|path| path == open)
+    let real = || std::fs::canonicalize(path).or_else(|_| Ok::<_, std::io::Error>(std::fs::canonicalize(path.parent().unwrap_or(path))?.join(path.file_name().unwrap_or_default())));
+    open.file_name() == path.file_name() && real().is_ok_and(|path| path == open)
 }
 
 /// What you last chose here, such as a list or a language.
@@ -466,7 +468,10 @@ impl Workspace {
             None => std::fs::read_to_string(&path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) })?,
         };
         let new = version.renewed(&text);
+        // You can delete them to get the original ones back, even while they're open.
+        let deleted = found_tests.is_none() && tests.is_some_and(|index| self.tabs[index].disk.is_some() && !self.tabs[index].document.is_modified());
         let old_tests = match tests {
+            _ if deleted => String::new(),
             Some(index) => self.tabs[index].document.snapshot().to_string(),
             None => std::fs::read_to_string(&tests_path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) })?,
         };
@@ -475,7 +480,7 @@ impl Workspace {
         // The new tests first, before the old ones go.
         if new_tests != old_tests {
             match tests {
-                Some(index) if self.tabs[index].disk != found_tests || self.tabs[index].saving.is_some() => {
+                Some(index) if (self.tabs[index].disk != found_tests && !deleted) || self.tabs[index].saving.is_some() => {
                     return Err(std::io::Error::other("its tests have changes that aren't saved yet. Save them first"));
                 }
                 _ => {}

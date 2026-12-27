@@ -2,8 +2,8 @@
 //
 // The numbers are the heights of bars next to each other, each 1 wide. Find the
 // biggest rectangle that fits inside them, and return its area. It must be quick for
-// long lists too. Numbers can be as small and as big as their type allows, so mind
-// overflow.
+// long lists too. Some numbers are nearly as big as their type allows, so mind
+// overflow along the way. The result always fits.
 //
 // [2, 1, 5, 6, 2, 3] -> 10, using 5 and 6 up to height 5
 //

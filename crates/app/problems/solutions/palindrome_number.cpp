@@ -2,7 +2,8 @@
 //
 // Return true if the number reads the same forwards and backwards. A minus sign
 // counts, so negative numbers never do. Try it without turning the number into text.
-// Numbers can be as small and as big as their type allows, so mind overflow.
+// Some numbers are nearly as big as their type allows, so mind overflow along the way.
+// The result always fits.
 //
 // 121 -> true, but -121 -> false
 //

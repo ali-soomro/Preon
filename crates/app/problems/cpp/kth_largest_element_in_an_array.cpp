@@ -1,8 +1,8 @@
 // Kth Largest Element in an Array
 //
 // Return the k-th biggest number, where 1 means the biggest. Equal numbers each count.
-// Try it without putting the whole list in order. Numbers can be as small and as big
-// as their type allows, so mind overflow.
+// Try it without putting the whole list in order. Some numbers are nearly as big as
+// their type allows, so mind overflow along the way. The result always fits.
 //
 // [3, 2, 1, 5, 6, 4] and 2 -> 5
 //

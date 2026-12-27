@@ -1,7 +1,8 @@
 // Number of 1 Bits
 //
-// Return how many ones the number has when it's written in binary. Numbers can be as
-// small and as big as their type allows, so mind overflow.
+// Return how many ones the number has when it's written in binary. Some numbers are
+// nearly as big as their type allows, so mind overflow along the way. The result
+// always fits.
 //
 // 11 -> 3, because it's 1011
 //

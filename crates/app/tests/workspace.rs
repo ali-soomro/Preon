@@ -887,7 +887,11 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     let ran = |w: &Entity<Workspace>, name: &str, cx: &mut VisualTestContext| w.read_with(cx, |w, _| w.test_results().iter().filter(|result| result.name == name).count());
     assert!(w.read_with(cx, |w, _| w.test_summary().ends_with(" passed")));
     assert_eq!((ran(&w, "test_mine", cx), fs::read_to_string(&file).unwrap(), fs::read_to_string(&tests).unwrap()), (1, now.clone(), format!("{now_tests}{own}")));
-    fs::write(&tests, &now_tests).unwrap();
+    // Deleting them brings the original ones back, also while they're open.
+    fs::remove_file(&tests).unwrap();
+    run(&w, cx);
+    assert_eq!((ran(&w, "test_mine", cx), fs::read_to_string(&tests).unwrap(), text(&w, cx)), (0, now_tests.clone(), now_tests.clone()));
+    assert!(!w.read_with(cx, |w, _| w.is_modified()));
     cx.simulate_keystrokes("cmd-w cmd-w");
     cx.run_until_parked();
     // While it's closed, when it's opened from the list.

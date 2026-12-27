@@ -3,8 +3,8 @@
 // Put the linked list in order, from the smallest to the biggest, and return its first
 // node. It must be quick for long lists too, so moving one node at a time to its place
 // isn't enough. Lists can have 40,000 nodes, so join sorted parts with a loop:
-// recursion would go too deep. Numbers can be as small and as big as their type
-// allows, so mind overflow.
+// recursion would go too deep. Some numbers are nearly as big as their type allows, so
+// mind overflow along the way. The result always fits.
 //
 // 4 -> 2 -> 1 -> 3 gives 1 -> 2 -> 3 -> 4
 //

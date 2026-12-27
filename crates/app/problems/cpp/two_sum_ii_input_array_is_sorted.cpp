@@ -3,8 +3,8 @@
 // The numbers are in order. Find the two that add up to the target, and return their
 // positions, the smaller one first. Here positions count from 1. There's always
 // exactly one answer. Try it without storing anything extra. The list can be very
-// long, so trying every pair is too slow. Numbers can be as small and as big as their
-// type allows, so mind overflow.
+// long, so trying every pair is too slow. Some numbers are nearly as big as their type
+// allows, so mind overflow along the way. The result always fits.
 //
 // [2, 7, 11, 15] and 9 -> [1, 2]
 //
