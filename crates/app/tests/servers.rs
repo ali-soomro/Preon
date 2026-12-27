@@ -131,3 +131,44 @@ fn errors_about_other_text_arent_shown(cx: &mut TestAppContext) {
         assert_eq!(w.read_with(cx, |w, _| (w.text().contains("good"), w.problems())), (true, vec![]), "{sign}");
     }
 }
+
+#[gpui::test]
+fn a_rename_for_another_file_or_text_changes_nothing(cx: &mut TestAppContext) {
+    let edit = |version: Value| json!({ "documentChanges": [{ "textDocument": { "uri": "ROOT/a.cpp", "version": version },
+        "edits": [{ "range": range(1, 4, 7), "newText": "bar" }] }] });
+    let plan = |version: Value, wait: &[&str]| json!({ "wait": wait, "answers": { "textDocument/rename": edit(version) } }).to_string();
+    let (_turn, folder) = project("rename", json!({}), &[("a.cpp", "\nint foo;\n"), ("b.cpp", "int b;\n")]);
+    let (w, cx) = start(cx, &[folder.join("b.cpp"), folder.join("a.cpp")]);
+    cx.simulate_keystrokes("enter cmd-z down cmd-right left");
+    let rename = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("f2");
+        cx.simulate_input("bar");
+        cx.simulate_keystrokes("enter");
+        wait("an answer", &w, cx, |w| !w.message().is_empty());
+    };
+    // For the text before what you typed. Then a real one, and one that doesn't say.
+    fs::write(folder.join("fake.json"), plan(json!("FIRST a.cpp"), &[])).unwrap();
+    rename(cx);
+    assert_eq!(text(&w, cx), "\nint foo;\n");
+    assert!(message(&w, cx).contains("changed meanwhile"), "{}", message(&w, cx));
+    for version in [json!("LAST a.cpp"), json!(null)] {
+        fs::write(folder.join("fake.json"), plan(version, &[])).unwrap();
+        rename(cx);
+        assert_eq!(text(&w, cx), "\nint bar;\n");
+        cx.simulate_keystrokes("cmd-z");
+        run(&w, cx, Command::Cancel);
+    }
+
+    // And one that comes after you've saved the file under another name.
+    fs::write(folder.join("fake.json"), plan(json!(null), &["textDocument/rename"])).unwrap();
+    cx.simulate_keystrokes("f2");
+    cx.simulate_input("bar");
+    cx.simulate_keystrokes("enter cmd-shift-s");
+    let copy = folder.join("copy.cpp");
+    cx.simulate_new_path_selection(|_| Some(copy));
+    wait("the new name", &w, cx, |w| w.message().starts_with("Saved"));
+    fs::write(folder.join("go"), "").unwrap();
+    wait("the answer", &w, cx, |w| !w.message().starts_with("Saved"));
+    assert!(message(&w, cx).starts_with("Cancelled"), "{}", message(&w, cx));
+    assert_eq!(w.read_with(cx, |w, _| w.tab_names()), ["b.cpp", "copy.cpp"]);
+}

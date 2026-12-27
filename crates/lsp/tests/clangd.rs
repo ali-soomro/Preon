@@ -85,7 +85,7 @@ fn completion_hover_definition_rename_and_format() {
     assert_eq!(found[0].range.start, s.at("area(Point"));
 
     let files = workspace_edit(&s.response(s.client.rename(&s.path, s.at("area(q)"), "size"))).unwrap();
-    s.apply(&files[&s.path]);
+    s.apply(&files[&s.path].1);
     assert!(s.text().contains("int size(Point p)") && s.text().contains("return size(q)"), "{}", s.text());
 
     let edits = text_edits(&s.response(s.client.formatting(&s.path, 4, true))).unwrap();

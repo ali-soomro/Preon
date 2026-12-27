@@ -498,15 +498,17 @@ pub fn locations(value: &Value) -> Vec<Location> {
 }
 
 /// Edits by file, for a rename. `None` if it also wants to create, move or delete files, or if
-/// part of it is malformed.
-pub fn workspace_edit(value: &Value) -> Option<HashMap<PathBuf, Vec<TextEdit>>> {
-    let mut files: HashMap<PathBuf, Vec<TextEdit>> = HashMap::new();
+/// part of it is malformed. With each, the version of the text that they're for, if it says.
+pub fn workspace_edit(value: &Value) -> Option<HashMap<PathBuf, (Option<u64>, Vec<TextEdit>)>> {
+    let mut files: HashMap<PathBuf, (Option<u64>, Vec<TextEdit>)> = HashMap::new();
     for (uri, edits) in value["changes"].as_object().into_iter().flatten() {
-        files.entry(path(uri)?).or_default().extend(text_edits(edits)?);
+        files.entry(path(uri)?).or_default().1.extend(text_edits(edits)?);
     }
     for change in value["documentChanges"].as_array().into_iter().flatten() {
-        let uri = change["textDocument"]["uri"].as_str()?;
-        files.entry(path(uri)?).or_default().extend(text_edits(&change["edits"])?);
+        let document = &change["textDocument"];
+        let file = files.entry(path(document["uri"].as_str()?)?).or_default();
+        file.0 = document["version"].as_u64().or(file.0);
+        file.1.extend(text_edits(&change["edits"])?);
     }
     Some(files)
 }

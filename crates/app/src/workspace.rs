@@ -1018,6 +1018,8 @@ impl Workspace {
                         // If you kept typing during the save, those edits are still unsaved.
                         tab.document.mark_saved(state);
                         if tab.path.as_ref() != Some(&path) {
+                            // Answers still on their way are about the old file.
+                            this.edits += 1;
                             this.disconnect(index);
                             this.tabs[index].colours = colours(Some(&path), &this.tabs[index].document);
                             this.tabs[index].path = Some(path);
@@ -1966,6 +1968,14 @@ impl Workspace {
                     return;
                 };
                 let files: Vec<_> = files.into_iter().map(|(path, edits)| (std::fs::canonicalize(&path).unwrap_or(path), edits)).collect();
+                let other = |(path, (version, _)): &(PathBuf, (Option<u64>, _))| {
+                    let tab = self.tabs.iter().find(|tab| tab.path.as_ref() == Some(path))?;
+                    version.is_some_and(|version| version != tab.sent).then(|| tab.name())
+                };
+                if let Some(name) = files.iter().find_map(other) {
+                    self.message = format!("{name} changed meanwhile, so nothing was renamed");
+                    return;
+                }
                 let only_here = files.len() == 1 && self.tab().path.as_ref() == Some(&files[0].0);
                 // First, because a file that's left out says so instead.
                 self.message = match files.len() {
@@ -1973,7 +1983,7 @@ impl Workspace {
                     1 => "Renamed in 1 file. Remember to save it.".into(),
                     count => format!("Renamed in {count} files. Remember to save them all."),
                 };
-                for (path, edits) in files {
+                for (path, (_, edits)) in files {
                     self.open_then(path, Then::Apply(edits, name.clone(), asked), window, cx);
                 }
             }
