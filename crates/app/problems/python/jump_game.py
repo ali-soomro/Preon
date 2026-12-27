@@ -8,43 +8,8 @@
 # the 0
 #
 # https://leetcode.com/problems/jump-game
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_jump_game.py.
 
 
 def can_reach_end(jumps):
     pass
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert can_reach_end([2, 3, 1, 1, 4]) == True
-
-
-def test_stuck():
-    assert can_reach_end([3, 2, 1, 0, 4]) == False
-
-
-def test_already_there():
-    assert can_reach_end([0]) == True
-
-
-def test_stuck_at_once():
-    assert can_reach_end([0, 1]) == False
-
-
-def test_over_the_zeros():
-    assert can_reach_end([3, 0, 0, 1]) == True
-
-
-def test_a_long_jump_isnt_best():
-    assert can_reach_end([2, 5, 0, 0, 0, 0, 1]) == True
-
-
-def test_just_too_short():
-    assert can_reach_end([1, 1, 0, 1]) == False
-
-
-def test_many_positions():
-    assert can_reach_end(list(range(60_000, 0, -1)) + [0, 0]) == False

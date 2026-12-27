@@ -125,7 +125,7 @@ def check(numbers):
         assert abs(left - right) <= 1, f"the two sides of {node.val} are {left} and {right} high"
         return max(left, right) + 1
 
-    height(build_tree(numbers))
+    height(build_tree(list(numbers)))
     assert found == numbers, "going through the tree from left to right doesn't give the numbers"
 """, wrong=["root = None\nfor n in reversed(numbers): root = TreeNode(n, None, root)\nreturn root", "if not numbers: return None\nnodes = [TreeNode(n) for n in numbers]\nfor i, node in enumerate(nodes):\n    if 2 * i + 1 < len(nodes): node.left = nodes[2 * i + 1]\n    if 2 * i + 2 < len(nodes): node.right = nodes[2 * i + 2]\nreturn nodes[0]"])
 
@@ -310,7 +310,7 @@ return low
 return max(range(len(numbers)), key=lambda i: numbers[i])
 """, helpers="""
 def check(numbers):
-    i = find_peak(numbers)
+    i = find_peak(list(numbers))
     assert isinstance(i, int) and 0 <= i < len(numbers), f"{i} isn't a position in the list"
     near = numbers[max(0, i - 1):i] + numbers[i + 1:i + 2]
     assert all(numbers[i] > other for other in near), f"the {numbers[i]} at position {i} isn't a peak"
@@ -476,7 +476,7 @@ while heap and len(answer) < k:
 return answer
 """, helpers="""
 def check(first, second, k, sums):
-    pairs = [tuple(pair) for pair in smallest_pairs(first, second, k)]
+    pairs = [tuple(pair) for pair in smallest_pairs(list(first), list(second), k)]
     for a, b in pairs:
         assert pairs.count((a, b)) <= first.count(a) * second.count(b), f"{a} and {b} can't be paired that often"
     assert sorted(a + b for a, b in pairs) == sums

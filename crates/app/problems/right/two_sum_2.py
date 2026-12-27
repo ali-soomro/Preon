@@ -7,7 +7,7 @@
 # [2, 7, 11, 15] and 9 -> [0, 1], because 2 + 7 = 9
 #
 # https://leetcode.com/problems/two-sum
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_two_sum.py.
 
 
 def two_sum(numbers, target):
@@ -15,31 +15,3 @@ def two_sum(numbers, target):
     for i, n in enumerate(numbers):
         if target - n in seen: return {seen[target - n], i}
         seen[n] = i
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert sorted(two_sum([2, 7, 11, 15], 9)) == [0, 1]
-
-
-def test_not_at_the_start():
-    assert sorted(two_sum([3, 2, 4], 6)) == [1, 2]
-
-
-def test_same_number_twice():
-    assert sorted(two_sum([3, 3], 6)) == [0, 1]
-
-
-def test_negative_numbers():
-    assert sorted(two_sum([-1, -2, -3, -4, -5], -8)) == [2, 4]
-
-
-def test_zeros():
-    assert sorted(two_sum([0, 4, 3, 0], 0)) == [0, 3]
-
-
-def test_long_list():
-    numbers = list(range(150_000)) + [1_000_000, 2_000_000]
-    assert sorted(two_sum(numbers, 3_000_000)) == [150_000, 150_001]

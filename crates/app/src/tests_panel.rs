@@ -1,6 +1,6 @@
 //! Running tests with one key, and the panel that shows the results.
 
-use crate::{languages, look::look, paint::*, workspace::*};
+use crate::{languages, look::look, paint::*, problems, workspace::*};
 use editor_core::{Motion, Position};
 use editor_runner::{Event, Run, Status, TestResult, Tools, can_run};
 use futures::{StreamExt, channel::mpsc};
@@ -44,6 +44,7 @@ fn tools(file: &Path) -> Tools {
         cpp: languages::find("clang++"),
         search_path: languages::search_path(),
         limit: LIMIT,
+        both: problems::has_tests_for_a_problem(file),
     }
 }
 
@@ -58,8 +59,14 @@ impl Workspace {
             self.message = "Only Python, C and C++ files can be run so far".into();
             return;
         }
-        self.renew_tests();
-        self.tests.after_saving = Some(path);
+        let tests = match self.prepare_tests(&path, cx) {
+            Ok(tests) => tests,
+            Err(error) => {
+                self.message = format!("Couldn't prepare the tests: {error}");
+                return;
+            }
+        };
+        self.tests.after_saving = Some(tests.unwrap_or(path));
         for index in 0..self.tabs.len() {
             if self.tabs[index].path.is_some() && self.tabs[index].document.is_modified() {
                 self.save(index, window, cx);
@@ -74,6 +81,10 @@ impl Workspace {
             return;
         }
         let Some(file) = self.tests.after_saving.take() else { return };
+        // The panel mustn't open over the line you're working on.
+        if !self.tests.open {
+            self.tab_mut().reveal = true;
+        }
         let (send, mut events) = mpsc::unbounded();
         let tests = &mut self.tests;
         tests.number += 1;
@@ -238,6 +249,8 @@ impl Workspace {
                 format!("{}:{line}", path.file_name().unwrap_or_default().to_string_lossy())
             });
             let detail = |text: String, tint: u32| div().pl(px(22.)).text_color(rgb(tint)).child(text);
+            // Code lines up only in a font for code.
+            let code = |text: String, tint: u32| detail(text, tint).font_family(look().font.clone()).text_size(px(12.));
             let mut row = div()
                 .flex()
                 .flex_col()
@@ -258,13 +271,14 @@ impl Workspace {
                 return row;
             }
             row = row.children(result.message.lines().take(8).map(|line| detail(clip(line), tint)));
+            row = row.children(result.code.lines().map(|line| code(clip(line), look().theme.text)));
             if let Some((left, right)) = &result.sides {
-                row = row.child(detail(format!("left:   {}", clip(left)), look().theme.text)).child(detail(format!("right:  {}", clip(right)), look().theme.text));
+                row = row.child(code(format!("left:   {}", clip(left)), look().theme.dim)).child(code(format!("right:  {}", clip(right)), look().theme.dim));
             }
             if !result.output.is_empty() {
                 let lines = result.output.lines();
                 let more = lines.clone().count().saturating_sub(MAX_LINES);
-                row = row.child(detail("printed:".into(), look().theme.dim)).children(lines.take(MAX_LINES).map(|line| detail(clip(line), look().theme.dim)));
+                row = row.child(detail("printed:".into(), look().theme.dim)).children(lines.take(MAX_LINES).map(|line| code(clip(line), look().theme.dim)));
                 if more > 0 {
                     row = row.child(detail(format!("… and {more} more lines"), look().theme.dim));
                 }

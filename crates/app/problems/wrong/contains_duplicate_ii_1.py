@@ -6,7 +6,7 @@
 # [1, 2, 3, 1] and 3 -> True
 #
 # https://leetcode.com/problems/contains-duplicate-ii
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_contains_duplicate_ii.py.
 
 
 def nearby_duplicate(numbers, k):
@@ -14,38 +14,3 @@ def nearby_duplicate(numbers, k):
     for i, n in enumerate(numbers):
         if i - first.setdefault(n, i) in range(1, k + 1): return True
     return False
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert nearby_duplicate([1, 2, 3, 1], 3) == True
-
-
-def test_next_to_each_other():
-    assert nearby_duplicate([1, 0, 1, 1], 1) == True
-
-
-def test_too_far():
-    assert nearby_duplicate([1, 2, 3, 1, 2, 3], 2) == False
-
-
-def test_first_far_and_then_near():
-    assert nearby_duplicate([4, 1, 2, 3, 4, 4], 1) == True
-
-
-def test_one_too_far():
-    assert nearby_duplicate([5, 6, 5], 1) == False
-
-
-def test_zero_apart():
-    assert nearby_duplicate([1, 1], 0) == False
-
-
-def test_one_number():
-    assert nearby_duplicate([1], 5) == False
-
-
-def test_long_list():
-    assert nearby_duplicate(list(range(40_000)), 40_000) == False

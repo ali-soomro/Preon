@@ -8,41 +8,9 @@
 # [2, 7, 11, 15] and 9 -> [1, 2]
 #
 # https://leetcode.com/problems/two-sum-ii-input-array-is-sorted
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_two_sum_ii_input_array_is_sorted.py.
 
 
 def two_sum(numbers, target):
     for i, n in enumerate(numbers):
         if target - n in numbers: return [i + 1, numbers.index(target - n) + 1]
-
-
-# ---- Tests ----
-
-
-def plain(answer):
-    # Lists and tuples are equally fine.
-    return [plain(item) for item in answer] if isinstance(answer, (list, tuple)) else answer
-
-
-def test_example():
-    assert plain(two_sum([2, 7, 11, 15], 9)) == [1, 2]
-
-
-def test_first_and_last():
-    assert plain(two_sum([2, 3, 4], 6)) == [1, 3]
-
-
-def test_negative_numbers():
-    assert plain(two_sum([-1, 0], -1)) == [1, 2]
-
-
-def test_same_number_twice():
-    assert plain(two_sum([1, 3, 3, 8], 6)) == [2, 3]
-
-
-def test_at_the_end():
-    assert plain(two_sum([1, 2, 3, 4, 100], 104)) == [4, 5]
-
-
-def test_long_list():
-    assert plain(two_sum(list(range(50_000)) + [200_000, 300_000], 500_000)) == [50_001, 50_002]

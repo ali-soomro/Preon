@@ -11,12 +11,14 @@ fn write(name: &str, text: &str) -> PathBuf {
 
 fn tools() -> Tools {
     let find = |name: &str| std::env::split_paths("/opt/homebrew/bin:/usr/bin").map(|f| f.join(name)).find(|p| p.is_file());
-    Tools { python: find("python3"), c: find("clang"), cpp: find("clang++"), search_path: std::env::var_os("PATH").unwrap(), limit: Duration::from_secs(3) }
+    Tools { python: find("python3"), c: find("clang"), cpp: find("clang++"), search_path: std::env::var_os("PATH").unwrap(), limit: Duration::from_secs(3), both: false }
 }
 
-fn run(file: &Path) -> (Vec<TestResult>, String) {
+fn run(file: &Path) -> (Vec<TestResult>, String) { run_with(file, false) }
+
+fn run_with(file: &Path, both: bool) -> (Vec<TestResult>, String) {
     let (send, events) = channel();
-    let _run = Run::start(file.to_path_buf(), |_| tools(), move |event| { let _ = send.send(event); });
+    let _run = Run::start(file.to_path_buf(), move |_| Tools { both, ..tools() }, move |event| { let _ = send.send(event); });
     let mut results = vec![];
     loop {
         match events.recv_timeout(Duration::from_secs(60)).expect("the run never finished") {
@@ -264,6 +266,9 @@ class TestAsync:
     assert_eq!(failed.len(), 2, "{results:#?}");
     assert!(failed.contains(&"Case.test_parts") && failed.iter().any(|name| name.contains("setUpClass")));
     assert_eq!(get(&results, "Case.test_a").output, "a");
+    let setup = results.iter().find(|result| result.name.contains("setUpClass")).unwrap();
+    assert_eq!(setup.code, "", "not the code of the test before it");
+    assert!(get(&results, "Case.test_parts").code.starts_with("for i in range(3):"));
     assert_eq!(results.len(), 6);
 }
 
@@ -321,4 +326,61 @@ void test_null() { int x = 1; int* p = &x; assert(p == NULL); }
         ("test_null", Status::Failed), ("test_bool", Status::Skipped)], "{results:#?}");
     assert_eq!(results[0].sides, Some(("\"ab\"".into(), "\"cd\"".into())), "values must still exist when they're shown");
     assert_eq!(results[3].sides.as_ref().unwrap().1, "nullptr");
+}
+
+/// Tests in a folder of their own, for a file next to that folder.
+#[test]
+fn tests_apart_from_the_answer() {
+    let main = write("sums.py", "def add(a, b):\n    return [a][b]\n");
+    let tests = main.parent().unwrap().join("tests");
+    fs::create_dir_all(&tests).unwrap();
+    let file = tests.join("test_sums.py");
+    fs::write(&file, "from sums import add\n\n\ndef test_good():\n    assert add(4, 0) == 4\n\n\ndef test_bad():\n    x = 3\n    assert add(x, 0) == 5\n    assert True\n\n\ndef test_crash():\n    assert add(1, 2) == 3\n").unwrap();
+    assert_eq!(test_file(&main), file);
+    let (results, note) = run(&main);
+    assert_eq!((note.as_str(), results.len()), ("", 3), "{results:#?}");
+    assert_eq!((get(&results, "test_good").status, get(&results, "test_good").code.as_str()), (Status::Passed, ""));
+    let bad = get(&results, "test_bad");
+    assert_eq!((bad.code.as_str(), &bad.place), ("x = 3\nassert add(x, 0) == 5", &Some((file.clone(), 10))));
+    let crash = get(&results, "test_crash");
+    assert_eq!((crash.code.as_str(), &crash.place), ("assert add(1, 2) == 3", &Some((main.clone(), 2))), "the line that crashed is in the answer");
+    // Tests that are left in the answer can run too.
+    fs::write(&main, "def add(a, b):\n    return a + b\ndef test_mine():\n    assert add(1, 1) == 3\n").unwrap();
+    assert_eq!(run(&file).0.len(), 3);
+    let (results, note) = run_with(&file, true);
+    let mine = get(&results, "test_mine");
+    assert_eq!((note.as_str(), results.len(), mine.sides.clone(), mine.place.clone()), ("", 4, Some(("2".into(), "3".into())), Some((main.clone(), 4))), "{results:#?}");
+    assert_eq!(mine.code, "assert add(1, 1) == 3");
+    // They find files that are next to the answer.
+    fs::write(main.with_file_name("cases.txt"), "3").unwrap();
+    fs::write(&main, "def add(a, b):\n    return a + b\ndef test_file():\n    assert add(1, 2) == int(open('cases.txt').read())\n").unwrap();
+    assert_eq!(get(&run_with(&file, true).0, "test_file").status, Status::Passed);
+    // Also if both have a test with the same name.
+    fs::write(&main, "def add(a, b):\n    return a + b\n# def test_good():\n#     pass\ndef test_good():\n    assert add(2, 2) == 5\n").unwrap();
+    let (results, _) = run_with(&file, true);
+    let codes: Vec<_> = results.iter().filter(|result| result.name == "test_good").map(|result| (result.status, result.code.as_str())).collect();
+    assert_eq!(codes, [(Status::Passed, ""), (Status::Failed, "assert add(2, 2) == 5")]);
+    // A mistake in the answer keeps the tests from loading.
+    fs::write(&main, "def add(a, b)\n    return a\n").unwrap();
+    let (results, _) = run(&file);
+    assert_eq!(results[0].place, Some((main, 1)), "{results:#?}");
+
+    let main = write("sums.cpp", "#include <vector>\nint add(int a, int b) {\n    std::vector<int> v = {a};\n    return v.data()[b];\n}\nint nothing(int a) {\n    if (a > 5) return a;\n}\n");
+    let tests = main.parent().unwrap().join("tests");
+    fs::create_dir_all(&tests).unwrap();
+    let file = tests.join("test_sums.cpp");
+    fs::write(&file, "#include \"../sums.cpp\"\n#include <cassert>\n\nvoid test_good() {\n    assert(add(4, 0) == 4);\n}\n\nvoid test_bad() {\n    assert(add(3, 0) == 5);\n}\n\nvoid test_crash() {\n    assert(add(1, 1) == 3);\n}\n\nvoid test_unfinished() {\n    assert(nothing(1) == 1);\n}\n").unwrap();
+    let (results, _) = run(&main);
+    assert_eq!(get(&results, "test_good").status, Status::Passed, "{results:#?}");
+    let bad = get(&results, "test_bad");
+    assert_eq!((bad.code.as_str(), &bad.place), ("assert(add(3, 0) == 5);", &Some((file.clone(), 9))));
+    assert_eq!(get(&results, "test_crash").place, Some((main.clone(), 4)), "{results:#?}");
+    let unfinished = get(&results, "test_unfinished");
+    assert!(unfinished.message.contains("without returning anything") && unfinished.place.as_ref().is_some_and(|(file, _)| *file == main), "{unfinished:?}");
+    fs::write(&main, "#include <cassert>\nint add(int a, int b) { return a + b; }\nint nothing(int a) { return a; }\nvoid test_mine() {\n    assert(add(1, 1) == 3);\n}\n").unwrap();
+    assert_eq!(run(&file).0.len(), 4);
+    let (results, _) = run_with(&file, true);
+    assert_eq!((results.len(), get(&results, "test_mine").place.clone(), get(&results, "test_mine").code.as_str()), (5, Some((main.clone(), 5)), "assert(add(1, 1) == 3);"), "{results:#?}");
+    fs::write(&main, "int add(int a, int b) { return c; }\n").unwrap();
+    assert_eq!(run(&file).0[0].place, Some((main, 1)));
 }

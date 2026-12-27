@@ -8,7 +8,7 @@
 # "AAABBB" with wait 2 -> 8: A B _ A B _ A B
 #
 # https://leetcode.com/problems/task-scheduler
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_task_scheduler.py.
 
 
 def shortest_time(tasks, wait):
@@ -21,34 +21,3 @@ def shortest_time(tasks, wait):
         left = [n for n in left if n]
         time += wait + 1 if left else k
     return time
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert shortest_time("AAABBB", 2) == 8
-
-
-def test_no_waiting():
-    assert shortest_time("AAABBB", 0) == 6
-
-
-def test_no_gaps_needed():
-    assert shortest_time("AAABBBCCDD", 2) == 10
-
-
-def test_only_one_kind():
-    assert shortest_time("AAA", 3) == 9
-
-
-def test_one_task():
-    assert shortest_time("A", 5) == 1
-
-
-def test_one_most_common():
-    assert shortest_time("AAAAAABCDEFG", 2) == 16
-
-
-def test_the_order_given_isnt_best():
-    assert shortest_time("ADBBAD", 1) == 6

@@ -1,0 +1,168 @@
+# Tests for basic_calculator.py. Press Cmd+B in either file to run them.
+# You can add your own at the end. They're kept when these change.
+
+from basic_calculator import calculate
+
+
+def test_example():
+    assert calculate("(1+(4+5+2)-3)+(6+8)") == 23
+
+
+def test_spaces():
+    assert calculate(" 2-1 + 2 ") == 3
+
+
+def test_minus_a_bracket():
+    assert calculate("5-(2+3)") == 0
+
+
+def test_starts_with_minus():
+    assert calculate("-(3-1)") == -2
+
+
+def test_long_numbers():
+    assert calculate("1000 - 999") == 1
+
+
+def test_nested_minus():
+    assert calculate("10-(5-(4-1))") == 8
+
+
+def test_only_a_number():
+    assert calculate("42") == 42
+
+
+def test_plus_after_a_minus_bracket():
+    assert calculate("9-(1+2)+4") == 10
+
+
+def test_several_minuses():
+    assert calculate("-5+2-(1-(-4))+7") == -1
+
+
+def test_number_in_brackets():
+    assert calculate("((7))") == 7
+
+
+def test_minus_inside_a_bracket():
+    assert calculate("4+(-3)") == 1
+
+
+def test_two_brackets_after_a_minus():
+    assert calculate("1-(2-3)-(4-5)") == 3
+
+
+def test_minus_a_minus_bracket():
+    assert calculate("-(-(5))") == 5
+
+
+def test_spaces_around_everything():
+    assert calculate(" ( 12 - 2 ) - 3 ") == 7
+
+
+def test_order_matters():
+    assert calculate("10-4-3") == 3
+
+
+def test_zero():
+    assert calculate("0") == 0
+
+
+def test_random_1():
+    assert calculate('-0+ (-(30 ) -(15-15))') == -30
+
+
+def test_random_2():
+    assert calculate('-(6 +(5+9-3 + 30))+ 26') == -21
+
+
+def test_random_3():
+    assert calculate('24 - 20 - 10 + 10 ') == 4
+
+
+def test_random_4():
+    assert calculate('- ( 14 ) + 3 + 27 - 20 ') == -4
+
+
+def test_random_5():
+    assert calculate('1+9+6') == 16
+
+
+def test_random_6():
+    assert calculate('4-(10)') == -6
+
+
+def test_random_7():
+    assert calculate('-(-6 - 21+16+ 8)') == 3
+
+
+def test_random_8():
+    assert calculate('-(- 7)') == 7
+
+
+def test_random_9():
+    assert calculate('- 21 + 22 + 11 - 23 ') == -11
+
+
+def test_random_10():
+    assert calculate('(3)-23') == -20
+
+
+def test_random_11():
+    assert calculate('13+ (22)-((18- 4 - 5)-14+ 10 ) ') == 30
+
+
+def test_random_12():
+    assert calculate('((23-30+18)-23-(-7+26-1)-5)') == -35
+
+
+def test_random_13():
+    assert calculate('( 16 - 17 - ( 18 + 30 ) ) - ( - ( 0 ) - 13 + 25 ) ') == -61
+
+
+def test_random_14():
+    assert calculate('((-3)+(1+23-13)+(24+15))') == 47
+
+
+def test_random_15():
+    assert calculate('16 + ( 2 ) + 16 ') == 34
+
+
+def test_random_16():
+    assert calculate('( - 10 - 19 + ( 23 + 2 ) + 2 ) ') == -2
+
+
+def test_random_17():
+    assert calculate('11 - 13 - ( 27 ) - ( 1 + 29 - 26 ) ') == -33
+
+
+def test_random_18():
+    assert calculate('(-21+15 -1 ) -28 -(( 12- 9-14)+7 )') == -31
+
+
+def test_random_19():
+    assert calculate('((-8)-(27))') == -35
+
+
+def test_random_20():
+    assert calculate('14-30-10+((2+5+18+0)+8)') == 7
+
+
+def test_random_21():
+    assert calculate('28 +(21+20 -(19 +1 )-14 )-26-17 ') == -8
+
+
+def test_random_22():
+    assert calculate('- ( - 18-7 - 24 -1 )+6- 6+24') == 74
+
+
+def test_random_23():
+    assert calculate('- 14 + ( - 4 ) + 22 - ( ( 19 ) - ( 18 + 18 ) - 3 ) ') == 24
+
+
+def test_random_24():
+    assert calculate('5 - ( - ( 11 - 3 + 1 ) + 11 + 5 ) - 11 - ( 23 - 4 ) ') == -32
+
+
+def test_random_25():
+    assert calculate('8+( (10))- 24 ') == -6

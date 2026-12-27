@@ -1,0 +1,164 @@
+# Tests for edit_distance.py. Press Cmd+B in either file to run them.
+# You can add your own at the end. They're kept when these change.
+
+from edit_distance import fewest_edits
+
+
+def test_example():
+    assert fewest_edits("horse", "ros") == 3
+
+
+def test_longer():
+    assert fewest_edits("intention", "execution") == 5
+
+
+def test_from_nothing():
+    assert fewest_edits("", "abc") == 3
+
+
+def test_to_nothing():
+    assert fewest_edits("ab", "") == 2
+
+
+def test_the_same():
+    assert fewest_edits("same", "same") == 0
+
+
+def test_one_replaced():
+    assert fewest_edits("a", "b") == 1
+
+
+def test_one_missing_at_the_start():
+    assert fewest_edits("abcdef", "bcdef") == 1
+
+
+def test_swapped_letters():
+    assert fewest_edits("ab", "ba") == 2
+
+
+def test_long_texts():
+    assert fewest_edits("a" * 100, "b" * 100) == 100
+
+
+def test_both_empty():
+    assert fewest_edits("", "") == 0
+
+
+def test_one_missing_at_the_end():
+    assert fewest_edits("abcdef", "abcde") == 1
+
+
+def test_one_missing_in_the_middle():
+    assert fewest_edits("abcdef", "abdef") == 1
+
+
+def test_nothing_in_common():
+    assert fewest_edits("abc", "xyzw") == 4
+
+
+def test_moved_by_one():
+    assert fewest_edits("abcde", "eabcd") == 2
+
+
+def test_capitals_differ():
+    assert fewest_edits("a", "A") == 1
+
+
+def test_random_1():
+    assert fewest_edits('bcdb', 'abcdb') == 1
+
+
+def test_random_2():
+    assert fewest_edits('caa', 'bda') == 2
+
+
+def test_random_3():
+    assert fewest_edits('cdbd', 'cdbbad') == 2
+
+
+def test_random_4():
+    assert fewest_edits('cbacdab', 'cbcdab') == 1
+
+
+def test_random_5():
+    assert fewest_edits('aacbc', 'dacbbc') == 2
+
+
+def test_random_6():
+    assert fewest_edits('da', 'ba') == 1
+
+
+def test_random_7():
+    assert fewest_edits('cadad', 'cdadc') == 2
+
+
+def test_random_8():
+    assert fewest_edits('dbcb', 'db') == 2
+
+
+def test_random_9():
+    assert fewest_edits('addcbd', 'addbcbd') == 1
+
+
+def test_random_10():
+    assert fewest_edits('cbcaca', 'dcac') == 3
+
+
+def test_random_11():
+    assert fewest_edits('aaaaddb', 'aaaaddb') == 0
+
+
+def test_random_12():
+    assert fewest_edits('adba', 'adbba') == 1
+
+
+def test_random_13():
+    assert fewest_edits('addbbba', 'addbbba') == 0
+
+
+def test_random_14():
+    assert fewest_edits('aba', 'aba') == 0
+
+
+def test_random_15():
+    assert fewest_edits('cdb', 'dddc') == 3
+
+
+def test_random_16():
+    assert fewest_edits('b', 'b') == 0
+
+
+def test_random_17():
+    assert fewest_edits('dacbba', 'ccbb') == 3
+
+
+def test_random_18():
+    assert fewest_edits('bcabcba', 'babdbc') == 3
+
+
+def test_random_19():
+    assert fewest_edits('cbbba', 'cadbca') == 3
+
+
+def test_random_20():
+    assert fewest_edits('acc', 'acc') == 0
+
+
+def test_random_21():
+    assert fewest_edits('bbcbadc', 'bbdacd') == 4
+
+
+def test_random_22():
+    assert fewest_edits('cbbdad', 'bcbb') == 4
+
+
+def test_random_23():
+    assert fewest_edits('addaac', 'da') == 4
+
+
+def test_random_24():
+    assert fewest_edits('ccdacc', 'dacdacddc') == 4
+
+
+def test_random_25():
+    assert fewest_edits('ddbcb', 'adaddab') == 4

@@ -6,44 +6,8 @@
 # "abcabcbb" -> 3, from "abc"
 #
 # https://leetcode.com/problems/longest-substring-without-repeating-characters
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_longest_substring_without_repeating_characters.py.
 
 
 def longest(text):
     pass
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert longest("abcabcbb") == 3
-
-
-def test_all_the_same():
-    assert longest("bbbbb") == 1
-
-
-def test_must_be_unbroken():
-    assert longest("pwwkew") == 3
-
-
-def test_empty():
-    assert longest("") == 0
-
-
-def test_repeat_far_back():
-    assert longest("abba") == 2
-
-
-def test_spaces_and_symbols():
-    assert longest("a b!a") == 4
-
-
-def test_long_text():
-    text = "".join(chr(200 + i) for i in range(7_000)) * 8
-    assert longest(text) == 7_000
-
-
-def test_part_can_stay():
-    assert longest("dvdf") == 3

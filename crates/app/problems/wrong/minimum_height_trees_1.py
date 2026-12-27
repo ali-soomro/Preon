@@ -8,7 +8,7 @@
 # 4 nodes with [[1, 0], [1, 2], [1, 3]] -> [1]
 #
 # https://leetcode.com/problems/minimum-height-trees
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_minimum_height_trees.py.
 
 
 def best_roots(count, links):
@@ -29,34 +29,3 @@ def best_roots(count, links):
         path.append(n); n = came[n]
     k = len(path)
     return path[(k - 1) // 2:k // 2 + 1]
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert sorted(best_roots(4, [[1, 0], [1, 2], [1, 3]])) == [1]
-
-
-def test_two_roots():
-    assert sorted(best_roots(6, [[3, 0], [3, 1], [3, 2], [3, 4], [5, 4]])) == [3, 4]
-
-
-def test_one_node():
-    assert sorted(best_roots(1, [])) == [0]
-
-
-def test_two_nodes():
-    assert sorted(best_roots(2, [[0, 1]])) == [0, 1]
-
-
-def test_in_a_row():
-    assert sorted(best_roots(5, [[i, i + 1] for i in range(4)])) == [2]
-
-
-def test_many_nodes():
-    assert sorted(best_roots(16_383, [[i, (i - 1) // 2] for i in range(1, 16_383)])) == [0]
-
-
-def test_a_short_side_branch():
-    assert sorted(best_roots(6, [[0, 3], [1, 2], [2, 3], [3, 4], [4, 5]])) == [3]

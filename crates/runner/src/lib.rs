@@ -35,6 +35,8 @@ pub struct TestResult {
     /// Both sides of a comparison that failed.
     pub sides: Option<(String, String)>,
     pub place: Option<(PathBuf, usize)>,
+    /// The code of a test that failed, up to where it did.
+    pub code: String,
     /// What the test printed.
     pub output: String,
 }
@@ -58,6 +60,9 @@ pub struct Tools {
     pub search_path: OsString,
     /// How long one test may take.
     pub limit: Duration,
+    /// The tests belong together with the file they're for: run the tests in that one too, and
+    /// run everything from its folder.
+    pub both: bool,
 }
 
 /// A running test run. Dropping it stops everything it started.
@@ -132,6 +137,8 @@ static C_NAMESPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:inline\s
 struct CTests {
     /// With their namespaces, such as `math::test_add`.
     names: Vec<String>,
+    /// The line that each of them starts on, from 1: the one with its name.
+    lines: Vec<usize>,
     /// Look like tests, but can't be called as one.
     unusable: Vec<String>,
 }
@@ -201,6 +208,10 @@ fn c_tests(text: &str) -> CTests {
                     let name = spaces.map(String::as_str).chain([&test[1]]).collect::<Vec<_>>().join("::");
                     if !tests.names.contains(&name) {
                         tests.names.push(name);
+                        let read = &text[..text.len() - chars.clone().map(char::len_utf8).sum::<usize>()];
+                        // The brace can be on a line of its own.
+                        let named = read.rfind(&test[1]).unwrap_or(0);
+                        tests.lines.push(read[..named].matches('\n').count() + 1);
                     }
                 } else if let Some(test) = C_TEST_LIKE.captures(start).filter(|_| reachable) {
                     tests.unusable.push(test[1].to_string());
@@ -239,6 +250,46 @@ pub fn test_file(file: &Path) -> PathBuf {
         .flat_map(|folder| names.iter().map(|name| folder.join(name)))
         .find(|file| has_tests(file))
         .unwrap_or_else(|| file.to_path_buf())
+}
+
+/// The file that a test file is named after: `two_sum.py` for `tests/test_two_sum.py`.
+fn tested_file(test: &Path) -> Option<PathBuf> {
+    let (folder, stem, extension) = (test.parent()?, test.file_stem()?.to_str()?, test.extension()?.to_str()?);
+    let name = format!("{}.{extension}", stem.strip_prefix("test_").or_else(|| stem.strip_suffix("_test"))?);
+    let above = folder.parent().filter(|_| folder.ends_with("tests"));
+    [Some(folder), above].into_iter().flatten().map(|folder| folder.join(&name)).find(|file| file.is_file())
+}
+
+/// Where a test is written: its file, and the line where it starts, from 1.
+type Origin = (PathBuf, usize);
+
+/// The lines of a test, up to the one that failed. Lines count from 1.
+fn code_of(text: &str, first: usize, failed_at: Option<usize>) -> String {
+    const MOST: usize = 14;
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let lines: Vec<&str> = text.lines().collect();
+    // Decorators come before the test itself.
+    let Some(at) = (first.saturating_sub(1)..lines.len()).find(|at| !lines[*at].trim_start().starts_with('@')) else { return String::new() };
+    let head = at + 1 + usize::from(lines.get(at + 1).is_some_and(|line| line.trim() == "{"));
+    let inside = lines[head.min(lines.len())..].iter().take_while(|line| line.trim().is_empty() || indent(line) > indent(lines[at])).count();
+    let end = failed_at.filter(|line| (head + 1..=head + inside).contains(line)).unwrap_or(head + inside);
+    if lines[at].trim_end().ends_with('}') || lines[head.min(end)..end].iter().all(|line| line.trim().is_empty()) {
+        // All of it is on one line.
+        return lines[at].trim().to_string();
+    }
+    let from = head.max(end.saturating_sub(MOST));
+    let body = &lines[from..end];
+    let least = body.iter().filter(|line| !line.trim().is_empty()).map(|line| indent(line)).min().unwrap_or(0);
+    let mut code: Vec<&str> = body.iter().map(|line| line.get(least..).unwrap_or("")).collect();
+    if from > head {
+        code.insert(0, "…");
+    }
+    code.join("\n").trim_end().to_string()
+}
+
+/// `tests/../two_sum.cpp` is the same file as `two_sum.cpp`, which may be open already.
+fn tidy(path: PathBuf) -> PathBuf {
+    fs::canonicalize(&path).unwrap_or(path)
 }
 
 /// A folder that's deleted when the run ends.
@@ -292,6 +343,21 @@ impl Job {
         self.stop.load(Ordering::Relaxed)
     }
 
+    /// The file these tests are for, if its own tests should run too.
+    fn other(&self) -> Option<PathBuf> {
+        tested_file(&self.file).filter(|file| self.tools.both && has_tests(file))
+    }
+
+    fn report(&self, mut result: TestResult, origin: Option<Origin>) {
+        if result.status == Status::Failed
+            && let Some((file, first)) = origin
+        {
+            let line = result.place.as_ref().filter(|(place, _)| *place == file).map(|(_, line)| *line);
+            result.code = code_of(&fs::read_to_string(&file).unwrap_or_default(), first, line);
+        }
+        (self.send)(Event::Result(result));
+    }
+
     fn run(&self) -> io::Result<String> {
         let missing = |what: &str| io::Error::new(io::ErrorKind::NotFound, format!("{what} isn't installed"));
         let tests = has_tests(&self.file);
@@ -308,8 +374,9 @@ impl Job {
 
     fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let mut command = Command::new(program);
+        let near = tested_file(&self.file).filter(|_| self.tools.both);
         command
-            .current_dir(self.file.parent().unwrap_or(Path::new("/")))
+            .current_dir(near.as_ref().unwrap_or(&self.file).parent().unwrap_or(Path::new("/")))
             .env("PATH", &self.tools.search_path)
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .env("PYTHONIOENCODING", "utf-8")
@@ -378,9 +445,9 @@ impl Job {
         let (scratch, marker) = (Scratch::new()?, marker());
         let script = scratch.0.join("run_tests.py");
         fs::write(&script, include_str!("run_tests.py"))?;
-        let (mut running, mut loose, mut count, mut finished) = (None::<String>, String::new(), 0, false);
+        let (mut running, mut loose, mut count, mut finished) = (None::<(String, Option<Origin>)>, String::new(), 0, false);
         let mut command = self.command(python);
-        command.arg("-u").arg(&script).arg(&self.file).arg(&marker);
+        command.arg("-u").arg(&script).arg(&self.file).arg(&marker).args(self.other());
         (self.send)(Event::Progress("Loading".into()));
         let ended = self.watch(&mut command, Some(self.tools.limit), |line, _| {
             let Some(event) = event(&line, &marker) else {
@@ -388,16 +455,17 @@ impl Job {
                 return false;
             };
             let name = event["name"].as_str().unwrap_or("").to_string();
+            let origin = event["source"][0].as_str().zip(event["source"][1].as_u64()).map(|(file, line)| (PathBuf::from(file), line as usize));
             match event["event"].as_str() {
                 Some("start") => {
                     (self.send)(Event::Progress(name.clone()));
-                    running = Some(name);
+                    running = Some((name, origin));
                 }
                 Some("result") => {
                     running = None;
                     count += 1;
                     let printed = std::mem::take(&mut loose);
-                    (self.send)(Event::Result(self.result(name, &event, printed)));
+                    self.report(self.result(name, &event, printed), origin);
                 }
                 // Never let a lost result look like success.
                 Some("end") => finished = running.is_none() && event["results"].as_u64() == Some(count),
@@ -405,18 +473,18 @@ impl Job {
             }
             true
         })?;
-        let name = running.unwrap_or_else(|| "Loading the file".into());
+        let (name, origin) = running.unwrap_or_else(|| ("Loading the file".into(), None));
         match ended {
             Ended::Stopped => {}
             Ended::TimedOut => {
                 let message = self.too_slow();
-                (self.send)(Event::Result(failed(name, message, self.tools.limit, loose)));
+                self.report(failed(name, message, self.tools.limit, loose), origin);
                 return Ok("Later tests weren't run, because this one didn't finish".into());
             }
             Ended::Exited(_) if finished => {}
             Ended::Exited(status) => {
                 let message = if status.success() { "Its result was lost".into() } else { describe(status) };
-                (self.send)(Event::Result(failed(name, message, Duration::ZERO, loose)));
+                self.report(failed(name, message, Duration::ZERO, loose), origin);
                 return Ok("Later tests may not have run, because Python stopped early".into());
             }
         }
@@ -442,8 +510,9 @@ impl Job {
             message: text("message").unwrap_or_default(),
             sides: text("left").zip(text("right")),
             place: event["line"].as_u64().map(|line| {
-                (text("file").map_or_else(|| self.file.clone(), PathBuf::from), line as usize)
+                (text("file").map_or_else(|| self.file.clone(), |file| tidy(file.into())), line as usize)
             }),
+            code: String::new(),
             output: output.trim_end().to_string(),
         }
     }
@@ -458,7 +527,7 @@ impl Job {
         let name = self.file.file_name().unwrap_or_default().to_string_lossy().into_owned();
         // A program may be meant to run for a long time, so only you can stop it.
         if let Some(result) = self.one(name, command, None, marker)? {
-            (self.send)(Event::Result(result));
+            self.report(result, None);
         }
         Ok(())
     }
@@ -490,10 +559,9 @@ impl Job {
         }
         if status.success() {
             let output = output.trim_end().to_string();
-            return Ok(Some(TestResult { name, status: Status::Passed, millis, message: String::new(), sides: None, place: None, output }));
+            return Ok(Some(TestResult { name, status: Status::Passed, millis, message: String::new(), sides: None, place: None, code: String::new(), output }));
         }
-        let (message, line) = self.explain(&errors).or_else(|| self.explain(&output)).unwrap_or_else(|| (describe(status), None));
-        let place = line.map(|line| (self.file.clone(), line));
+        let (message, place) = self.explain(&errors).or_else(|| self.explain(&output)).unwrap_or_else(|| (describe(status), None));
         // The memory checker's own report says nothing more that's useful to read. What your
         // code printed does.
         if let Some(at) = errors.find("ERROR: AddressSanitizer: ").or_else(|| errors.find("runtime error: ")) {
@@ -505,15 +573,27 @@ impl Job {
     }
 
     /// Finds the reason in what a crashed program printed.
-    fn explain(&self, output: &str) -> Option<(String, Option<usize>)> {
-        // Apple's memory checker garbles anything that isn't plain ASCII, so allow any text there.
-        let name = self.file.file_name()?.to_string_lossy().into_owned();
-        let parts: Vec<String> = name.split(|c: char| !c.is_ascii()).map(regex::escape).collect();
-        let file = parts.join(".*?");
-        let place = Regex::new(&format!(r#"{file}(?::|", line )(\d+)"#)).ok()?;
-        let line_in = |text: &str| place.captures_iter(text).last().and_then(|found| found[1].parse().ok());
+    fn explain(&self, output: &str) -> Option<(String, Option<(PathBuf, usize)>)> {
+        let mut files = vec![];
+        for file in [Some(self.file.clone()), tested_file(&self.file)].into_iter().flatten() {
+            // Apple's memory checker garbles anything that isn't plain ASCII, so allow any text there.
+            let name = file.file_name()?.to_string_lossy().into_owned();
+            let parts: Vec<String> = name.split(|c: char| !c.is_ascii()).map(regex::escape).collect();
+            let name = parts.join(".*?");
+            files.push((Regex::new(&format!(r#"(?:^|[^\w.-]){name}(?::|", line )(\d+)"#)).ok()?, file));
+        }
+        // The last place in this text that's in either file.
+        let line_in = |text: &str| {
+            let found = files.iter().filter_map(|(place, file)| {
+                let found = place.captures_iter(text).last()?;
+                Some((found.get(0)?.end(), file.clone(), found[1].parse().ok()?))
+            });
+            found.max_by_key(|(at, ..)| *at).map(|(_, file, line)| (file, line))
+        };
         if let Some(line) = output.lines().find(|line| line.contains("runtime error: ")) {
-            return Some((line.split_once("runtime error: ")?.1.to_string(), line_in(line)));
+            let message = line.split_once("runtime error: ")?.1;
+            let unfinished = message.starts_with("execution reached the end of a value-returning function");
+            return Some((if unfinished { "The function ended without returning anything" } else { message }.to_string(), line_in(line)));
         }
         if let Some((_, error)) = output.split_once("ERROR: AddressSanitizer: ") {
             let name = error.split_whitespace().next()?;
@@ -540,7 +620,7 @@ impl Job {
         let assertion = output.lines().rev().find(|line| line.starts_with("Assertion failed: "))?;
         static LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"line (\d+)\.$").unwrap());
         let line = LINE.captures(assertion).and_then(|found| found[1].parse().ok());
-        Some((assertion.to_string(), line))
+        Some((assertion.to_string(), line.map(|line| (self.file.clone(), line))))
     }
 
     fn compiled(&self, compiler: &Path, extension: &str, tests: bool) -> io::Result<String> {
@@ -552,7 +632,15 @@ impl Job {
             return Err(io::Error::other("The file's path contains characters that the compiler can't handle"));
         }
         let text = fs::read_to_string(&self.file)?;
-        let found = c_tests(&text);
+        let mut found = c_tests(&text);
+        let mut origins: Vec<Origin> = found.lines.iter().map(|line| (self.file.clone(), *line)).collect();
+        // Its tests can only be called if it's included.
+        if let Some(file) = self.other().filter(|file| text.contains(&format!("{}\"", file.file_name().unwrap_or_default().to_string_lossy()))) {
+            let more = c_tests(&fs::read_to_string(&file)?);
+            origins.extend(more.lines.iter().map(|line| (file.clone(), *line)));
+            found.names.extend(more.names);
+            found.unusable.extend(more.unusable);
+        }
         fs::write(&source, wrapper(&path, if tests { &found.names } else { &[] }, extension == "cpp"))?;
 
         (self.send)(Event::Progress("Compiling".into()));
@@ -587,14 +675,14 @@ impl Job {
             return Ok("This file has no tests, so it was run as a program".into());
         }
         // One process per test, so a crash in one doesn't hide the others.
-        for name in found.names {
+        for (name, origin) in found.names.into_iter().zip(origins) {
             let result = self.one(name.clone(), self.command(&program).arg(&name), Some(self.tools.limit), &marker)?;
             let Some(result) = result else { break };
-            (self.send)(Event::Result(result));
+            self.report(result, Some(origin));
         }
         for name in found.unusable {
             let message = format!("Not run, because only tests written as void {name}() can be");
-            (self.send)(Event::Result(TestResult { status: Status::Skipped, ..failed(name, message, Duration::ZERO, String::new()) }));
+            self.report(TestResult { status: Status::Skipped, ..failed(name, message, Duration::ZERO, String::new()) }, None);
         }
         Ok(String::new())
     }
@@ -616,11 +704,11 @@ impl Job {
         let mut any = false;
         for found in log.lines().filter_map(|line| ERROR.captures(line)).take(20) {
             any = true;
-            let place = (PathBuf::from(&found[1]), found[2].parse().unwrap_or(1));
-            (self.send)(Event::Result(TestResult {
+            let place = (tidy(PathBuf::from(&found[1])), found[2].parse().unwrap_or(1));
+            self.report(TestResult {
                 place: Some(place),
                 ..failed("Compiler error".into(), found[3].to_string(), Duration::ZERO, String::new())
-            }));
+            }, None);
         }
         if !any {
             let message = if log.contains("_main\"") || log.contains("undefined reference to `main'") {
@@ -628,7 +716,7 @@ impl Job {
             } else {
                 "The compiler reported a problem"
             };
-            (self.send)(Event::Result(failed("Compiler error".into(), message.into(), Duration::ZERO, log.to_string())));
+            self.report(failed("Compiler error".into(), message.into(), Duration::ZERO, log.to_string()), None);
         }
     }
 }
@@ -693,6 +781,7 @@ fn failed(name: String, message: String, time: Duration, output: String) -> Test
         message,
         sides: None,
         place: None,
+        code: String::new(),
         output: output.trim_end().to_string(),
     }
 }
@@ -762,5 +851,20 @@ mod tests {
         );
         assert_eq!(found.names, ["test_a", "test_b", "test_c", "a::b::c::test_d", "test_e", "test_last"]);
         assert_eq!(found.unusable, ["test_bool", "test_with"]);
+    }
+
+    #[test]
+    fn shows_the_code_of_a_test() {
+        let python = "def test_a(): assert f(1)\n@skip\ndef test_ab():\n    x = 1\n\n    if x:\n        y()\n\nclass TestB:\n    async def test_a(self):\n        z()\n    def test_c(self):\n        w()\n";
+        assert_eq!(code_of(python, 1, None), "def test_a(): assert f(1)");
+        assert_eq!((code_of(python, 2, None), code_of(python, 2, Some(4))), ("x = 1\n\nif x:\n    y()".into(), "x = 1".into()));
+        assert_eq!((code_of(python, 10, None), code_of(python, 12, Some(13)), code_of(python, 99, None)), ("z()".into(), "w()".into(), String::new()));
+        let cpp = "namespace a { void test_x() { assert(0); } }\n// void test_y() {\n  static void test_y()\n  {\n      f();\n  }\nvoid\ntest_z() {\n    g();\n}\nnamespace b {\nvoid test_x() {\n    h();\n}\n}\n";
+        let found = c_tests(cpp);
+        let code: Vec<_> = found.names.iter().map(String::as_str).zip(found.lines.iter().map(|line| code_of(cpp, *line, None))).collect();
+        let wanted = [("a::test_x", "namespace a { void test_x() { assert(0); } }"), ("test_y", "f();"), ("test_z", "g();"), ("b::test_x", "h();")];
+        assert_eq!(code, wanted.map(|(name, code)| (name, code.to_string())));
+        let long = format!("def test_a():\n{}", "    x()\n".repeat(50));
+        assert_eq!(code_of(&long, 1, Some(40)).lines().count(), 15);
     }
 }

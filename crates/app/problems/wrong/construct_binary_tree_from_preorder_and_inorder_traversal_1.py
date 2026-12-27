@@ -5,7 +5,7 @@
 # side, then the node, then its right side. Rebuild the tree and return its root.
 #
 # https://leetcode.com/problems/construct-binary-tree-from-preorder-and-inorder-traversal
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_construct_binary_tree_from_preorder_and_inorder_traversal.py.
 
 
 class TreeNode:
@@ -26,38 +26,3 @@ def build(preorder, inorder):
                 break
             n = getattr(n, side)
     return root
-
-
-# ---- Tests ----
-
-
-def level_order(root):
-    """The opposite of tree(...)."""
-    found, waiting = [], [root]
-    for node in waiting:
-        found.append(node.val if node else None)
-        if node:
-            waiting += [node.left, node.right]
-    while found and found[-1] is None:
-        found.pop()
-    return found
-
-
-def test_example():
-    assert level_order(build([3, 9, 20, 15, 7], [9, 3, 15, 20, 7])) == [3, 9, 20, None, None, 15, 7]
-
-
-def test_one_node():
-    assert level_order(build([-1], [-1])) == [-1]
-
-
-def test_only_left():
-    assert level_order(build([1, 2, 3], [3, 2, 1])) == [1, 2, None, 3]
-
-
-def test_only_right():
-    assert level_order(build([1, 2, 3], [1, 2, 3])) == [1, None, 2, None, 3]
-
-
-def test_seven_nodes():
-    assert level_order(build([1, 2, 4, 5, 3, 6, 7], [4, 2, 5, 1, 6, 3, 7])) == [1, 2, 3, 4, 5, 6, 7]

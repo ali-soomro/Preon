@@ -7,7 +7,7 @@
 # 1 -> 2 -> 3 -> 4 -> 5 with k = 2 gives 2 -> 1 -> 4 -> 3 -> 5
 #
 # https://leetcode.com/problems/reverse-nodes-in-k-group
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_reverse_nodes_in_k_group.py.
 
 
 class ListNode:
@@ -27,54 +27,3 @@ def reverse_groups(head, k):
             moved.next = before.next; before.next = moved
         before = node
     return start.next
-
-
-# ---- Tests ----
-
-
-def linked(*items):
-    """linked(1, 2) makes 1 -> 2."""
-    head = None
-    for item in reversed(items):
-        head = ListNode(item, head)
-    return head
-
-
-def values(node):
-    """The values of a linked list, as an ordinary list."""
-    found = []
-    while node:
-        found.append(node.val)
-        assert len(found) <= 100_000, "the list goes round in a loop"
-        node = node.next
-    return found
-
-
-def test_example():
-    assert values(reverse_groups(linked(1, 2, 3, 4, 5), 2)) == [2, 1, 4, 3, 5]
-
-
-def test_two_left_over():
-    assert values(reverse_groups(linked(1, 2, 3, 4, 5), 3)) == [3, 2, 1, 4, 5]
-
-
-def test_nothing_left_over():
-    assert values(reverse_groups(linked(1, 2, 3, 4, 5, 6), 3)) == [3, 2, 1, 6, 5, 4]
-
-
-def test_groups_of_one():
-    assert values(reverse_groups(linked(1, 2, 3), 1)) == [1, 2, 3]
-
-
-def test_one_group():
-    assert values(reverse_groups(linked(1, 2, 3), 3)) == [3, 2, 1]
-
-
-def test_three_groups():
-    assert values(reverse_groups(linked(1, 2, 3, 4, 5, 6), 2)) == [2, 1, 4, 3, 6, 5]
-
-
-def test_nodes_move_instead_of_values():
-    head = linked(1, 2)
-    second = head.next
-    assert reverse_groups(head, 2) is second

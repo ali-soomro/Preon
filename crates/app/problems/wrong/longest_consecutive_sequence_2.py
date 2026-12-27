@@ -7,45 +7,10 @@
 # [100, 4, 200, 1, 3, 2] -> 4
 #
 # https://leetcode.com/problems/longest-consecutive-sequence
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_longest_consecutive_sequence.py.
 
 
 def longest_run(a):
     a=sorted(set(a)); r=1 if a else 0
     for x,y in zip(a,a[1:]): r=r+1 if y==x+1 else 1
     return r
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert longest_run([100, 4, 200, 1, 3, 2]) == 4
-
-
-def test_longer():
-    assert longest_run([0, 3, 7, 2, 5, 8, 4, 6, 0, 1]) == 9
-
-
-def test_empty_list():
-    assert longest_run([]) == 0
-
-
-def test_the_same_number_twice():
-    assert longest_run([1, 2, 0, 1]) == 3
-
-
-def test_negative_numbers():
-    assert longest_run([-2, 5, 0, -1]) == 3
-
-
-def test_one_number():
-    assert longest_run([9]) == 1
-
-
-def test_nothing_follows():
-    assert longest_run([10, 5, 1]) == 1
-
-
-def test_long_list():
-    assert longest_run(list(range(60_000, 0, -1))) == 60_000

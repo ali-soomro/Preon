@@ -1,0 +1,49 @@
+// Tests for n_queens_ii.cpp. Press Cmd+B in either file to run them.
+// You can add your own at the end. They're kept when these change.
+
+#include "../n_queens_ii.cpp"
+#include <cassert>
+
+void test_example() {
+    assert(count_queens(4) == 2);
+}
+
+void test_one() {
+    assert(count_queens(1) == 1);
+}
+
+void test_no_way() {
+    assert(count_queens(3) == 0);
+}
+
+void test_five() {
+    assert(count_queens(5) == 10);
+}
+
+void test_six() {
+    assert(count_queens(6) == 4);
+}
+
+void test_normal_board() {
+    assert(count_queens(8) == 92);
+}
+
+void test_two() {
+    assert(count_queens(2) == 0);
+}
+
+void test_seven() {
+    assert(count_queens(7) == 40);
+}
+
+void test_nine() {
+    assert(count_queens(9) == 352);
+}
+
+void test_one_after_the_other() {
+    assert(count_queens(4) == 2);
+    assert(count_queens(1) == 1);
+    assert(count_queens(5) == 10);
+    assert(count_queens(2) == 0);
+    assert(count_queens(4) == 2);
+}

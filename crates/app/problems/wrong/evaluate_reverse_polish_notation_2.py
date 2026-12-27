@@ -7,7 +7,7 @@
 # ["2", "1", "+", "3", "*"] -> 9, which is (2 + 1) * 3
 #
 # https://leetcode.com/problems/evaluate-reverse-polish-notation
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_evaluate_reverse_polish_notation.py.
 
 
 def evaluate(tokens):
@@ -24,38 +24,3 @@ def evaluate(tokens):
         else:
             stack.append(int(t))
     return stack[0]
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert evaluate(["2", "1", "+", "3", "*"]) == 9
-
-
-def test_division():
-    assert evaluate(["4", "13", "5", "/", "+"]) == 6
-
-
-def test_one_number():
-    assert evaluate(["-42"]) == -42
-
-
-def test_order_matters():
-    assert evaluate(["5", "3", "-"]) == 2
-
-
-def test_rounds_towards_zero():
-    assert evaluate(["-7", "2", "/"]) == -3
-
-
-def test_long_one():
-    assert evaluate(["10", "6", "9", "3", "+", "-11", "*", "/", "*", "17", "+", "5", "+"]) == 22
-
-
-def test_negative_without_a_rest():
-    assert evaluate(["-6", "2", "/"]) == -3
-
-
-def test_both_negative():
-    assert evaluate(["-7", "-2", "/"]) == 3

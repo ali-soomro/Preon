@@ -7,7 +7,7 @@
 # 4 -> 2
 #
 # https://leetcode.com/problems/n-queens-ii
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_n_queens_ii.py.
 
 
 def count_queens(n):
@@ -15,30 +15,3 @@ def count_queens(n):
         if row == n: return 1
         return sum(place(row + 1, columns | {c}, down | {row - c}) for c in range(n) if c not in columns and row - c not in down)
     return place(0, frozenset(), frozenset())
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert count_queens(4) == 2
-
-
-def test_one():
-    assert count_queens(1) == 1
-
-
-def test_no_way():
-    assert count_queens(3) == 0
-
-
-def test_five():
-    assert count_queens(5) == 10
-
-
-def test_six():
-    assert count_queens(6) == 4
-
-
-def test_normal_board():
-    assert count_queens(8) == 92

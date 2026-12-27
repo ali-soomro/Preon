@@ -7,7 +7,7 @@
 # 3749 -> "MMMDCCXLIX"
 #
 # https://leetcode.com/problems/integer-to-roman
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_integer_to_roman.py.
 
 
 def to_roman(number):
@@ -15,38 +15,3 @@ def to_roman(number):
     for worth, letter in [(1000, 'M'), (500, 'D'), (100, 'C'), (50, 'L'), (10, 'X'), (5, 'V'), (1, 'I')]:
         text += letter * (number // worth); number %= worth
     return text
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert to_roman(3749) == "MMMDCCXLIX"
-
-
-def test_adding_only():
-    assert to_roman(58) == "LVIII"
-
-
-def test_nines():
-    assert to_roman(1994) == "MCMXCIV"
-
-
-def test_four():
-    assert to_roman(4) == "IV"
-
-
-def test_one():
-    assert to_roman(1) == "I"
-
-
-def test_four_hundred():
-    assert to_roman(400) == "CD"
-
-
-def test_round_number():
-    assert to_roman(1000) == "M"
-
-
-def test_the_biggest():
-    assert to_roman(3999) == "MMMCMXCIX"

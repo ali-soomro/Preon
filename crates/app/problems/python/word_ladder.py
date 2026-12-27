@@ -8,39 +8,8 @@
 # dog, cog
 #
 # https://leetcode.com/problems/word-ladder
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_word_ladder.py.
 
 
 def ladder(begin, end, words):
     pass
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert ladder("hit", "cog", ["hot", "dot", "dog", "lot", "log", "cog"]) == 5
-
-
-def test_end_not_in_the_list():
-    assert ladder("hit", "cog", ["hot", "dot", "dog", "lot", "log"]) == 0
-
-
-def test_one_change():
-    assert ladder("a", "c", ["a", "b", "c"]) == 2
-
-
-def test_no_route():
-    assert ladder("abc", "xyz", ["abd", "xyz"]) == 0
-
-
-def test_shortest_not_first():
-    assert ladder("aa", "bb", ["ac", "cc", "cb", "ab", "bb"]) == 3
-
-
-def test_places_matter():
-    assert ladder("ab", "ca", ["ca"]) == 0
-
-
-def test_a_step_away_first():
-    assert ladder("bca", "bbc", ["aca", "acb", "bcb", "acc", "abc", "bbc"]) == 5

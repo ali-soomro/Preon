@@ -1237,7 +1237,8 @@ def rotate(g): g[:]=zip(*g[::-1])
 
 ### rotate_list B changes values
 def rotate_list(h,k):
-    v=values(h)
+    v=[]; n=h
+    while n: v.append(n.val); n=n.next
     if not v: return None
     k%=len(v); v=v[-k:]+v[:-k]; n=h
     for x in v: n.val=x; n=n.next

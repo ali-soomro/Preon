@@ -4,7 +4,7 @@
 # up, down, left or right. A cell can only be used once.
 #
 # https://leetcode.com/problems/word-search
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_word_search.py.
 
 
 # The board is a list of lists, such as [["A", "B"], ["C", "D"]].
@@ -17,50 +17,3 @@ def exists(board, word):
         used.add((r, c))
         return any(go(a, b, i + 1, used) for a, b in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)))
     return any(go(r, c, 0, set()) for r in range(len(board)) for c in range(len(board[0])))
-
-
-# ---- Tests ----
-
-
-def cells(rows):
-    return [list(row) for row in rows]
-
-
-def test_example():
-    assert exists(cells(["ABCE", "SFCS", "ADEE"]), "ABCCED") == True
-
-
-def test_turning():
-    assert exists(cells(["ABCE", "SFCS", "ADEE"]), "SEE") == True
-
-
-def test_cell_only_once():
-    assert exists(cells(["ABCE", "SFCS", "ADEE"]), "ABCB") == False
-
-
-def test_one_letter():
-    assert exists(cells(["A"]), "A") == True
-
-
-def test_not_there():
-    assert exists(cells(["AB", "CD"]), "AD") == False
-
-
-def test_the_long_way_round():
-    assert exists(cells(["AAB", "CAA"]), "CAAAAB") == True
-
-
-def test_one_too_many():
-    assert exists(cells(["AAB", "CAA"]), "CAAAAAB") == False
-
-
-def test_not_round_the_edge():
-    assert exists(cells(["ABC"]), "AC") == False
-
-
-def test_back_after_a_wrong_turn():
-    assert exists(cells(["BAB", "ABB", "AAA"]), "AABAABBA") == True
-
-
-def test_no_cell_twice():
-    assert exists(cells(["AB", "AA"]), "AAABA") == False

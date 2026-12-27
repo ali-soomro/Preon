@@ -21,9 +21,65 @@ const LONG_LINE_BYTES: usize = 10_000;
 const PIECE: usize = 3_000;
 const POPUP_ROWS: usize = 10;
 
+/// For everything that isn't code. It's the system's own font.
+const FONT: &str = ".SystemUIFont";
 
 pub(crate) fn button(label: impl Into<gpui::SharedString>, on: bool) -> gpui::Div {
-    div().px_2().flex_none().bg(rgb(if on { look().theme.selected } else { look().theme.panel })).when(on, |it| it.text_color(rgb(look().theme.text))).child(label.into())
+    let theme = &look().theme;
+    div()
+        .px(px(10.))
+        .py(px(3.))
+        .flex_none()
+        .rounded(px(5.))
+        .cursor_pointer()
+        .text_color(rgb(theme.text))
+        .bg(rgb(if on { theme.selected } else { theme.panel }))
+        .hover(|it| it.bg(rgb(theme.selected)))
+        .child(label.into())
+}
+
+/// A quieter button, for what you rarely need.
+pub(crate) fn link(label: &'static str) -> gpui::Div {
+    let theme = &look().theme;
+    div()
+        .px(px(8.))
+        .py(px(3.))
+        .flex_none()
+        .rounded(px(5.))
+        .cursor_pointer()
+        .text_color(rgb(theme.text))
+        .hover(|it| it.bg(rgb(theme.background)))
+        .child(label)
+}
+
+/// A row of choices, one of which is on.
+pub(crate) fn segments() -> gpui::Div {
+    div().flex().flex_none().gap(px(2.)).p(px(2.)).rounded(px(7.)).bg(rgb(look().theme.panel))
+}
+
+pub(crate) fn segment(label: String, on: bool) -> gpui::Div {
+    let theme = &look().theme;
+    div()
+        .px(px(12.))
+        .py(px(4.))
+        .rounded(px(5.))
+        .cursor_pointer()
+        .map(|it| if on { it.bg(rgb(theme.selected)).text_color(rgb(theme.text)) } else { it.hover(|it| it.text_color(rgb(theme.text))) })
+        .child(label)
+}
+
+pub(crate) fn heading(text: &'static str) -> gpui::Div {
+    div().text_size(px(22.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(look().theme.text)).child(text)
+}
+
+/// A page such as Problems or Settings, made of columns.
+pub(crate) fn page() -> gpui::Div {
+    div().flex().flex_col().flex_1().min_h_0()
+}
+
+/// Keeps lines short enough to read in a wide window, by leaving room at both sides.
+pub(crate) fn column() -> gpui::Div {
+    div().flex().flex_col().flex_none().w_full().max_w(px(900.)).mx_auto().px_6()
 }
 
 fn color(severity: Severity) -> u32 {
@@ -185,6 +241,24 @@ pub(crate) fn render_box(text: &Document, active: bool, this: &Entity<Workspace>
         .child(part(range.clone()).when(active, |it| it.bg(rgb(look().theme.selected))))
         .when(!start_first, |it| it.child(cursor()))
         .child(part(range.end..text.len()))
+}
+
+/// A text box to search with. It says what for while it's empty.
+pub(crate) fn search_box(text: &Document, hint: &'static str, active: bool, this: &Entity<Workspace>) -> gpui::Div {
+    let theme = &look().theme;
+    div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .h(px(30.))
+        .px_2()
+        .rounded(px(7.))
+        .border_1()
+        .border_color(rgb(theme.selected))
+        .bg(rgb(theme.panel))
+        .child(render_box(text, active, this).min_w_0().overflow_hidden().bg(rgb(theme.panel)))
+        .when(text.is_empty(), |it| it.child(div().whitespace_nowrap().child(hint)))
 }
 
 impl Workspace {
@@ -381,7 +455,10 @@ impl Workspace {
             .border_1()
             .border_color(rgb(look().theme.selected))
             .p_1()
+            .rounded(px(6.))
             .min_w(px(220.))
+            .font_family(look().font.clone())
+            .text_size(px(12.))
             .child(list);
         // Above the line if there isn't room below it.
         let below = caret.y + px(look().line_height);
@@ -403,6 +480,8 @@ impl Workspace {
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
+                .rounded(px(4.))
+                .font_family(look().font.clone())
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
                     window.focus(&this.focus, cx);
                     this.focus_find(index);
@@ -491,7 +570,7 @@ impl Workspace {
                     cx.notify();
                 }))
         });
-        let list = div().w(px(280.)).flex().flex_col().text_size(px(13.)).children(rows);
+        let list = div().w(px(280.)).flex().flex_col().children(rows);
         Some(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(list))
     }
 
@@ -578,6 +657,7 @@ impl Workspace {
             .gap_4()
             .px_4()
             .py_1()
+            .text_size(px(12.))
             .bg(rgb(look().theme.panel))
             // Stays until it's solved, unlike messages.
             .children(self.session_problem.then(|| {
@@ -610,15 +690,15 @@ impl Render for Workspace {
             .flex_col()
             .bg(rgb(look().theme.background))
             .text_color(rgb(look().theme.dim))
-            .font_family(look().font.clone())
-            .text_size(px(12.))
+            .font_family(FONT)
+            .text_size(px(13.))
             .track_focus(&self.focus)
             .key_context(if self.find.focus.is_some() && self.rename.is_none() && self.goto.is_none() { "Workspace find" } else { "Workspace" })
             .on_action(cx.listener(|this, run: &Run, window, cx| this.run(run, window, cx)))
             .child(self.render_tabs(window, cx))
             .children(self.render_shortcuts(cx))
             .children(self.render_settings(cx))
-            .children(self.render_problems(cx))
+            .children(self.render_problems(window, cx))
             .when(self.front.is_some(), |it| {
                 // The text itself isn't drawn, but typing must still reach the search box.
                 it.child(canvas(|_, _, _| (), move |bounds, _, window, cx| {

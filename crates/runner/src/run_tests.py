@@ -1,6 +1,7 @@
 """Runs the tests in one file and reports each result as a line of JSON.
 
-Usage: run_tests.py FILE MARKER. Needs nothing beyond Python itself.
+Usage: run_tests.py FILE MARKER [OTHER]. OTHER is the file that the tests are for, if its own tests should run too.
+Needs nothing beyond Python itself.
 """
 import ast
 import asyncio
@@ -16,10 +17,16 @@ import types
 import unittest
 
 path, marker = sys.argv[1], sys.argv[2]
+# Tests in a folder of their own can import what's next to that folder.
+folders = [os.path.dirname(path)]
+if os.path.basename(folders[0]) == "tests":
+    folders.append(os.path.dirname(folders[0]))
 # Deep recursion is normal in these answers. Endless recursion still ends quickly.
 sys.setrecursionlimit(10_000)
 events = os.fdopen(os.dup(1), "w", encoding="utf-8", errors="backslashreplace")
 results = 0
+# Where the running test is written: a file and a line.
+source = None
 
 
 def send(**event):
@@ -27,12 +34,12 @@ def send(**event):
     events.flush()
 
 
-def send_result(name, status, output, millis, message="", line=None, left=None, right=None):
+def send_result(name, status, output, millis, message="", file=None, line=None, left=None, right=None):
     global results
     results += 1
     # Everything has a limit, so that a result always fits on one line the editor can read.
     send(event="result", name=name[:500], status=status, output=output.getvalue(), millis=millis,
-         message=message[:5000], line=line, left=left, right=right)
+         message=message[:5000], source=source, file=file, line=line, left=left, right=right)
 
 
 def show(value):
@@ -84,12 +91,13 @@ class Output(io.StringIO):
 
 
 def failure(error):
-    line = None
+    # The last place that's yours, instead of deep inside Python's own files.
+    file = line = None
     for frame, number in traceback.walk_tb(error.__traceback__):
-        if frame.f_code.co_filename == path:
-            line = number
-    if isinstance(error, SyntaxError) and error.filename == path:
-        line = error.lineno
+        if os.path.dirname(frame.f_code.co_filename) in folders:
+            file, line = frame.f_code.co_filename, number
+    if isinstance(error, SyntaxError) and os.path.dirname(error.filename or "") in folders:
+        file, line = error.filename, error.lineno
     left, right = getattr(error, "sides", (None, None))
     name, text = type(error).__name__, str(error)
     if isinstance(error, NotEqual):
@@ -98,7 +106,7 @@ def failure(error):
         message = text or "The assertion is false"
     else:
         message = f"{name}: {text}" if text else name
-    return dict(message=message, line=line, left=left, right=right)
+    return dict(message=message, file=file, line=line, left=left, right=right)
 
 
 def call(function):
@@ -120,6 +128,8 @@ def hook(owner, name, *argument):
 
 def shared(name, owner, *argument):
     """Setup or teardown for several tests. It's only worth showing if it fails."""
+    global source
+    source = None
     output, started = Output(), time.perf_counter()
     try:
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
@@ -130,8 +140,16 @@ def shared(name, owner, *argument):
         return False
 
 
-def run(name, test):
-    send(event="start", name=name)
+def place(function):
+    """Where a test is written, for showing its code."""
+    code = getattr(inspect.unwrap(function), "__code__", None)
+    return [code.co_filename, code.co_firstlineno] if code else None
+
+
+def run(name, test, function):
+    global source
+    source = place(function)
+    send(event="start", name=name, source=source)
     output, started, problem, skipped = Output(), time.perf_counter(), None, None
     with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
         try:
@@ -153,16 +171,20 @@ class Reporter(unittest.TestResult):
         self.reset()
 
     def reset(self):
+        global source
+        source = None
         self.running, self.error, self.reason = None, None, None
         self.output, self.started = Output(), time.perf_counter()
 
     def startTest(self, test):
         super().startTest(test)
         self.reset()
+        global source
         self.running = f"{type(test).__name__}.{test._testMethodName}"
+        source = place(getattr(test, test._testMethodName))
         self.before = sys.stdout, sys.stderr
         sys.stdout = sys.stderr = self.output
-        send(event="start", name=self.running)
+        send(event="start", name=self.running, source=source)
 
     def stopTest(self, test):
         super().stopTest(test)
@@ -245,22 +267,35 @@ def test_methods(cls):
     return [name for name in names if callable(getattr(cls, name))]
 
 
-def main():
-    sys.path[0] = os.path.dirname(path)
-    sys.argv = [path]
-    output = Output()
-    module = types.ModuleType(os.path.splitext(os.path.basename(path))[0])
-    module.__file__ = path
+def load(file):
+    module = types.ModuleType(os.path.splitext(os.path.basename(file))[0])
+    module.__file__ = file
     module.__editor_check_equal__ = check_equal
     sys.modules[module.__name__] = module
+    with open(file, "rb") as text:
+        tree = ast.parse(text.read(), file)
+    exec(compile(ShowBothSides().visit(tree), file, "exec", dont_inherit=True), module.__dict__)
+    return module
+
+
+def main():
+    sys.path[:1] = folders
+    sys.argv = [path] + sys.argv[3:]
+    output, modules = Output(), []
     try:
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            with open(path, "rb") as file:
-                tree = ast.parse(file.read(), path)
-            exec(compile(ShowBothSides().visit(tree), path, "exec", dont_inherit=True), module.__dict__)
+            # The other one first, so that importing it finds the same one.
+            for file in sys.argv[1:] + [path]:
+                modules.insert(0, load(file))
     except BaseException as error:
         send_result("Loading the file", "failed", output, 0, **failure(error))
         return
+    sys.argv = [path]
+    for module in modules:
+        run_module(module)
+
+
+def run_module(module):
     cases = unittest.TestSuite()
     found = []
     for name, thing in list(module.__dict__.items()):
@@ -274,10 +309,10 @@ def main():
     if found and shared("setup_module", module, module):
         for name, thing in found:
             if inspect.isfunction(thing):
-                run(name, function_test(module, thing))
+                run(name, function_test(module, thing), thing)
             elif shared(f"{name}.setup_class", thing):
                 for method in test_methods(thing):
-                    run(f"{name}.{method}", method_test(thing, method))
+                    run(f"{name}.{method}", method_test(thing, method), getattr(thing, method))
                 shared(f"{name}.teardown_class", thing)
         shared("teardown_module", module, module)
     if cases.countTestCases():

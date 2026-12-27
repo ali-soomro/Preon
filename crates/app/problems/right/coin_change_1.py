@@ -7,7 +7,7 @@
 # [1, 2, 5] and 11 -> 3, from 5 + 5 + 1
 #
 # https://leetcode.com/problems/coin-change
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_coin_change.py.
 
 
 def coin_change(coins, amount):
@@ -17,34 +17,3 @@ def coin_change(coins, amount):
             if c <= i:
                 best[i] = min(best[i], best[i - c] + 1)
     return best[amount] if best[amount] <= amount else -1
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert coin_change([1, 2, 5], 11) == 3
-
-
-def test_impossible():
-    assert coin_change([2], 3) == -1
-
-
-def test_nothing_to_pay():
-    assert coin_change([1], 0) == 0
-
-
-def test_biggest_first_is_wrong():
-    assert coin_change([1, 3, 4], 6) == 2
-
-
-def test_not_in_order():
-    assert coin_change([5, 2], 9) == 3
-
-
-def test_large_amount():
-    assert coin_change([186, 419, 83, 408], 6_249) == 20
-
-
-def test_coin_is_too_big():
-    assert coin_change([9], 7) == -1

@@ -8,49 +8,10 @@
 # [5, -3, 5] -> 10, for the last and the first number
 #
 # https://leetcode.com/problems/maximum-sum-circular-subarray
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_maximum_sum_circular_subarray.py.
 
 
 def best_circle(numbers):
     high = 0; best = numbers[0]
     for n in numbers * 2: high = max(high, 0) + n; best = max(best, high)
     return best
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert best_circle([5, -3, 5]) == 10
-
-
-def test_no_need_to_go_round():
-    assert best_circle([1, -2, 3, -2]) == 3
-
-
-def test_all_negative():
-    assert best_circle([-3, -2, -3]) == -2
-
-
-def test_three_numbers_round_the_end():
-    assert best_circle([3, -1, 2, -1]) == 4
-
-
-def test_all_of_them():
-    assert best_circle([1, 2, 3]) == 6
-
-
-def test_one_number():
-    assert best_circle([-5]) == -5
-
-
-def test_in_the_middle():
-    assert best_circle([-9, 4, 4, -9]) == 8
-
-
-def test_long_circle():
-    assert best_circle([1, -1] * 15_000) == 1
-
-
-def test_across_the_smallest():
-    assert best_circle([10, -5, 10, -4, -4]) == 15

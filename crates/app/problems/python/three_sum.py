@@ -7,44 +7,8 @@
 # [-1, 0, 1, 2, -1, -4] -> [[-1, -1, 2], [-1, 0, 1]]
 #
 # https://leetcode.com/problems/3sum
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_three_sum.py.
 
 
 def three_sum(numbers):
     pass
-
-
-# ---- Tests ----
-
-
-def groups(answer):
-    # Puts them in order, so that any order of yours is fine.
-    return sorted(sorted(group) for group in answer)
-
-
-def test_example():
-    assert groups(three_sum([-1, 0, 1, 2, -1, -4])) == [[-1, -1, 2], [-1, 0, 1]]
-
-
-def test_none():
-    assert groups(three_sum([0, 1, 1])) == []
-
-
-def test_zeros():
-    assert groups(three_sum([0, 0, 0, 0])) == [[0, 0, 0]]
-
-
-def test_no_repeats():
-    assert groups(three_sum([-2, 0, 0, 2, 2])) == [[-2, 0, 2]]
-
-
-def test_several():
-    assert groups(three_sum([-4, -2, -2, 0, 2, 2, 4])) == [[-4, 0, 4], [-4, 2, 2], [-2, -2, 4], [-2, 0, 2]]
-
-
-def test_long_list():
-    assert groups(three_sum(list(range(1, 1_500)) + [-3])) == [[-3, 1, 2]]
-
-
-def test_many_repeats():
-    assert groups(three_sum([-2, 0, 0, 0, 2, 2, 2])) == [[-2, 0, 2], [0, 0, 0]]

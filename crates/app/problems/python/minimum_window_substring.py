@@ -7,35 +7,8 @@
 # "ADOBECODEBANC" and "ABC" -> "BANC"
 #
 # https://leetcode.com/problems/minimum-window-substring
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_minimum_window_substring.py.
 
 
 def smallest_window(text, letters):
     pass
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert smallest_window("ADOBECODEBANC", "ABC") == "BANC"
-
-
-def test_all_of_it():
-    assert smallest_window("a", "a") == "a"
-
-
-def test_not_enough():
-    assert smallest_window("a", "aa") == ""
-
-
-def test_twice():
-    assert smallest_window("abcdba", "aab") == "abcdba"
-
-
-def test_at_the_start():
-    assert smallest_window("cabxxxxabyyc", "abc") == "cab"
-
-
-def test_long_text():
-    assert smallest_window("a" * 40_000 + "b" + "c" * 40_000, "abc") == "abc"

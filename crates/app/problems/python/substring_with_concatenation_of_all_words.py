@@ -8,47 +8,8 @@
 # "barfoothefoobarman" with ["foo", "bar"] -> [0, 9], for "barfoo" and "foobar"
 #
 # https://leetcode.com/problems/substring-with-concatenation-of-all-words
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_substring_with_concatenation_of_all_words.py.
 
 
 def find_all_words(text, words):
     pass
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert sorted(find_all_words("barfoothefoobarman", ["foo", "bar"])) == [0, 9]
-
-
-def test_one_word_too_few():
-    assert sorted(find_all_words("wordgoodgoodgoodbestword", ["word", "good", "best", "word"])) == []
-
-
-def test_overlapping():
-    assert sorted(find_all_words("barfoofoobarthefoobarman", ["bar", "foo", "the"])) == [6, 9, 12]
-
-
-def test_the_same_word_twice():
-    assert sorted(find_all_words("ababab", ["ab", "ab"])) == [0, 2]
-
-
-def test_any_position():
-    assert sorted(find_all_words("xabcd", ["cd", "ab"])) == [1]
-
-
-def test_one_letter_words():
-    assert sorted(find_all_words("aaa", ["a", "a"])) == [0, 1]
-
-
-def test_text_too_short():
-    assert sorted(find_all_words("ab", ["ab", "cd"])) == []
-
-
-def test_long_text():
-    assert sorted(find_all_words("a" * 40_000, ["a"] * 20_000)) == list(range(20_001))
-
-
-def test_after_a_repeated_word():
-    assert sorted(find_all_words("abac", ["a", "b", "c"])) == [1]

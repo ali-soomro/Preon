@@ -409,7 +409,7 @@ impl Workspace {
         let screen = self.settings.as_ref().filter(|_| self.front == Some(Page::Settings))?;
         type Act = Box<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
         let click = |label: String, on: bool, cx: &mut Context<Self>, act: Act| {
-            button(label, on).py(px(3.)).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+            button(label, on).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
                 act(this, window, cx);
                 cx.notify();
             }))
@@ -417,7 +417,7 @@ impl Workspace {
         let run = |command: Command| -> Act { Box::new(move |this, window, cx| this.run(&Run(command), window, cx)) };
         let value = |name: &str| screen.values.get(name).map_or_else(|| look::default_value(name), |(value, _)| value.clone());
         let row = |label: &'static str| div().flex().gap_2().items_center().py_1().child(div().w(px(130.)).flex_none().child(label));
-        let heading = |text: &'static str| div().pt_4().pb_1().text_size(px(15.)).text_color(rgb(look().theme.text)).child(text);
+        let section = |text: &'static str| div().pt_5().pb_1().text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(look().theme.text)).child(text);
         // Where a value comes from, and a way back.
         let origin = |name: &'static str, cx: &mut Context<Self>| {
             let layer = screen.values.get(name).map(|(_, layer)| *layer);
@@ -516,8 +516,9 @@ impl Workspace {
         };
 
         Some(
-            div().id("settings").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().px_6().pb_4()
-                .child(heading("Appearance"))
+            div().id("settings").flex_1().min_h_0().overflow_y_scroll().child(column().pt_6().pb_6()
+                .child(heading("Settings"))
+                .child(section("Appearance"))
                 .child(layers)
                 .child(themes)
                 .child(fonts)
@@ -530,10 +531,10 @@ impl Workspace {
                         .child(click("Keyboard shortcuts".into(), false, cx, run(Command::Keybindings)))
                         .child(click("Edit settings as text".into(), false, cx, run(Command::SettingsFile))),
                 )
-                .child(heading("Sync"))
+                .child(section("Sync"))
                 .child("Keeps your settings, keyboard shortcuts and themes the same on all your computers.")
                 .child(status)
-                .child(controls),
+                .child(controls)),
         )
     }
 

@@ -7,40 +7,8 @@
 # [2, 3, 6, 7] and 7 -> [[2, 2, 3], [7]]
 #
 # https://leetcode.com/problems/combination-sum
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_combination_sum.py.
 
 
 def combinations(numbers, target):
     pass
-
-
-# ---- Tests ----
-
-
-def groups(answer):
-    # Puts them in order, so that any order of yours is fine.
-    return sorted(sorted(group) for group in answer)
-
-
-def test_example():
-    assert groups(combinations([2, 3, 6, 7], 7)) == [[2, 2, 3], [7]]
-
-
-def test_several():
-    assert groups(combinations([2, 3, 5], 8)) == [[2, 2, 2, 2], [2, 3, 3], [3, 5]]
-
-
-def test_impossible():
-    assert groups(combinations([2], 1)) == []
-
-
-def test_same_one_again():
-    assert groups(combinations([1], 3)) == [[1, 1, 1]]
-
-
-def test_not_in_order():
-    assert groups(combinations([5, 2, 3], 5)) == [[2, 3], [5]]
-
-
-def test_small_one_comes_last():
-    assert groups(combinations([3, 5, 2], 5)) == [[2, 3], [5]]

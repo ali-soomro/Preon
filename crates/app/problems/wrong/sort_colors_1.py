@@ -6,7 +6,7 @@
 # [2, 0, 1] becomes [0, 1, 2]
 #
 # https://leetcode.com/problems/sort-colors
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_sort_colors.py.
 
 
 def sort_colors(colors):
@@ -21,35 +21,3 @@ def sort_colors(colors):
         else:
             colors[mid], colors[hi] = colors[hi], colors[mid]
             hi -= 1; mid += 1
-
-
-# ---- Tests ----
-
-
-def after(colors):
-    sort_colors(colors)
-    return colors
-
-
-def test_example():
-    assert after([2, 0, 2, 1, 1, 0]) == [0, 0, 1, 1, 2, 2]
-
-
-def test_one_of_each():
-    assert after([2, 0, 1]) == [0, 1, 2]
-
-
-def test_backwards():
-    assert after([2, 2, 1, 1, 0, 0]) == [0, 0, 1, 1, 2, 2]
-
-
-def test_two_colors():
-    assert after([2, 0]) == [0, 2]
-
-
-def test_one_missing():
-    assert after([1, 0, 1, 0]) == [0, 0, 1, 1]
-
-
-def test_swapped_one_counts_too():
-    assert after([1, 2, 0]) == [0, 1, 2]

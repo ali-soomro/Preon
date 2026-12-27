@@ -6,7 +6,7 @@
 # all different.
 #
 # https://leetcode.com/problems/clone-graph
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_clone_graph.py.
 
 
 class Node:
@@ -24,52 +24,3 @@ def clone(node):
                 copy.neighbors[i] = go(o)
         return seen[n]
     return go(node) if node else None
-
-
-# ---- Tests ----
-
-
-def check_copy(links):
-    # links[0] lists the positions of the first node's neighbours, and so on.
-    nodes = [Node(i + 1) for i in range(len(links))]
-    for node, others in zip(nodes, links):
-        node.neighbors = [nodes[other] for other in others]
-    copy = clone(nodes[0])
-    assert copy is not None, "clone didn't return anything"
-    assert copy.val == 1, f"clone returned the copy of node {copy.val}, not of the node it got"
-    seen, waiting = {copy.val: copy}, [copy]
-    for node in waiting:
-        assert node not in nodes, f"node {node.val} is an original, not a copy"
-        for other in node.neighbors:
-            assert seen.get(other.val, other) is other, f"node {other.val} was copied twice"
-            if other.val not in seen:
-                seen[other.val] = other
-                waiting.append(other)
-    found = [sorted(other.val - 1 for other in seen[i + 1].neighbors) if i + 1 in seen else None for i in range(len(links))]
-    assert found == [sorted(others) for others in links]
-    assert [[nodes.index(other) for other in node.neighbors] for node in nodes] == links, "the original was changed"
-
-
-def test_example():
-    check_copy([[1, 3], [0, 2], [1, 3], [0, 2]])
-
-
-def test_one_node():
-    check_copy([[]])
-
-
-def test_two_nodes():
-    check_copy([[1], [0]])
-
-
-def test_everyone_connected():
-    check_copy([[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]])
-
-
-def test_in_a_row():
-    check_copy([[1], [0, 2], [1, 3], [2]])
-
-
-def test_empty_or_not():
-    check_copy([[]])
-    assert clone(None) is None

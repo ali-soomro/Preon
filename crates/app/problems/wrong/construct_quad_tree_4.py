@@ -7,7 +7,7 @@
 # same way. Return the root.
 #
 # https://leetcode.com/problems/construct-quad-tree
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_construct_quad_tree.py.
 
 
 class Node:
@@ -26,42 +26,3 @@ def build(g):
     h=n//2
     q=[build([r[c:c+h] for r in g[s:s+h]]) for s in (0,h) for c in (0,h)]
     return Node(1,False,*q)
-
-
-# ---- Tests ----
-
-
-def shape(node):
-    # A leaf is just its number, and anything else is a list of its four quarters.
-    if node.is_leaf:
-        return int(node.val)
-    return [shape(part) for part in (node.top_left, node.top_right, node.bottom_left, node.bottom_right)]
-
-
-def plain(answer):
-    # Lists and tuples are equally fine.
-    return [plain(item) for item in answer] if isinstance(answer, (list, tuple)) else answer
-
-
-def test_example():
-    assert plain(shape(build([[0, 1], [1, 0]]))) == [0, 1, 1, 0]
-
-
-def test_all_the_same():
-    assert shape(build([[1, 1], [1, 1]])) == 1
-
-
-def test_one_cell():
-    assert shape(build([[0]])) == 0
-
-
-def test_one_quarter_is_mixed():
-    assert plain(shape(build([[1, 1, 0, 0], [1, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]))) == [1, 0, 0, [1, 0, 0, 1]]
-
-
-def test_eight_by_eight():
-    assert plain(shape(build([[1, 1, 1, 1, 0, 0, 0, 0]] * 2 + [[1] * 8] * 2 + [[1, 1, 1, 1, 0, 0, 0, 0]] * 4))) == [1, [0, 0, 1, 1], 1, 0]
-
-
-def test_only_one_corner_is_mixed():
-    assert plain(shape(build([[1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 0], [1, 1, 0, 1]]))) == [1, 1, 1, [1, 0, 0, 1]]

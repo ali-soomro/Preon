@@ -8,8 +8,8 @@ A preon is a theoretical particle smaller than an atom. The name is a play on At
 
 ## What it does
 
-- **Practice problems:** 177 of them in two lists, Grind 75 and Top 150, with your progress. **Start over** resets a problem and keeps your old answer.
-- **A test runner:** ⌘B runs the tests in a Python or C++ file, and shows what a failing one got and expected.
+- **Practice problems:** 177 of them in two lists, Grind 75 and Top 150, each in Python and C++, with your progress in both. **Start over** resets a problem and keeps your old answer.
+- **A test runner:** ⌘B runs the tests for a Python or C++ file, and shows the code of a failing one with what it got and expected. Each problem has dozens of tests, kept in a file of their own so your answer's file stays short.
 - **Language support:** errors, completion, go to definition, rename and formatting, through clangd, Pyright and Ruff.
 - **Editing:** several cursors, find and replace, auto indent, syntax colours, and going to any file, symbol or line.
 - **Sync:** settings, themes and shortcuts, through a private Git repository of your own.
@@ -34,13 +34,13 @@ These are optional:
 - **Formatting Python** uses [Ruff](https://docs.astral.sh/ruff/): `brew install ruff`
 - **Sync** uses GitHub's `gh` tool, signed in.
 
-Your answers are kept in `~/dsa-practice`.
+Your answers are kept in `~/dsa-practice`, and the tests in the `tests` folder inside it. You can add your own at the end of a test file.
 
 ## Shortcuts
 
 | Keys | |
 |---|---|
-| ⌘L | Problems |
+| ⌘L | Problems. There, ⇥ switches between the lists and ⇧⇥ between Python and C++ |
 | ⌘B | Run the tests |
 | `` ` `` or ⌘J | Show or hide the results |
 | ⌘P, ⌘T, ⌘G | Go to a file, symbol or line |
@@ -73,7 +73,9 @@ A few rules hold it together:
 cargo test --release --workspace
 ```
 
-Every practice problem is checked too: correct answers have to pass, and an empty one and hundreds of typical wrong ones have to fail. **The solutions are in `crates/app/problems`, so don't look there if you want to solve them yourself.**
+Every practice problem is checked too, in both languages: correct answers have to pass, and an empty one and hundreds of typical wrong ones have to fail. `python3 crates/app/problems/check.py` also checks that answers which are correct but too slow are turned down.
+
+The tests are defined once. `crates/app/problems/build.py` writes them out for both languages, and adds random ones whose results come from the reference answer. **The solutions are in `crates/app/problems`, so don't look there if you want to solve them yourself.**
 
 ## Credits
 

@@ -5,7 +5,7 @@
 # two in the middle. It must stay quick when there are many numbers.
 #
 # https://leetcode.com/problems/find-median-from-data-stream
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_find_median_from_data_stream.py.
 
 
 import heapq
@@ -27,53 +27,3 @@ class MedianFinder:
         else:
             self.mid = (self.high[0] - self.low[0]) / 2
         return self.mid
-
-
-# ---- Tests ----
-
-
-def test_example():
-    finder = MedianFinder()
-    finder.add(1)
-    finder.add(2)
-    assert finder.find_median() == 1.5
-    finder.add(3)
-    assert finder.find_median() == 2
-
-
-def test_not_in_order():
-    finder = MedianFinder()
-    found = []
-    for n in [5, 15, 1, 3]:
-        finder.add(n)
-        found.append(finder.find_median())
-    assert found == [5, 10, 5, 4]
-
-
-def test_equal_numbers():
-    finder = MedianFinder()
-    for n in [2, 2, 2, 2]:
-        finder.add(n)
-    assert finder.find_median() == 2
-
-
-def test_negative_numbers():
-    finder = MedianFinder()
-    for n in [-1, -2, -3]:
-        finder.add(n)
-    assert finder.find_median() == -2
-
-
-def test_quick():
-    finder = MedianFinder()
-    for n in range(50_000):
-        finder.add(n * 7919 % 50_000)
-        finder.find_median()
-    assert finder.find_median() == 24_999.5
-
-
-def test_without_asking_in_between():
-    finder = MedianFinder()
-    for n in [5, 3, 0]:
-        finder.add(n)
-    assert finder.find_median() == 3

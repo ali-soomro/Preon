@@ -6,6 +6,8 @@ use std::{fs, path::{Path, PathBuf}, sync::OnceLock, time::{Duration, Instant}};
 
 /// Tests that change the keybindings file take turns.
 static KEYBINDINGS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Tests that solve problems take turns, because they share one list of what is solved.
+static PROGRESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn config() -> &'static Path {
     static CONFIG: OnceLock<PathBuf> = OnceLock::new();
@@ -743,9 +745,10 @@ fn the_shortcuts_you_expect(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn solving_a_problem_ticks_it_off(cx: &mut TestAppContext) {
+    let _turn = PROGRESS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (w, cx) = start(cx, &[]);
     let _ = fs::remove_file(config().join("progress.json"));
-    let _ = fs::remove_file(editor::settings_screen::data_folder().join("problem-list.json"));
+    for file in ["problem-list.json", "problem-language.json"] { let _ = fs::remove_file(editor::settings_screen::data_folder().join(file)); }
     let rows = |w: &Entity<Workspace>, cx: &mut VisualTestContext| w.read_with(cx, |w, _| w.problem_rows());
     cx.simulate_keystrokes("cmd-l");
     assert_eq!((rows(&w, cx).len(), rows(&w, cx)[0].clone()), (75, ("Two Sum".into(), "new")));
@@ -761,7 +764,14 @@ fn solving_a_problem_ticks_it_off(cx: &mut TestAppContext) {
         wait("the tests", w, cx, |w| !w.tests_running());
     };
     run(&w, cx);
-    assert_eq!(w.read_with(cx, |w, _| w.test_summary()), "8 failed");
+    let failed = |w: &Entity<Workspace>, cx: &mut VisualTestContext| w.read_with(cx, |w, _| (w.test_results().len(), w.test_summary()));
+    let (count, summary) = failed(&w, cx);
+    assert!(count >= 25 && summary == format!("{count} failed"), "{summary}");
+    // The tests are in a file of their own, and the answer's file has none.
+    let practice = editor::problems::practice_folder();
+    assert!(practice.join("tests/test_valid_anagram.py").exists() && !text(&w, cx).contains("test_example"));
+    let shown = w.read_with(cx, |w, _| w.test_results()[0].clone());
+    assert_eq!(shown.code, "assert is_anagram(\"anagram\", \"nagaram\") == True");
     // Not solved by an answer that only gets some of it right.
     let edit = |answer: &str, cx: &mut VisualTestContext| {
         cx.simulate_keystrokes("cmd-f");
@@ -777,7 +787,7 @@ fn solving_a_problem_ticks_it_off(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-tab cmd-z");
     edit("    return sorted(first) == sorted(second)", cx);
     run(&w, cx);
-    assert_eq!(w.read_with(cx, |w, _| w.message().to_string()), "Valid Anagram solved! That's 1 of 75 in Grind 75.");
+    assert_eq!(w.read_with(cx, |w, _| w.message().to_string()), "Valid Anagram solved in Python! That's 1 of 75 in Grind 75.");
     cx.simulate_keystrokes("cmd-l");
     assert_eq!(rows(&w, cx)[0].1, "solved");
     // It's in the other list too, which is remembered when you come back.
@@ -787,7 +797,22 @@ fn solving_a_problem_ticks_it_off(cx: &mut TestAppContext) {
     assert_eq!((rows(&w, cx).len(), rows(&w, cx)[0].clone()), (150, ("Merge Sorted Array".into(), "new")));
     cx.simulate_keystrokes("escape cmd-l");
     assert_eq!(rows(&w, cx).len(), 150);
+    cx.simulate_keystrokes("tab");
+    assert_eq!(rows(&w, cx).len(), 75);
+    // C++ has its own progress and its own files. The language is remembered too.
+    cx.simulate_input("easy anagram");
     cx.simulate_keystrokes("shift-tab");
+    assert_eq!(rows(&w, cx), [("Valid Anagram".into(), "new")]);
+    cx.simulate_keystrokes("escape escape cmd-l");
+    cx.simulate_input("easy anagram");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(w.read_with(cx, |w, _| w.tab_names()), ["valid_anagram.py", "valid_anagram.cpp"]);
+    cx.simulate_input("sort(first.begin(), first.end()); sort(second.begin(), second.end()); return first == second;");
+    run(&w, cx);
+    assert_eq!(w.read_with(cx, |w, _| w.message().to_string()), "Valid Anagram solved in C++! That's 1 of 75 in Grind 75.");
+    cx.simulate_keystrokes("cmd-w cmd-l escape shift-tab");
+    cx.run_until_parked();
     assert_eq!(rows(&w, cx).len(), 75);
     cx.simulate_input("easy anagram");
     // Opening it again keeps the answer.
@@ -796,7 +821,6 @@ fn solving_a_problem_ticks_it_off(cx: &mut TestAppContext) {
     assert!(text(&w, cx).contains("return sorted(first)"));
 
     // Starting over keeps the answer in a file of its own, with what wasn't saved yet.
-    let practice = editor::problems::practice_folder();
     let (file, kept) = (practice.join("valid_anagram.py"), |i| practice.join(format!("old answers/valid_anagram_{i}.py")));
     cx.simulate_keystrokes("cmd-up");
     cx.simulate_input("# mine\n");
@@ -828,28 +852,43 @@ fn solving_a_problem_ticks_it_off(cx: &mut TestAppContext) {
     assert_eq!((fs::read_to_string(&file).unwrap(), kept(3).exists()), ("theirs".into(), false));
 }
 
-/// A file from an earlier version gets the latest tests, and keeps the answer.
+/// In earlier versions, the tests were in the same file as the answer.
 #[gpui::test]
 fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
+    let _turn = PROGRESS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (w, cx) = start(cx, &[]);
     let practice = editor::problems::practice_folder();
+    let _ = fs::remove_file(editor::settings_screen::data_folder().join("problem-language.json"));
     fs::create_dir_all(&practice).unwrap();
-    let file = practice.join("invert_binary_tree.py");
+    let (file, tests) = (practice.join("invert_binary_tree.py"), practice.join("tests/test_invert_binary_tree.py"));
     let old = include_str!("invert_binary_tree_1.py");
     let answer = "    if root:\n        root.left, root.right = invert(root.right), invert(root.left)\n    return root";
-    let mine = old.replacen("    pass", answer, 1) + "\n\ndef test_mine():\n    assert invert(None) is None\n";
+    let own = "\n\ndef test_mine():\n    assert invert(None) is None\n";
+    let mine = old.replacen("    pass", answer, 1);
     fs::write(&file, &mine).unwrap();
     // While it's open, it's updated when the tests run.
     w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
     cx.run_until_parked();
     assert_eq!(text(&w, cx), mine);
-    cx.simulate_keystrokes("cmd-b");
-    wait("the tests", &w, cx, |w| !w.tests_running());
-    let now = fs::read_to_string(&file).unwrap();
-    assert!(now.contains(answer) && now.contains("def test_empty_or_not") && now.ends_with("def test_mine():\n    assert invert(None) is None\n"), "{now}");
-    assert_eq!(now.matches("def test_example").count(), 1);
+    let run = |w: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("cmd-b");
+        wait("the tests", w, cx, |w| !w.tests_running());
+    };
+    run(&w, cx);
+    let (now, now_tests) = (fs::read_to_string(&file).unwrap(), fs::read_to_string(&tests).unwrap());
+    assert!(now.ends_with(&format!("{answer}\n")) && !now.contains("def test_") && now.contains("class TreeNode"), "{now}");
+    assert!(now_tests.contains("def test_random_1()"), "{now_tests}");
     assert!(w.read_with(cx, |w, _| w.message().contains("solved")), "{}", w.read_with(cx, |w, _| w.message().to_string()));
-    cx.simulate_keystrokes("cmd-w");
+    // Running from the tests themselves is the same. Yours at the end run too, and stay.
+    fs::write(&tests, format!("{now_tests}{own}")).unwrap();
+    w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+    cx.run_until_parked();
+    run(&w, cx);
+    let ran = |w: &Entity<Workspace>, name: &str, cx: &mut VisualTestContext| w.read_with(cx, |w, _| w.test_results().iter().filter(|result| result.name == name).count());
+    assert!(w.read_with(cx, |w, _| w.test_summary().ends_with(" passed")));
+    assert_eq!((ran(&w, "test_mine", cx), fs::read_to_string(&file).unwrap(), fs::read_to_string(&tests).unwrap()), (1, now.clone(), format!("{now_tests}{own}")));
+    fs::write(&tests, &now_tests).unwrap();
+    cx.simulate_keystrokes("cmd-w cmd-w");
     cx.run_until_parked();
     // While it's closed, when it's opened from the list.
     fs::write(&file, &mine).unwrap();
@@ -858,6 +897,17 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert_eq!((text(&w, cx), fs::read_to_string(&file).unwrap()), (now.clone(), now));
+    assert_eq!(fs::read_to_string(&tests).unwrap(), now_tests);
+    cx.simulate_keystrokes("cmd-w");
+    cx.run_until_parked();
+    // With tests of your own in it, they all stay there, and run beside the new ones.
+    fs::write(&file, format!("{mine}{own}")).unwrap();
+    w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
+    cx.run_until_parked();
+    run(&w, cx);
+    let kept = fs::read_to_string(&file).unwrap();
+    assert!(kept.ends_with(own) && kept.contains("# ---- Tests ----") && kept.contains(answer), "{kept}");
+    assert_eq!((ran(&w, "test_mine", cx), ran(&w, "test_example", cx), ran(&w, "test_random_1", cx)), (1, 2, 1));
     let _ = fs::remove_file(config().join("progress.json"));
 }
 

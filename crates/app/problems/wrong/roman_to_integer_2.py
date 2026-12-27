@@ -7,7 +7,7 @@
 # "MCMXCIV" -> 1994
 #
 # https://leetcode.com/problems/roman-to-integer
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_roman_to_integer.py.
 
 
 def from_roman(t):
@@ -17,38 +17,3 @@ def from_roman(t):
         if t[i:i+2] in two: s+=two[t[i:i+2]]; i+=2
         else: s+=v[t[i]]; i+=1
     return s
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert from_roman("MCMXCIV") == 1994
-
-
-def test_adding_only():
-    assert from_roman("LVIII") == 58
-
-
-def test_three():
-    assert from_roman("III") == 3
-
-
-def test_four():
-    assert from_roman("IV") == 4
-
-
-def test_forty_nine():
-    assert from_roman("XLIX") == 49
-
-
-def test_one_letter():
-    assert from_roman("D") == 500
-
-
-def test_the_biggest():
-    assert from_roman("MMMCMXCIX") == 3999
-
-
-def test_four_hundred():
-    assert from_roman("CDXLIV") == 444

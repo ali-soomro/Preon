@@ -5,7 +5,7 @@
 # on its right. Change the nodes themselves, without returning anything.
 #
 # https://leetcode.com/problems/flatten-binary-tree-to-linked-list
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_flatten_binary_tree_to_linked_list.py.
 
 
 class TreeNode:
@@ -21,48 +21,3 @@ def flatten(r):
             if not r.left.right: r.left.right=r.right
             r.right=r.left; r.left=None
         r=r.right
-
-
-# ---- Tests ----
-
-
-def tree(*items):
-    """Builds a tree level by level, from left to right. None leaves a gap."""
-    nodes = [None if item is None else TreeNode(item) for item in items]
-    children = iter(nodes[1:])
-    for node in nodes:
-        if node:
-            node.left = next(children, None)
-            node.right = next(children, None)
-    return nodes[0] if nodes else None
-
-
-def after(root):
-    flatten(root)
-    found, node = [], root
-    while node:
-        assert node.left is None, f"node {node.val} still has something on its left"
-        found.append(node.val)
-        assert len(found) <= 100, "the chain goes round in a loop"
-        node = node.right
-    return found
-
-
-def test_example():
-    assert after(tree(1, 2, 5, 3, 4, None, 6)) == [1, 2, 3, 4, 5, 6]
-
-
-def test_only_left():
-    assert after(tree(1, 2, None, 3)) == [1, 2, 3]
-
-
-def test_three_nodes():
-    assert after(tree(1, 2, 3)) == [1, 2, 3]
-
-
-def test_left_and_then_right():
-    assert after(tree(1, 2, None, None, 3)) == [1, 2, 3]
-
-
-def test_left_goes_deep():
-    assert after(tree(1, 2, 6, 3, 5, None, None, None, 4)) == [1, 2, 3, 4, 5, 6]

@@ -5,7 +5,7 @@
 # both of them below it. A node counts as being below itself.
 #
 # https://leetcode.com/problems/lowest-common-ancestor-of-a-binary-search-tree
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_lowest_common_ancestor_of_a_binary_search_tree.py.
 
 
 class TreeNode:
@@ -17,55 +17,3 @@ class TreeNode:
 
 def common_ancestor(root, p, q):
     pass
-
-
-# ---- Tests ----
-
-
-def tree(*items):
-    """Builds a tree level by level, from left to right. None leaves a gap."""
-    nodes = [None if item is None else TreeNode(item) for item in items]
-    children = iter(nodes[1:])
-    for node in nodes:
-        if node:
-            node.left = next(children, None)
-            node.right = next(children, None)
-    return nodes[0] if nodes else None
-
-
-def find(root, value):
-    """The node with this value."""
-    if root is None or root.val == value:
-        return root
-    return find(root.left, value) or find(root.right, value)
-
-
-def test_example():
-    root = tree(6, 2, 8, 0, 4, 7, 9, None, None, 3, 5)
-    assert common_ancestor(root, find(root, 2), find(root, 8)) is root
-
-
-def test_one_is_the_answer():
-    root = tree(6, 2, 8, 0, 4, 7, 9, None, None, 3, 5)
-    assert common_ancestor(root, find(root, 2), find(root, 4)) is find(root, 2)
-
-
-def test_deeper_down():
-    root = tree(6, 2, 8, 0, 4, 7, 9, None, None, 3, 5)
-    assert common_ancestor(root, find(root, 5), find(root, 3)) is find(root, 4)
-
-
-def test_two_nodes():
-    root = tree(2, 1)
-    assert common_ancestor(root, find(root, 1), root) is root
-
-
-def test_different_depths():
-    root = tree(6, 2, 8, 0, 4, 7, 9, None, None, 3, 5)
-    assert common_ancestor(root, find(root, 3), find(root, 0)) is find(root, 2)
-
-
-def test_root_is_one_of_them():
-    root = tree(6, 2, 8, 0, 4, 7, 9, None, None, 3, 5)
-    assert common_ancestor(root, root, find(root, 2)) is root
-    assert common_ancestor(root, find(root, 8), root) is root
