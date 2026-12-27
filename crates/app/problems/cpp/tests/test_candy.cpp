@@ -4,7 +4,7 @@
 #include "../candy.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -18,7 +18,7 @@ template <class T> T joined(T first, const T& second) {
     return first;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> ratings = {1, 0, 2};
@@ -56,7 +56,7 @@ void test_two_hills() {
 }
 
 void test_many_children() {
-    vector<int> ratings = test::joined(test::range(20'000, 0, -1), vector<int>(1'000'000, 1));
+    vector<int> ratings = preon_test::joined(preon_test::range(20'000, 0, -1), vector<int>(1'000'000, 1));
     assert(fewest_sweets(ratings) == 201'010'000);
 }
 

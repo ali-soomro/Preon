@@ -4,7 +4,7 @@
 #include "../median_of_two_sorted_arrays.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -13,7 +13,7 @@ vector<int> range(int start, int end, int step = 1) {
     return items;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> first = {1, 3};
@@ -64,7 +64,7 @@ void test_negative_numbers() {
 }
 
 void test_few_looks() {
-    vector<int> first = test::range(0, 1'000'000, 2), second = test::range(1, 1'000'000, 2);
+    vector<int> first = preon_test::range(0, 1'000'000, 2), second = preon_test::range(1, 1'000'000, 2);
     for (int i = 0; i < 100'000; i++) {
         first[0] = -i;
         assert(median(first, second) == 499'999.5);

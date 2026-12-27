@@ -4,7 +4,7 @@
 #include "../best_time_to_buy_and_sell_stock.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -18,7 +18,7 @@ template <class T> T joined(T first, const T& second) {
     return first;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> prices = {7, 1, 5, 3, 6, 4};
@@ -46,7 +46,7 @@ void test_best_after_new_low() {
 }
 
 void test_many_days() {
-    vector<int> prices = test::joined(test::range(400'000, 0, -1), {50'000});
+    vector<int> prices = preon_test::joined(preon_test::range(400'000, 0, -1), {50'000});
     assert(max_profit(prices) == 49'999);
 }
 

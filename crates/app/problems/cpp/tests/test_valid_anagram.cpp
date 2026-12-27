@@ -4,7 +4,7 @@
 #include "../valid_anagram.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // repeated({1, 2}, 3) is {1, 2, 1, 2, 1, 2}.
 template <class T> T repeated(const T& items, int times) {
@@ -13,7 +13,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     assert(is_anagram("anagram", "nagaram") == true);
@@ -36,7 +36,7 @@ void test_same_text() {
 }
 
 void test_long_text() {
-    string first = test::repeated(string("ab"), 1'000'000);
+    string first = preon_test::repeated(string("ab"), 1'000'000);
     string second = string(1'000'000, 'b') + string(1'000'000, 'a');
     assert(is_anagram(first, second) == true);
 }

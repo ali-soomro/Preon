@@ -4,7 +4,7 @@
 #include "../maximum_profit_in_job_scheduling.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -13,7 +13,7 @@ vector<int> range(int start, int end, int step = 1) {
     return items;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> starts = {1, 2, 3, 3};
@@ -51,7 +51,7 @@ void test_one_job() {
 }
 
 void test_many_jobs() {
-    vector<int> starts = test::range(0, 400), ends = test::range(2, 402), profits(400, 1);
+    vector<int> starts = preon_test::range(0, 400), ends = preon_test::range(2, 402), profits(400, 1);
     assert(best_profit(starts, ends, profits) == 200);
 }
 

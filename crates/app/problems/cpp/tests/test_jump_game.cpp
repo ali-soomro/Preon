@@ -4,7 +4,7 @@
 #include "../jump_game.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -18,7 +18,7 @@ template <class T> T joined(T first, const T& second) {
     return first;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> jumps = {2, 3, 1, 1, 4};
@@ -56,7 +56,7 @@ void test_just_too_short() {
 }
 
 void test_many_positions() {
-    vector<int> jumps = test::joined(test::range(400'000, 0, -1), {0, 0});
+    vector<int> jumps = preon_test::joined(preon_test::range(400'000, 0, -1), {0, 0});
     assert(can_reach_end(jumps) == false);
 }
 

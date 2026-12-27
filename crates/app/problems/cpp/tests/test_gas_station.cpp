@@ -4,14 +4,14 @@
 #include "../gas_station.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 template <class T> T joined(T first, const T& second) {
     first.insert(first.end(), second.begin(), second.end());
     return first;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> gas = {1, 2, 3, 4, 5};
@@ -56,8 +56,8 @@ void test_not_where_you_gain_most() {
 }
 
 void test_many_stations() {
-    vector<int> gas = test::joined(vector<int>(400'000, 2), {0});
-    vector<int> cost = test::joined(vector<int>(400'000, 1), {400'001});
+    vector<int> gas = preon_test::joined(vector<int>(400'000, 2), {0});
+    vector<int> cost = preon_test::joined(vector<int>(400'000, 1), {400'001});
     assert(start_station(gas, cost) == -1);
 }
 

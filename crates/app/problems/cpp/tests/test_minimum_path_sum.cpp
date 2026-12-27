@@ -4,7 +4,7 @@
 #include "../minimum_path_sum.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // repeated({1, 2}, 3) is {1, 2, 1, 2, 1, 2}.
 template <class T> T repeated(const T& items, int times) {
@@ -13,7 +13,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<vector<int>> grid = {{1, 3, 1}, {1, 5, 1}, {4, 2, 1}};
@@ -46,7 +46,7 @@ void test_the_smaller_step_isnt_best() {
 }
 
 void test_big_grid() {
-    vector<vector<int>> grid = vector<vector<int>>(20, test::repeated(vector<int>{1}, 20));
+    vector<vector<int>> grid = vector<vector<int>>(20, preon_test::repeated(vector<int>{1}, 20));
     assert(cheapest_path(grid) == 39);
 }
 
@@ -213,7 +213,7 @@ void test_random_25() {
 void test_every_call_starts_fresh() {
     vector<vector<int>> grid = {{0, 0}, {0, 0}};
     assert(cheapest_path(grid) == 0);
-    vector<vector<int>> grid2 = vector<vector<int>>(20, test::repeated(vector<int>{1}, 20));
+    vector<vector<int>> grid2 = vector<vector<int>>(20, preon_test::repeated(vector<int>{1}, 20));
     assert(cheapest_path(grid2) == 39);
     vector<vector<int>> grid3 = {{1, 9}, {1, 1}};
     assert(cheapest_path(grid3) == 3);
@@ -223,6 +223,6 @@ void test_every_call_starts_fresh() {
     assert(cheapest_path(grid5) == 4);
     vector<vector<int>> grid6 = {{0, 0}, {0, 0}};
     assert(cheapest_path(grid6) == 0);
-    vector<vector<int>> grid7 = vector<vector<int>>(20, test::repeated(vector<int>{1}, 20));
+    vector<vector<int>> grid7 = vector<vector<int>>(20, preon_test::repeated(vector<int>{1}, 20));
     assert(cheapest_path(grid7) == 39);
 }

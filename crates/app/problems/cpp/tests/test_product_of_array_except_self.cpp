@@ -4,7 +4,7 @@
 #include "../product_of_array_except_self.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // repeated({1, 2}, 3) is {1, 2, 1, 2, 1, 2}.
 template <class T> T repeated(const T& items, int times) {
@@ -13,7 +13,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {1, 2, 3, 4};
@@ -36,8 +36,8 @@ void test_two_numbers() {
 }
 
 void test_long_list() {
-    vector<int> numbers = test::repeated(vector<int>{1, -1}, 200'000);
-    assert(products(numbers) == test::repeated(vector<long long>{1, -1}, 200'000));
+    vector<int> numbers = preon_test::repeated(vector<int>{1, -1}, 200'000);
+    assert(products(numbers) == preon_test::repeated(vector<long long>{1, -1}, 200'000));
 }
 
 void test_very_big_numbers() {

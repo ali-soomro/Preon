@@ -4,7 +4,7 @@
 #include "../single_number_ii.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -25,7 +25,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {2, 2, 3, 2};
@@ -58,7 +58,7 @@ void test_zero() {
 }
 
 void test_long_list() {
-    vector<int> numbers = test::joined(test::repeated(test::range(1, 200'001), 3), {777'777});
+    vector<int> numbers = preon_test::joined(preon_test::repeated(preon_test::range(1, 200'001), 3), {777'777});
     assert(find_single(numbers) == 777'777);
 }
 

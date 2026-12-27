@@ -4,7 +4,7 @@
 #include "../search_a_2d_matrix.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -13,7 +13,7 @@ vector<int> range(int start, int end, int step = 1) {
     return items;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<vector<int>> grid = {{1, 3, 5, 7}, {10, 11, 16, 20}, {23, 30, 34, 60}};
@@ -52,7 +52,7 @@ void test_one_number() {
 
 void test_few_looks() {
     vector<vector<int>> grid;
-    for (int row = 0; row < 1'000; row++) grid.push_back(test::range(row * 1'000, row * 1'000 + 1'000));
+    for (int row = 0; row < 1'000; row++) grid.push_back(preon_test::range(row * 1'000, row * 1'000 + 1'000));
     for (int i = 0; i < 100'000; i++) assert(contains(grid, i * 10) == true);
 }
 

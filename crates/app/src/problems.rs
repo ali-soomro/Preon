@@ -5,6 +5,7 @@ use editor_core::{Document, Edit, Motion, Position};
 use editor_runner::{Status, TestResult};
 use editor_syntax::Grammar;
 use gpui::{Context, MouseButton, ScrollHandle, Window, div, prelude::*, px, rgb};
+use regex::Regex;
 use serde_json::{Map, Value};
 use std::{
     collections::HashSet,
@@ -101,6 +102,8 @@ const CLANGD: &str = "CompileFlags:\n  Add: [-std=c++20]\nDiagnostics:\n  Unused
 
 /// Tests used to be in the same file as the answer, below this.
 const OLD_TESTS: &str = "# ---- Tests ----";
+
+static OLD_SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\bnamespace\s+)test\b|((?:^|[^\w:])(?:::)?)test(::)").unwrap());
 
 /// The same as in build.py (FNV-1a).
 fn fingerprint(text: &str) -> String {
@@ -290,7 +293,10 @@ impl Version {
         if text.trim().is_empty() {
             self.tests.to_string()
         } else if let Some(end) = known_part(text, &self.earlier_tests, self.tests).filter(|_| !text.starts_with(latest)) {
-            format!("{latest}{}", &text[end..])
+            let own = &text[end..];
+            // The helpers for C++ used to be in a namespace called `test`, and yours may use them.
+            let moved = text[..end].contains("namespace test {").then(|| OLD_SPACE.replace_all(own, "${1}${2}preon_test${3}"));
+            format!("{latest}{}", moved.as_deref().unwrap_or(own))
         } else {
             text.to_string()
         }
@@ -843,6 +849,13 @@ mod tests {
         for changed in [tests.replace("== 0", "== 9").replace("def test_b", "def  test_b"), format!("{earlier_tests}\n\n    print('more')\n")] {
             assert_eq!(version.renewed_tests(&changed), changed);
         }
+        // Your C++ tests follow the helpers to their new namespace.
+        let (old, tests) = ("namespace test {\nint two();\n}\n\nvoid test_a() {}", "namespace preon_test {\nint two();\n}\n\nvoid test_a() {}\n");
+        let version = Version { language: Language::Cpp, file: "sum.cpp".into(), start: "", tests, earlier: vec![], earlier_tests: vec![fingerprint(old)] };
+        let own = "\n\nnamespace test { int three(); }\nusing test::two;\nvoid test_mine() { assert(test::two() + ::test::two(my::test::x) == a_test::y); }\nstruct test {};\n";
+        let new = "\n\nnamespace preon_test { int three(); }\nusing preon_test::two;\nvoid test_mine() { assert(preon_test::two() + ::preon_test::two(my::test::x) == a_test::y); }\nstruct test {};\n";
+        assert_eq!(version.renewed_tests(&format!("{old}{own}")), format!("{}{new}", tests.trim_end()));
+        assert_eq!(version.renewed_tests(&format!("{tests}{own}")), format!("{tests}{own}"));
     }
 
     /// Every problem's tests accept correct answers, reject an empty one completely, and

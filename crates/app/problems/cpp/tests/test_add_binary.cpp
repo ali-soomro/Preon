@@ -4,7 +4,7 @@
 #include "../add_binary.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 template <class T> T joined(T first, const T& second) {
     first.insert(first.end(), second.begin(), second.end());
@@ -18,7 +18,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     assert(add_binary("11", "1") == "100");
@@ -37,7 +37,7 @@ void test_different_lengths() {
 }
 
 void test_long_numbers() {
-    assert(add_binary(test::repeated(string("1"), 300), "1") == test::joined(string("1"), test::repeated(string("0"), 300)));
+    assert(add_binary(preon_test::repeated(string("1"), 300), "1") == preon_test::joined(string("1"), preon_test::repeated(string("0"), 300)));
 }
 
 void test_one_and_one_and_one() {
@@ -66,7 +66,7 @@ void test_carrying_stops_halfway() {
 }
 
 void test_both_long() {
-    assert(add_binary(test::repeated(string("1"), 200), test::repeated(string("1"), 200)) == test::joined(test::repeated(string("1"), 200), string("0")));
+    assert(add_binary(preon_test::repeated(string("1"), 200), preon_test::repeated(string("1"), 200)) == preon_test::joined(preon_test::repeated(string("1"), 200), string("0")));
 }
 
 void test_random_1() {
@@ -171,10 +171,10 @@ void test_random_25() {
 
 void test_every_call_starts_fresh() {
     assert(add_binary("0", "0") == "0");
-    assert(add_binary(test::repeated(string("1"), 300), "1") == test::joined(string("1"), test::repeated(string("0"), 300)));
+    assert(add_binary(preon_test::repeated(string("1"), 300), "1") == preon_test::joined(string("1"), preon_test::repeated(string("0"), 300)));
     assert(add_binary("1", "0") == "1");
-    assert(add_binary(test::repeated(string("1"), 200), test::repeated(string("1"), 200)) == test::joined(test::repeated(string("1"), 200), string("0")));
+    assert(add_binary(preon_test::repeated(string("1"), 200), preon_test::repeated(string("1"), 200)) == preon_test::joined(preon_test::repeated(string("1"), 200), string("0")));
     assert(add_binary("1", "1") == "10");
     assert(add_binary("0", "0") == "0");
-    assert(add_binary(test::repeated(string("1"), 300), "1") == test::joined(string("1"), test::repeated(string("0"), 300)));
+    assert(add_binary(preon_test::repeated(string("1"), 300), "1") == preon_test::joined(string("1"), preon_test::repeated(string("0"), 300)));
 }

@@ -4,7 +4,7 @@
 #include "../find_minimum_in_rotated_sorted_array.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -18,7 +18,7 @@ template <class T> T joined(T first, const T& second) {
     return first;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {3, 4, 5, 1, 2};
@@ -56,7 +56,7 @@ void test_smallest_comes_second() {
 }
 
 void test_few_looks() {
-    vector<int> numbers = test::joined(test::range(600'000, 1'000'000), test::range(0, 600'000));
+    vector<int> numbers = preon_test::joined(preon_test::range(600'000, 1'000'000), preon_test::range(0, 600'000));
     for (int i = 0; i < 100'000; i++) {
         numbers[400'000] = -i;
         assert(smallest(numbers) == -i);

@@ -4,7 +4,7 @@
 #include "../maximum_sum_circular_subarray.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // repeated({1, 2}, 3) is {1, 2, 1, 2, 1, 2}.
 template <class T> T repeated(const T& items, int times) {
@@ -13,7 +13,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {5, -3, 5};
@@ -51,7 +51,7 @@ void test_in_the_middle() {
 }
 
 void test_long_circle() {
-    vector<int> numbers = test::repeated(vector<int>{1, -1}, 150'000);
+    vector<int> numbers = preon_test::repeated(vector<int>{1, -1}, 150'000);
     assert(best_circle(numbers) == 1);
 }
 

@@ -4,7 +4,7 @@
 #include "../largest_rectangle_in_histogram.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -18,7 +18,7 @@ template <class T> T joined(T first, const T& second) {
     return first;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> heights = {2, 1, 5, 6, 2, 3};
@@ -51,7 +51,7 @@ void test_rising() {
 }
 
 void test_long_row() {
-    vector<int> heights = test::joined(test::range(1, 1'000), vector<int>(300'000, 1'000));
+    vector<int> heights = preon_test::joined(preon_test::range(1, 1'000), vector<int>(300'000, 1'000));
     assert(largest(heights) == 300'000'000);
 }
 

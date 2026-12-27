@@ -4,7 +4,7 @@
 #include "../longest_substring_without_repeating_characters.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // repeated({1, 2}, 3) is {1, 2, 1, 2, 1, 2}.
 template <class T> T repeated(const T& items, int times) {
@@ -13,7 +13,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     assert(longest("abcabcbb") == 3);
@@ -41,7 +41,7 @@ void test_spaces_and_symbols() {
 
 void test_long_text() {
     string letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    assert(longest(test::repeated(letters, 5'000)) == 62);
+    assert(longest(preon_test::repeated(letters, 5'000)) == 62);
 }
 
 void test_part_can_stay() {

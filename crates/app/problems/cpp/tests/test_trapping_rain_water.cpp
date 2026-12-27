@@ -4,14 +4,14 @@
 #include "../trapping_rain_water.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 template <class T> T joined(T first, const T& second) {
     first.insert(first.end(), second.begin(), second.end());
     return first;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> heights = {0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1};
@@ -39,7 +39,7 @@ void test_flat() {
 }
 
 void test_long_wall() {
-    vector<int> heights = test::joined(test::joined({1'000}, vector<int>(299'998, 0)), {1});
+    vector<int> heights = preon_test::joined(preon_test::joined({1'000}, vector<int>(299'998, 0)), {1});
     assert(water(heights) == 299'998);
 }
 

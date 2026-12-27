@@ -4,7 +4,7 @@
 #include "../binary_search.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -13,7 +13,7 @@ vector<int> range(int start, int end, int step = 1) {
     return items;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {-1, 0, 3, 5, 9, 12};
@@ -41,7 +41,7 @@ void test_one_number() {
 }
 
 void test_few_looks() {
-    vector<int> numbers = test::range(0, 1'000'000);
+    vector<int> numbers = preon_test::range(0, 1'000'000);
     for (int i = 0; i < 100'000; i++) assert(search(numbers, i * 10) == i * 10);
 }
 

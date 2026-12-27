@@ -4,7 +4,7 @@
 #include "../ipo.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -13,7 +13,7 @@ vector<int> range(int start, int end, int step = 1) {
     return items;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> profits = {1, 2, 3};
@@ -58,7 +58,7 @@ void test_an_old_one_later() {
 }
 
 void test_many_projects() {
-    vector<int> profits(400'000, 1), needs = test::range(0, 400'000);
+    vector<int> profits(400'000, 1), needs = preon_test::range(0, 400'000);
     assert(best_capital(400'000, 0, profits, needs) == 400'000);
 }
 

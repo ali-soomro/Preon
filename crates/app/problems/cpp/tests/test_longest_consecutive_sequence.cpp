@@ -4,7 +4,7 @@
 #include "../longest_consecutive_sequence.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -13,7 +13,7 @@ vector<int> range(int start, int end, int step = 1) {
     return items;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {100, 4, 200, 1, 3, 2};
@@ -51,7 +51,7 @@ void test_nothing_follows() {
 }
 
 void test_long_list() {
-    vector<int> numbers = test::range(300'000, 0, -1);
+    vector<int> numbers = preon_test::range(300'000, 0, -1);
     assert(longest_run(numbers) == 300'000);
 }
 

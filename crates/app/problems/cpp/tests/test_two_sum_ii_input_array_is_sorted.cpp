@@ -4,7 +4,7 @@
 #include "../two_sum_ii_input_array_is_sorted.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -18,7 +18,7 @@ template <class T> T joined(T first, const T& second) {
     return first;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {2, 7, 11, 15};
@@ -46,7 +46,7 @@ void test_at_the_end() {
 }
 
 void test_long_list() {
-    vector<int> numbers = test::joined(test::range(0, 400'000), {1'000'000, 2'000'000});
+    vector<int> numbers = preon_test::joined(preon_test::range(0, 400'000), {1'000'000, 2'000'000});
     assert(two_sum(numbers, 3'000'000) == vector<int>{400'001, 400'002});
 }
 

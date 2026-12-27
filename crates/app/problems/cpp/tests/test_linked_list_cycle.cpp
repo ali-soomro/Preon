@@ -4,7 +4,7 @@
 #include "../linked_list_cycle.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -22,7 +22,7 @@ ListNode* linked(const vector<int>& items) {
 
 // The last node leads back to the one at this position, or nowhere if it's -1.
 ListNode* looped(const vector<int>& items, int back_to) {
-    ListNode *head = test::linked(items), *target = nullptr, *node = head;
+    ListNode *head = preon_test::linked(items), *target = nullptr, *node = head;
     for (int i = 0; ; i++, node = node->next) {
         if (i == back_to) target = node;
         if (!node->next) break;
@@ -31,26 +31,26 @@ ListNode* looped(const vector<int>& items, int back_to) {
     return head;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
-    auto head = test::linked({3, 2, 0, -4});
+    auto head = preon_test::linked({3, 2, 0, -4});
     head->next->next->next->next = head->next;
     assert(has_cycle(head) == true);
 }
 
 void test_no_loop() {
-    assert(has_cycle(test::linked({1, 2, 3})) == false);
+    assert(has_cycle(preon_test::linked({1, 2, 3})) == false);
 }
 
 void test_to_itself() {
-    auto head = test::linked({1});
+    auto head = preon_test::linked({1});
     head->next = head;
     assert(has_cycle(head) == true);
 }
 
 void test_one_node() {
-    assert(has_cycle(test::linked({1})) == false);
+    assert(has_cycle(preon_test::linked({1})) == false);
 }
 
 void test_empty() {
@@ -58,131 +58,131 @@ void test_empty() {
 }
 
 void test_equal_values() {
-    assert(has_cycle(test::linked({1, 1, 1, 1})) == false);
+    assert(has_cycle(preon_test::linked({1, 1, 1, 1})) == false);
 }
 
 void test_long_without_a_loop() {
-    assert(has_cycle(test::linked(test::range(0, 20000))) == false);
+    assert(has_cycle(preon_test::linked(preon_test::range(0, 20000))) == false);
 }
 
 void test_two_nodes_in_a_loop() {
-    assert(has_cycle(test::looped({1, 2}, 0)) == true);
+    assert(has_cycle(preon_test::looped({1, 2}, 0)) == true);
 }
 
 void test_only_the_last_one_loops() {
-    assert(has_cycle(test::looped({1, 2, 3, 4}, 3)) == true);
+    assert(has_cycle(preon_test::looped({1, 2, 3, 4}, 3)) == true);
 }
 
 void test_long_loop() {
-    assert(has_cycle(test::looped(test::range(0, 20000), 10000)) == true);
+    assert(has_cycle(preon_test::looped(preon_test::range(0, 20000), 10000)) == true);
 }
 
 void test_random_1() {
-    assert(has_cycle(test::looped({-2, -8, 6, -8, -6, 6}, 0)) == true);
+    assert(has_cycle(preon_test::looped({-2, -8, 6, -8, -6, 6}, 0)) == true);
 }
 
 void test_random_2() {
-    assert(has_cycle(test::looped({0, 8, -7, -9, 6, -2}, 5)) == true);
+    assert(has_cycle(preon_test::looped({0, 8, -7, -9, 6, -2}, 5)) == true);
 }
 
 void test_random_3() {
-    assert(has_cycle(test::looped({7, 0, 0, -6, -5, -6, 9, 1}, 0)) == true);
+    assert(has_cycle(preon_test::looped({7, 0, 0, -6, -5, -6, 9, 1}, 0)) == true);
 }
 
 void test_random_4() {
-    assert(has_cycle(test::looped({7, -2, 0}, 2)) == true);
+    assert(has_cycle(preon_test::looped({7, -2, 0}, 2)) == true);
 }
 
 void test_random_5() {
-    assert(has_cycle(test::looped({7, -2, -3, -4, -7, -6, -9, -2}, 5)) == true);
+    assert(has_cycle(preon_test::looped({7, -2, -3, -4, -7, -6, -9, -2}, 5)) == true);
 }
 
 void test_random_6() {
-    assert(has_cycle(test::looped({1, 9}, 0)) == true);
+    assert(has_cycle(preon_test::looped({1, 9}, 0)) == true);
 }
 
 void test_random_7() {
-    assert(has_cycle(test::looped({4, -8, -8, -8, 0, 4}, 2)) == true);
+    assert(has_cycle(preon_test::looped({4, -8, -8, -8, 0, 4}, 2)) == true);
 }
 
 void test_random_8() {
-    assert(has_cycle(test::looped({7, 4}, 0)) == true);
+    assert(has_cycle(preon_test::looped({7, 4}, 0)) == true);
 }
 
 void test_random_9() {
-    assert(has_cycle(test::looped({8, -8, 6, -4, 2, 8, 7}, 3)) == true);
+    assert(has_cycle(preon_test::looped({8, -8, 6, -4, 2, 8, 7}, 3)) == true);
 }
 
 void test_random_10() {
-    assert(has_cycle(test::looped({8, 8, 0, -5, -2, 1}, -1)) == false);
+    assert(has_cycle(preon_test::looped({8, 8, 0, -5, -2, 1}, -1)) == false);
 }
 
 void test_random_11() {
-    assert(has_cycle(test::looped({8, 7, 4, 6, -3, 6}, -1)) == false);
+    assert(has_cycle(preon_test::looped({8, 7, 4, 6, -3, 6}, -1)) == false);
 }
 
 void test_random_12() {
-    assert(has_cycle(test::looped({-2, 0, -6, 8}, -1)) == false);
+    assert(has_cycle(preon_test::looped({-2, 0, -6, 8}, -1)) == false);
 }
 
 void test_random_13() {
-    assert(has_cycle(test::looped({-5, 3, -4, 9, 0, -5, -4, -7}, -1)) == false);
+    assert(has_cycle(preon_test::looped({-5, 3, -4, 9, 0, -5, -4, -7}, -1)) == false);
 }
 
 void test_random_14() {
-    assert(has_cycle(test::looped({-9, -7}, 0)) == true);
+    assert(has_cycle(preon_test::looped({-9, -7}, 0)) == true);
 }
 
 void test_random_15() {
-    assert(has_cycle(test::looped({-9, 5, -5}, -1)) == false);
+    assert(has_cycle(preon_test::looped({-9, 5, -5}, -1)) == false);
 }
 
 void test_random_16() {
-    assert(has_cycle(test::looped({-2, -4, -5, 8, 5, -3, -1, -5}, -1)) == false);
+    assert(has_cycle(preon_test::looped({-2, -4, -5, 8, 5, -3, -1, -5}, -1)) == false);
 }
 
 void test_random_17() {
-    assert(has_cycle(test::looped({8, -4, 7, 6, 2, -4}, -1)) == false);
+    assert(has_cycle(preon_test::looped({8, -4, 7, 6, 2, -4}, -1)) == false);
 }
 
 void test_random_18() {
-    assert(has_cycle(test::looped({0, 8, -1, -3, -3, 4}, -1)) == false);
+    assert(has_cycle(preon_test::looped({0, 8, -1, -3, -3, 4}, -1)) == false);
 }
 
 void test_random_19() {
-    assert(has_cycle(test::looped({8, -1, 5, -6, 3}, -1)) == false);
+    assert(has_cycle(preon_test::looped({8, -1, 5, -6, 3}, -1)) == false);
 }
 
 void test_random_20() {
-    assert(has_cycle(test::looped({-2, -7, 1, 7, 4, 8}, -1)) == false);
+    assert(has_cycle(preon_test::looped({-2, -7, 1, 7, 4, 8}, -1)) == false);
 }
 
 void test_random_21() {
-    assert(has_cycle(test::looped({3, -7, -8, -2, -6, 9, 0, 5}, -1)) == false);
+    assert(has_cycle(preon_test::looped({3, -7, -8, -2, -6, 9, 0, 5}, -1)) == false);
 }
 
 void test_random_22() {
-    assert(has_cycle(test::looped({5, 5, 2, 6, 8, 6}, -1)) == false);
+    assert(has_cycle(preon_test::looped({5, 5, 2, 6, 8, 6}, -1)) == false);
 }
 
 void test_random_23() {
-    assert(has_cycle(test::looped({-5, 9, -1, 2, -2, -7, 7}, -1)) == false);
+    assert(has_cycle(preon_test::looped({-5, 9, -1, 2, -2, -7, 7}, -1)) == false);
 }
 
 void test_random_24() {
-    assert(has_cycle(test::looped({-9, 7, 4, -3, 3, 2}, 3)) == true);
+    assert(has_cycle(preon_test::looped({-9, 7, 4, -3, 3, 2}, 3)) == true);
 }
 
 void test_random_25() {
-    assert(has_cycle(test::looped({-4, 2}, 0)) == true);
+    assert(has_cycle(preon_test::looped({-4, 2}, 0)) == true);
 }
 
 void test_every_call_starts_fresh() {
-    assert(has_cycle(test::linked({1, 2, 3})) == false);
-    assert(has_cycle(test::looped({1, 2}, 0)) == true);
-    assert(has_cycle(test::linked({1})) == false);
-    assert(has_cycle(test::looped({1, 2, 3, 4}, 3)) == true);
+    assert(has_cycle(preon_test::linked({1, 2, 3})) == false);
+    assert(has_cycle(preon_test::looped({1, 2}, 0)) == true);
+    assert(has_cycle(preon_test::linked({1})) == false);
+    assert(has_cycle(preon_test::looped({1, 2, 3, 4}, 3)) == true);
     assert(has_cycle(nullptr) == false);
-    assert(has_cycle(test::linked({1, 2, 3})) == false);
-    assert(has_cycle(test::looped({1, 2}, 0)) == true);
+    assert(has_cycle(preon_test::linked({1, 2, 3})) == false);
+    assert(has_cycle(preon_test::looped({1, 2}, 0)) == true);
 }

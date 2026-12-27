@@ -4,7 +4,7 @@
 #include "../maximum_subarray.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 template <class T> T joined(T first, const T& second) {
     first.insert(first.end(), second.begin(), second.end());
@@ -18,7 +18,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {-2, 1, -3, 4, -1, 2, 1, -5, 4};
@@ -46,7 +46,7 @@ void test_two_groups() {
 }
 
 void test_long_list() {
-    vector<int> numbers = test::joined(test::repeated(vector<int>{1, -2}, 200'000), {3, 4});
+    vector<int> numbers = preon_test::joined(preon_test::repeated(vector<int>{1, -2}, 200'000), {3, 4});
     assert(max_sum(numbers) == 7);
 }
 

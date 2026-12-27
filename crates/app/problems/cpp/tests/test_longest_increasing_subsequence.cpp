@@ -4,7 +4,7 @@
 #include "../longest_increasing_subsequence.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -13,7 +13,7 @@ vector<int> range(int start, int end, int step = 1) {
     return items;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {10, 9, 2, 5, 3, 7, 101, 18};
@@ -46,7 +46,7 @@ void test_a_big_start_isnt_best() {
 }
 
 void test_rising() {
-    vector<int> numbers = test::range(0, 500);
+    vector<int> numbers = preon_test::range(0, 500);
     assert(longest_rise(numbers) == 500);
 }
 
@@ -213,7 +213,7 @@ void test_random_25() {
 void test_every_call_starts_fresh() {
     vector<int> numbers = {7, 7, 7};
     assert(longest_rise(numbers) == 1);
-    vector<int> numbers2 = test::range(0, 500);
+    vector<int> numbers2 = preon_test::range(0, 500);
     assert(longest_rise(numbers2) == 500);
     vector<int> numbers3 = {1, 2, 0};
     assert(longest_rise(numbers3) == 2);
@@ -223,6 +223,6 @@ void test_every_call_starts_fresh() {
     assert(longest_rise(numbers5) == 3);
     vector<int> numbers6 = {7, 7, 7};
     assert(longest_rise(numbers6) == 1);
-    vector<int> numbers7 = test::range(0, 500);
+    vector<int> numbers7 = preon_test::range(0, 500);
     assert(longest_rise(numbers7) == 500);
 }

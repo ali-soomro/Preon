@@ -4,7 +4,7 @@
 #include "../longest_palindromic_substring.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 template <class T> T joined(T first, const T& second) {
     first.insert(first.end(), second.begin(), second.end());
@@ -18,7 +18,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     string found = longest_palindrome("babad");
@@ -42,11 +42,11 @@ void test_in_the_middle() {
 }
 
 void test_long_text() {
-    assert(longest_palindrome(test::joined(test::joined(test::repeated(string("ab"), 400), string("c")), test::repeated(string("ba"), 400))) == test::joined(test::joined(test::repeated(string("ab"), 400), string("c")), test::repeated(string("ba"), 400)));
+    assert(longest_palindrome(preon_test::joined(preon_test::joined(preon_test::repeated(string("ab"), 400), string("c")), preon_test::repeated(string("ba"), 400))) == preon_test::joined(preon_test::joined(preon_test::repeated(string("ab"), 400), string("c")), preon_test::repeated(string("ba"), 400)));
 }
 
 void test_long_without_one() {
-    assert((int)longest_palindrome(test::repeated(string("abc"), 700)).size() == 1);
+    assert((int)longest_palindrome(preon_test::repeated(string("abc"), 700)).size() == 1);
 }
 
 void test_not_just_there_backwards() {
@@ -183,10 +183,10 @@ void test_random_25() {
 
 void test_every_call_starts_fresh() {
     assert(longest_palindrome("a") == "a");
-    assert(longest_palindrome(test::joined(test::joined(test::repeated(string("ab"), 400), string("c")), test::repeated(string("ba"), 400))) == test::joined(test::joined(test::repeated(string("ab"), 400), string("c")), test::repeated(string("ba"), 400)));
-    assert((int)longest_palindrome(test::repeated(string("abc"), 700)).size() == 1);
+    assert(longest_palindrome(preon_test::joined(preon_test::joined(preon_test::repeated(string("ab"), 400), string("c")), preon_test::repeated(string("ba"), 400))) == preon_test::joined(preon_test::joined(preon_test::repeated(string("ab"), 400), string("c")), preon_test::repeated(string("ba"), 400)));
+    assert((int)longest_palindrome(preon_test::repeated(string("abc"), 700)).size() == 1);
     assert(longest_palindrome("baaaccdccaaadc") == "aaaccdccaaa");
     assert(longest_palindrome("cbbd") == "bb");
     assert(longest_palindrome("a") == "a");
-    assert(longest_palindrome(test::joined(test::joined(test::repeated(string("ab"), 400), string("c")), test::repeated(string("ba"), 400))) == test::joined(test::joined(test::repeated(string("ab"), 400), string("c")), test::repeated(string("ba"), 400)));
+    assert(longest_palindrome(preon_test::joined(preon_test::joined(preon_test::repeated(string("ab"), 400), string("c")), preon_test::repeated(string("ba"), 400))) == preon_test::joined(preon_test::joined(preon_test::repeated(string("ab"), 400), string("c")), preon_test::repeated(string("ba"), 400)));
 }

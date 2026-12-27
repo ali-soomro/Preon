@@ -4,7 +4,7 @@
 #include "../find_first_and_last_position_of_element_in_sorted_array.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 template <class T> T joined(T first, const T& second) {
     first.insert(first.end(), second.begin(), second.end());
@@ -18,7 +18,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {5, 7, 7, 8, 8, 10};
@@ -56,7 +56,7 @@ void test_too_big() {
 }
 
 void test_few_looks() {
-    vector<int> numbers = test::joined(test::joined({1}, test::repeated(vector<int>{7}, 999'998)), {9});
+    vector<int> numbers = preon_test::joined(preon_test::joined({1}, preon_test::repeated(vector<int>{7}, 999'998)), {9});
     for (int i = 0; i < 100'000; i++) {
         // The sevens start one place later every time.
         numbers[i] = 1;

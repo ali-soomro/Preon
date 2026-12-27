@@ -4,7 +4,7 @@
 #include "../valid_parentheses.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // repeated({1, 2}, 3) is {1, 2, 1, 2, 1, 2}.
 template <class T> T repeated(const T& items, int times) {
@@ -13,7 +13,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     assert(is_valid("()[]{}") == true);
@@ -40,7 +40,7 @@ void test_closed_too_early() {
 }
 
 void test_long_text() {
-    string text = test::repeated(string("("), 100'000) + test::repeated(string(")"), 100'000);
+    string text = preon_test::repeated(string("("), 100'000) + preon_test::repeated(string(")"), 100'000);
     assert(is_valid(text) == true);
 }
 

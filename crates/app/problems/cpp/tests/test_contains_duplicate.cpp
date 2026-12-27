@@ -4,7 +4,7 @@
 #include "../contains_duplicate.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -13,7 +13,7 @@ vector<int> range(int start, int end, int step = 1) {
     return items;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {1, 2, 3, 1};
@@ -46,7 +46,7 @@ void test_one_number() {
 }
 
 void test_long_list() {
-    vector<int> numbers = test::range(0, 400'000);
+    vector<int> numbers = preon_test::range(0, 400'000);
     assert(has_duplicate(numbers) == false);
 }
 

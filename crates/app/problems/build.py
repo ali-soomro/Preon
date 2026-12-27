@@ -409,18 +409,18 @@ def cpp_tests(p, info, tests):
         uses = {"linked": "list", "values": "list", "tree": "tree", "level_order": "tree", "find": "tree"}.get(name)
         if name in cpp.signatures(own_helpers) or (uses and uses != p["uses"]): continue
         if re.search(rf"(?<![\w.>]){name}\(", "\n".join([code, own_helpers, *chosen.values()])): chosen[name] = helper.strip("\n")
-    # In a namespace, so an answer can have functions with the same names.
+    # In a namespace that nobody would choose, so an answer can use any name.
     names = (set(chosen) | set(cpp.signatures(own_helpers))) - set(cpp.signatures(given(p)))
     calls = re.compile(rf"(?<![\w.>:])({'|'.join(sorted(names))})\(") if names else None
     def qualified(code):
         """The lines at the start are where helpers are defined, and the rest are calls."""
-        return "\n".join(calls.sub(r"test::\1(", line) if line.startswith(" ") else line for line in code.splitlines()) if calls else code
+        return "\n".join(calls.sub(r"preon_test::\1(", line) if line.startswith(" ") else line for line in code.splitlines()) if calls else code
     space = [qualified(helper) for helper in [*reversed(chosen.values()), own_helpers] if helper]
-    space = ["namespace test {\n\n" + "\n\n".join(space) + "\n\n}  // namespace test"] if space else []
+    space = ["namespace preon_test {\n\n" + "\n\n".join(space) + "\n\n}  // namespace preon_test"] if space else []
     code = qualified(code)
     # Helpers can also be values, such as a board that several tests start from.
     for name in re.findall(r"^const [^(\n]*?(\w+) = ", own_helpers, re.M):
-        code = re.sub(rf"(?<![\w.>:]){name}\b", f"test::{name}", code)
+        code = re.sub(rf"(?<![\w.>:]){name}\b", f"preon_test::{name}", code)
     about = "\n".join("// " + line.format(stem=info["stem"], extension="cpp") for line in ABOUT)
     includes = f'#include "../{info["stem"]}.cpp"\n#include <cassert>'
     everything = "\n".join(space + [code])

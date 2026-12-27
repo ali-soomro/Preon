@@ -4,7 +4,7 @@
 #include "../search_in_rotated_sorted_array.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -18,7 +18,7 @@ template <class T> T joined(T first, const T& second) {
     return first;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {4, 5, 6, 7, 0, 1, 2};
@@ -51,7 +51,7 @@ void test_every_one() {
 }
 
 void test_few_looks() {
-    vector<int> numbers = test::joined(test::range(500'000, 1'000'000), test::range(0, 500'000));
+    vector<int> numbers = preon_test::joined(preon_test::range(500'000, 1'000'000), preon_test::range(0, 500'000));
     for (int i = 0; i < 100'000; i++) assert(search(numbers, i) == 500'000 + i);
 }
 

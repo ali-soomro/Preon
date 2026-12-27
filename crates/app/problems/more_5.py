@@ -464,7 +464,26 @@ few_looks:
       numbers[i] = 1;
       assert((positions(numbers, 7) == vector<int>{i + 1, 999'998}));
   }
-""")
+""", right=["""
+// The name of this mustn't clash with anything in the tests.
+bool test(vector<int>& numbers, int i, int target) { return numbers[i] >= target; }
+
+int first(vector<int>& numbers, long long target) {
+    int low = 0, high = numbers.size();
+    while (low < high) {
+        int middle = low + (high - low) / 2;
+        if (target > INT_MAX || !test(numbers, middle, target)) low = middle + 1;
+        else high = middle;
+    }
+    return low;
+}
+
+vector<int> positions(vector<int>& numbers, int target) {
+    int start = first(numbers, target), end = first(numbers, target + 1LL);
+    if (start == end) return {-1, -1};
+    return {start, end - 1};
+}
+"""])
 
 def make(r):
     numbers = sorted(different(r, -20, 40, 2, 11))

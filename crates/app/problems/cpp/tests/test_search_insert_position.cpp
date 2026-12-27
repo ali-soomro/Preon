@@ -4,7 +4,7 @@
 #include "../search_insert_position.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -13,7 +13,7 @@ vector<int> range(int start, int end, int step = 1) {
     return items;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {1, 3, 5, 6};
@@ -46,7 +46,7 @@ void test_the_last() {
 }
 
 void test_few_looks() {
-    vector<int> numbers = test::range(0, 2'000'000, 2);
+    vector<int> numbers = preon_test::range(0, 2'000'000, 2);
     for (int i = 0; i < 100'000; i++) assert(insert_position(numbers, i * 20 - 1) == i * 10);
 }
 

@@ -4,7 +4,7 @@
 #include "../best_time_to_buy_and_sell_stock_iii.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -13,7 +13,7 @@ vector<int> range(int start, int end, int step = 1) {
     return items;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> prices = {3, 3, 5, 0, 0, 3, 1, 4};
@@ -51,7 +51,7 @@ void test_twice_beats_once() {
 }
 
 void test_many_days() {
-    vector<int> prices = test::range(0, 4000);
+    vector<int> prices = preon_test::range(0, 4000);
     assert(max_profit(prices) == 3999);
 }
 

@@ -4,7 +4,7 @@
 #include "../word_break.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 template <class T> T joined(T first, const T& second) {
     first.insert(first.end(), second.begin(), second.end());
@@ -18,7 +18,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<string> words = {"apple", "pen"};
@@ -52,7 +52,7 @@ void test_not_quite() {
 
 void test_long_text() {
     vector<string> words = {"a", "aa", "aaa", "aaaa"};
-    assert(can_split(test::joined(test::repeated(string("a"), 150), string("b")), words) == false);
+    assert(can_split(preon_test::joined(preon_test::repeated(string("a"), 150), string("b")), words) == false);
 }
 
 void test_the_shortest_isnt_best() {
@@ -230,7 +230,7 @@ void test_every_call_starts_fresh() {
     vector<string> words4 = {"leet", "code"};
     assert(can_split("leetcode", words4) == true);
     vector<string> words5 = {"a", "aa", "aaa", "aaaa"};
-    assert(can_split(test::joined(test::repeated(string("a"), 150), string("b")), words5) == false);
+    assert(can_split(preon_test::joined(preon_test::repeated(string("a"), 150), string("b")), words5) == false);
     vector<string> words6 = {"cats", "dog", "sand", "and", "cat"};
     assert(can_split("catsandog", words6) == false);
     vector<string> words7 = {"apple", "pen"};
