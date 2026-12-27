@@ -30,19 +30,37 @@ fn leading(line: &str) -> &str {
 enum Within {
     Code,
     /// Python's triple quotes.
-    Quotes(char),
+    Quotes(char, Around),
     /// /* */
     Comment,
     /// A // comment that a backslash continues in the next line.
     LineComment,
     /// An ordinary string that a backslash continues in the next line, and whether it's one of
     /// Python's with { } for values.
-    Continued(char, bool),
-    /// A value in one of Python's strings with { }, which can go on in the next line: the quotes
-    /// around it, each with how many brackets are open inside. The number of those comes last.
-    Value([(char, i32); MAX_AROUND], usize),
+    Continued(char, bool, Around),
+    /// A value in one of Python's strings with { }, which can go on in the next line.
+    Value(Around),
     /// C++'s R"name( )name", with the name and its length. It has 16 characters at most.
     Raw([u8; 16], usize),
+}
+
+/// The strings with { } around a value: the quotes of each, and how many brackets are open in its
+/// value. The number of them comes last.
+type Around = ([(char, i32); MAX_AROUND], usize);
+const NOTHING: Around = ([(' ', 0); MAX_AROUND], 0);
+
+impl Within {
+    fn around(&mut self) -> Option<&mut Around> {
+        match self {
+            Within::Quotes(_, around) | Within::Continued(_, _, around) | Within::Value(around) => Some(around),
+            _ => None,
+        }
+    }
+
+    /// Whether it's somewhere in a value.
+    fn in_value(mut self) -> bool {
+        self.around().is_some_and(|(_, count)| *count > 0)
+    }
 }
 
 struct Line {
@@ -69,11 +87,13 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
     // Whether the string it's in, or was in last, can have values in { }. And the strings around
     // the value that's being read: their quotes, and how many brackets are open in the value.
     let (mut has_values, mut around) = (false, Vec::<(char, i32)>::new());
-    if let Within::Continued(q, values) = *within {
+    if let Some((strings, count)) = within.around() {
+        around.extend(&strings[..*count]);
+    }
+    if let Within::Continued(q, values, _) = *within {
         (quote, has_values, *within) = (Some(q), values, Within::Code);
     }
-    if let Within::Value(strings, count) = *within {
-        around.extend(&strings[..count]);
+    if let Within::Value(_) = *within {
         *within = Within::Code;
     }
     if *within == Within::LineComment {
@@ -93,7 +113,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
         let previous = std::mem::replace(&mut before, c);
         next = at + c.len_utf8();
         match *within {
-            Within::Quotes(q) => {
+            Within::Quotes(q, _) => {
                 if c == '\\' {
                     next += rest.chars().nth(1).map_or(0, char::len_utf8);
                 } else if c == q && rest[1..].starts_with([q; 2].iter().collect::<String>().as_str()) {
@@ -144,7 +164,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
             }
             (None, '"' | '\'') => {
                 if language == Indent::Python && rest[1..].starts_with([c; 2].iter().collect::<String>().as_str()) {
-                    (*within, next) = (Within::Quotes(c), at + 3);
+                    (*within, next) = (Within::Quotes(c, NOTHING), at + 3);
                 } else {
                     quote = Some(c);
                     has_values = language == Indent::Python && can_have_values(&line[..at]);
@@ -186,12 +206,16 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
     }
     found.in_string = quote.is_some() || !around.is_empty();
     if let Some(q) = quote.filter(|_| continued) {
-        *within = Within::Continued(q, has_values);
+        *within = Within::Continued(q, has_values, NOTHING);
     }
-    if quote.is_none() && *within == Within::Code && (1..=MAX_AROUND).contains(&around.len()) {
-        let mut strings = [(' ', 0); MAX_AROUND];
-        strings[..around.len()].copy_from_slice(&around);
-        *within = Within::Value(strings, around.len());
+    if (1..=MAX_AROUND).contains(&around.len()) {
+        if quote.is_none() && *within == Within::Code {
+            *within = Within::Value(NOTHING);
+        }
+        if let Some((strings, count)) = within.around() {
+            strings[..around.len()].copy_from_slice(&around);
+            *count = around.len();
+        }
     }
     found
 }
@@ -237,8 +261,12 @@ impl Document {
             found.push(now);
             let before = now;
             read(&self.line_text(line), language, &mut now);
-            if matches!(now, Within::Value(..)) && !matches!(before, Within::Value(..)) && !self.is_finished(line + 1, now) {
-                now = Within::Code;
+            if now.in_value() && !before.in_value() && !self.is_finished(line + 1, now) {
+                match (now, now.around()) {
+                    (Within::Value(_), _) => now = Within::Code,
+                    (_, Some(around)) => *around = NOTHING,
+                    _ => {}
+                }
             }
         }
         Some((top, found))
@@ -250,7 +278,7 @@ impl Document {
         for line in line..self.line_count().min(line + MAX_VALUE_LINES) {
             let read = read(&self.line_text(line), Indent::Python, &mut within);
             // The string itself may not be finished yet.
-            if read.ends_value || !matches!(within, Within::Value(..)) {
+            if read.ends_value || !within.in_value() {
                 return read.ends_value || !read.in_string || within != Within::Code;
             }
         }
