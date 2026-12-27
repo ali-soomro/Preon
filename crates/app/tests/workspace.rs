@@ -2,7 +2,7 @@
 
 use editor::{keymap::{self, Command, Run}, workspace::Workspace};
 use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
-use std::{cell::RefCell, fs, path::{Path, PathBuf}, sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard}, time::{Duration, Instant}};
+use std::{cell::RefCell, fs, path::{Path, PathBuf}, sync::{LazyLock, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard}, time::{Duration, Instant}};
 
 /// All tests share one folder with settings. One that changes the shortcuts there runs `alone`, or
 /// the others would suddenly have no ⌘D.
@@ -50,7 +50,9 @@ fn config() -> &'static Path {
 }
 
 fn folder(name: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("editor-app-{}-{name}", std::process::id()));
+    // An earlier run can have had the same process number.
+    static RUN: LazyLock<u128> = LazyLock::new(|| std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos());
+    let folder = std::env::temp_dir().join(format!("editor-app-{}-{}-{name}", std::process::id(), *RUN));
     fs::create_dir_all(&folder).unwrap();
     folder.canonicalize().unwrap()
 }

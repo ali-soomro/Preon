@@ -106,6 +106,21 @@ const OLD_TESTS: &str = "# ---- Tests ----";
 /// The helpers for C++ used to be in a namespace called `test`. Your own tests may use that.
 const OLD_SPACE: &str = "// Your tests below use this name for the helpers.\nnamespace test { using namespace preon_test; }";
 
+/// C++ code without its comments, strings and characters.
+fn without_text(code: &str) -> String {
+    static TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"//[^\n]*|/\*[\s\S]*?\*/|R"([^()\\\s]{0,16})\(|'(?:\\.|[^'\\\n])'|"(?:\\.|[^"\\\n])*""#).unwrap());
+    let (mut left, mut rest) = (String::new(), code);
+    while let Some(found) = TEXT.captures(rest) {
+        let whole = found.get(0).unwrap();
+        // A raw string such as R"x(a)x" ends with the same name.
+        let end = found.get(1).map(|name| format!("){}\"", name.as_str())).and_then(|end| Some(rest[whole.end()..].find(&end)? + end.len()));
+        left += &rest[..whole.start()];
+        left.push(' ');
+        rest = &rest[whole.end() + end.unwrap_or(0)..];
+    }
+    left + rest
+}
+
 /// The same as in build.py (FNV-1a).
 fn fingerprint(text: &str) -> String {
     format!("{:016x}", fingerprint_on(START, text))
@@ -295,9 +310,8 @@ impl Version {
             self.tests.to_string()
         } else if let Some(end) = known_part(text, &self.earlier_tests, self.tests).filter(|_| !text.starts_with(latest)) {
             let own = &text[end..];
-            static TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"//[^\n]*|/\*[\s\S]*?\*/|R"\([\s\S]*?\)"|'(?:\\.|[^'\\\n])'|"(?:\\.|[^"\\\n])*""#).unwrap());
             static OLD_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\btest\s*::|\bnamespace\s+(?:\w+\s*=\s*)?(?:::\s*)?test\b").unwrap());
-            if text[..end].contains("namespace test {") && OLD_NAME.is_match(&TEXT.replace_all(own, " ")) {
+            if text[..end].contains("namespace test {") && OLD_NAME.is_match(&without_text(own)) {
                 return format!("{latest}\n\n{OLD_SPACE}{own}");
             }
             format!("{latest}{own}")
@@ -860,11 +874,11 @@ mod tests {
         let new = format!("{}\n\n{OLD_SPACE}{own}", tests.trim_end());
         assert_eq!(version.renewed_tests(&format!("{old}{own}")), new);
         assert!(version.renewed_tests(&new) == new && version.has_its_tests(&new));
-        for own in ["using test::two;", "using namespace test;", "namespace test { int three(); }", "namespace h = ::test;", "int x = test ::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");"] {
+        for own in ["using test::two;", "using namespace test;", "namespace test { int three(); }", "namespace h = ::test;", "int x = test ::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");"] {
             assert!(version.renewed_tests(&format!("{old}\n\n{own}\n")).contains(OLD_SPACE), "{own}");
         }
         // It isn't there if they don't, because an answer can have a function with that name.
-        for own in ["void test_mine() { assert(two() == 2); }", "// Another test case", "/* test:: */ string s = \"test::\";", "// using namespace test;", "int test = 1;"] {
+        for own in ["void test_mine() { assert(two() == 2); }", "// Another test case", "/* test:: */ string s = \"test::\";", "// using namespace test;", "f(u8R\"a()\"test::\")a\");", "int test = 1;"] {
             assert_eq!(version.renewed_tests(&format!("{old}\n\n{own}\n")), format!("{}\n\n{own}\n", tests.trim_end()));
         }
     }

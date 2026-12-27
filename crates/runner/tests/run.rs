@@ -381,6 +381,13 @@ fn cpp_programs_are_run() {
     }
     let (results, _) = run(&write("none.cpp", "#if defined(NO)\nvoid test_a() {}\n#endif\n"));
     assert_eq!((results.len(), results[0].status), (1, Status::Skipped), "{results:#?}");
+    // It's read with the same options as it's compiled with. And what's left out is known by its place.
+    let code = "#ifdef __OPTIMIZE__\nvoid test_a() { __builtin_abort(); }\n#endif\n#if __has_feature(address_sanitizer)\nvoid test_b() {}\n#endif\n#if 0\nvoid test_c() {}\n#elif defined(__clang__)\nvoid test_d() {}\n#else\nvoid test_e() {}\n#endif\n#ifdef NO\nnamespace b { void test_d() {} }\n#endif\n";
+    let (results, _) = run(&write("options.cpp", code));
+    let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
+    assert_eq!(status, [("test_a", Status::Failed), ("test_b", Status::Passed), ("test_d", Status::Passed), ("test_e", Status::Skipped), ("b::test_d", Status::Skipped)], "{results:#?}");
+    let (results, _) = run(&write("elif.cpp", "#if 0\n#elif defined(__clang__)\nvoid test_a() {}\n#else\nvoid test_b() {}\n#endif\n"));
+    assert_eq!((results.len(), results[0].status, results[1].status), (2, Status::Passed, Status::Skipped), "{results:#?}");
     // That doesn't hide a mistake in the rest.
     for extension in ["c", "cpp"] {
         let (results, note) = run(&write(&format!("none.{extension}"), "#if defined(NO)\nvoid test_a(void) {}\n#endif\nint answer(void) { return missing_name; }\n"));

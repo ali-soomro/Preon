@@ -385,6 +385,7 @@ fn c_tests(text: &str) -> CTests {
                                 last.end = Some(end);
                             }
                             (last.on, last.done) = part(last.done);
+                            tests.depends |= word != "else" && last.on && !last.done;
                         }
                     }
                     _ => {}
@@ -999,9 +1000,12 @@ impl Job {
             // Otherwise compiling will say what's wrong.
             if worked {
                 let written = std::mem::replace(&mut read, texts.iter().map(|text| c_tests(text)).collect());
-                let last = |name: &String| name.rsplit("::").next().unwrap_or(name).to_string();
-                let there: Vec<String> = read.iter().flat_map(|tests| tests.names.iter().chain(&tests.unusable).chain(&tests.unclear)).map(last).collect();
-                left_out.extend(written.into_iter().flat_map(|tests| tests.names).filter(|name| !there.contains(&last(name))));
+                for (written, there) in written.into_iter().zip(&read) {
+                    // By its place, because its namespace can be another one.
+                    let is_there = |name: &String, (line, _): (usize, usize)| there.names.contains(name) || there.bodies.iter().any(|body| body.0 == line);
+                    let tests = written.names.into_iter().zip(written.bodies);
+                    left_out.extend(tests.filter(|(name, body)| !is_there(name, *body)).map(|(name, _)| name));
+                }
             }
         }
         let (mut found, mut origins) = (CTests::default(), Vec::<Origin>::new());
@@ -1025,8 +1029,8 @@ impl Job {
         (self.send)(Event::Progress("Compiling".into()));
         let mut command = self.command(compiler);
         command
-            .args(["-g", "-O1", "-w", "-fno-omit-frame-pointer", "-fno-color-diagnostics"])
-            .args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"])
+            .args(["-g", "-w", "-fno-omit-frame-pointer", "-fno-color-diagnostics"])
+            .arg("-fno-sanitize-recover=all")
             .args(self.language_flags(extension, &scratch.0))
             // Room for deep recursion, which is often a good answer. Without it, there's 8 MB.
             .args(cfg!(target_os = "macos").then_some("-Wl,-stack_size,0x10000000"))
@@ -1073,6 +1077,7 @@ impl Job {
     /// What decides how the file is read.
     fn language_flags(&self, extension: &str, scratch: &Path) -> Vec<OsString> {
         let mut flags: Vec<OsString> = vec![if extension == "cpp" { "-std=c++20" } else { "-std=c17" }.into()];
+        flags.extend(["-O1", "-fsanitize=address,undefined"].map(OsString::from));
         flags.extend(self.project_flags().into_iter().map(OsString::from));
         flags.extend(["-I".into(), scratch.into(), "-iquote".into(), self.file.parent().unwrap_or(Path::new("/")).into()]);
         flags
