@@ -161,7 +161,7 @@ fn is_same(open: &Path, path: &Path) -> bool {
 
 /// What you last chose here, such as a list or a language.
 fn last(what: &str) -> Option<String> {
-    let text = std::fs::read_to_string(data_folder().join(format!("problem-{what}.json"))).ok()?;
+    let text = files::read_config(&data_folder().join(format!("problem-{what}.json"))).ok()?;
     serde_json::from_str(&text).ok()
 }
 
@@ -187,7 +187,7 @@ fn progress_file() -> PathBuf {
 }
 
 fn solved() -> Result<Map<String, Value>, String> {
-    match std::fs::read_to_string(progress_file()) {
+    match files::read_config(&progress_file()) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
         Err(error) => Err(error.to_string()),
         Ok(text) => serde_json::from_str(&text).map_err(|error| error.to_string()),
@@ -244,7 +244,7 @@ impl Version {
     }
 
     fn is_written(&self) -> bool {
-        std::fs::read_to_string(self.path()).is_ok_and(|text| self.renewed(&text) != self.start)
+        files::read_config(&self.path()).is_ok_and(|text| self.renewed(&text) != self.start)
     }
 
     /// What has to change to give a file that you've started the latest description, and to take
@@ -511,7 +511,7 @@ impl Workspace {
 
         let text = match main {
             Some(index) => self.tabs[index].document.snapshot().to_string(),
-            None => std::fs::read_to_string(&path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) })?,
+            None => files::read_config(&path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) })?,
         };
         let new = version.renewed(&text);
         // You can delete them to get the original ones back, even while they're open.
@@ -519,7 +519,7 @@ impl Workspace {
         let old_tests = match tests {
             _ if deleted => String::new(),
             Some(index) => self.tabs[index].document.snapshot().to_string(),
-            None => std::fs::read_to_string(&tests_path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) })?,
+            None => files::read_config(&tests_path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) })?,
         };
         let new_tests = version.renewed_tests(&old_tests);
 
@@ -569,7 +569,7 @@ impl Workspace {
         // The tab can have changes that aren't in the file yet.
         let answer = match open {
             Some(index) => Ok(self.tabs[index].document.snapshot().to_string()),
-            None => std::fs::read_to_string(&path),
+            None => files::read_config(&path),
         };
         let result = answer.and_then(|answer| {
             let kept = problem.keep(&answer)?;
@@ -601,7 +601,7 @@ impl Workspace {
     pub(crate) fn check_solved(&mut self, file: &Path, results: &[TestResult]) {
         let found = PROBLEMS.iter().find_map(|problem| Some((problem, problem.versions.iter().find(|version| is_same(file, &version.tests_path()))?)));
         let Some((problem, version)) = found.filter(|(_, version)| version.is_solved_by(results)) else { return };
-        if !std::fs::read_to_string(file).is_ok_and(|text| version.has_its_tests(&text)) {
+        if !files::read_config(file).is_ok_and(|text| version.has_its_tests(&text)) {
             self.message = format!("All passed, but the tests were changed, so it isn't ticked off. Delete tests/test_{} to get them back.", version.file);
             return;
         }

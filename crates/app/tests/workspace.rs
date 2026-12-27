@@ -1305,6 +1305,40 @@ fn solving_a_problem_ticks_it_off(cx: &mut TestAppContext) {
     assert_eq!((fs::read_to_string(&file).unwrap(), kept(3).exists()), ("theirs".into(), false));
 }
 
+/// Such as a pipe, which could wait forever.
+#[gpui::test]
+fn problems_that_arent_files_are_left_alone(cx: &mut TestAppContext) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let _turn = PROGRESS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (w, cx) = start(cx, &[]);
+    let _ = fs::remove_file(editor::settings_screen::data_folder().join("problem-language.json"));
+    let practice = editor::problems::practice_folder();
+    fs::create_dir_all(&practice).unwrap();
+    let pipe = practice.join("climbing_stairs.py");
+    assert!(std::process::Command::new("/usr/bin/mkfifo").arg(&pipe).status().unwrap().success());
+    // Opening it to write only works while something waits to read it, which this then ends.
+    let (done, read, started) = (std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicBool::new(false), Instant::now());
+    std::thread::scope(|scope| {
+        use std::sync::atomic::Ordering::Relaxed;
+        scope.spawn(|| while !done.load(Relaxed) && started.elapsed().as_secs() < 60 {
+            const O_NONBLOCK: i32 = 4;
+            if fs::OpenOptions::new().write(true).custom_flags(O_NONBLOCK).open(&pipe).is_ok() { read.store(true, Relaxed); }
+            std::thread::sleep(Duration::from_millis(5));
+        });
+        cx.simulate_keystrokes("cmd-l");
+        cx.simulate_input("climbing");
+        let rows = w.read_with(cx, |w, _| w.problem_rows());
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        w.update_in(cx, |w, window, cx| w.start_over("Climbing Stairs", window, cx));
+        done.store(true, Relaxed);
+        assert_eq!(rows, [("Climbing Stairs".into(), "new")]);
+    });
+    fs::remove_file(&pipe).unwrap();
+    assert!(!read.load(std::sync::atomic::Ordering::Relaxed), "it was read");
+    assert_eq!(w.read_with(cx, |w, _| (w.tab_names(), w.message().to_string())), (vec!["untitled".to_string()], "Couldn't start over, so your answer wasn't changed: it isn't a file".to_string()));
+}
+
 /// In earlier versions, the tests were in the same file as the answer.
 #[gpui::test]
 fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
