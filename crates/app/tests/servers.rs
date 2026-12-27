@@ -1,0 +1,133 @@
+//! Drives the whole window with servers that say just what each test needs, also what real ones
+//! hardly ever do. See fake/server.py.
+
+use editor::{keymap::{self, Command, Run}, workspace::Workspace};
+use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
+use serde_json::{Value, json};
+use std::{fs, os::unix::fs::PermissionsExt, path::{Path, PathBuf}, sync::{Mutex, MutexGuard, OnceLock}, time::{Duration, Instant}};
+
+/// One at a time, because some take the server away.
+static TURN: Mutex<()> = Mutex::new(());
+
+/// Where the programs are that stand in for the real ones.
+fn programs() -> &'static Path {
+    static PROGRAMS: OnceLock<PathBuf> = OnceLock::new();
+    PROGRAMS.get_or_init(|| {
+        let programs = folder("programs");
+        for (name, text) in [
+            ("clangd", include_str!("fake/server.py")),
+            ("pyright-langserver", include_str!("fake/server.py")),
+            ("ruff", "#!/bin/sh\necho ran >> ruff.log\ncat\n"),
+        ] {
+            fs::write(programs.join(name), text).unwrap();
+            allow(&programs.join(name), true);
+        }
+        let path = std::env::var_os("PATH").unwrap();
+        let path = std::env::join_paths([programs.clone()].into_iter().chain(std::env::split_paths(&path))).unwrap();
+        // SAFETY: set once, before any test reads it.
+        unsafe {
+            std::env::set_var("PATH", path);
+            std::env::set_var("EDITOR_CONFIG_DIR", folder("config"));
+            std::env::set_var("EDITOR_DATA_DIR", folder("data"));
+            std::env::set_var("EDITOR_PRACTICE_DIR", folder("practice"));
+        }
+        programs
+    })
+}
+
+fn allow(program: &Path, start: bool) {
+    fs::set_permissions(program, fs::Permissions::from_mode(if start { 0o755 } else { 0o644 })).unwrap();
+}
+
+fn folder(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("editor-servers-{}-{name}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    folder.canonicalize().unwrap()
+}
+
+/// A folder with these files, and what the server there says.
+fn project(name: &str, plan: Value, files: &[(&str, &str)]) -> (MutexGuard<'static, ()>, PathBuf) {
+    let turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    programs();
+    let folder = folder(name);
+    fs::write(folder.join("fake.json"), plan.to_string()).unwrap();
+    files.iter().for_each(|(name, text)| fs::write(folder.join(name), text).unwrap());
+    (turn, folder)
+}
+
+fn start<'a>(cx: &'a mut TestAppContext, files: &[PathBuf]) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| { keymap::load(cx); });
+    let (workspace, cx) = cx.add_window_view(Workspace::new);
+    cx.update(|window, cx| window.focus(&workspace.focus_handle(cx), cx));
+    files.iter().for_each(|file| open(&workspace, cx, file));
+    (workspace, cx)
+}
+
+fn open(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, file: &Path) {
+    workspace.update_in(cx, |w, window, cx| w.open(file.to_path_buf(), window, cx));
+    cx.run_until_parked();
+}
+
+fn run(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, command: Command) {
+    workspace.update_in(cx, |w, window, cx| w.run(&Run(command), window, cx));
+    cx.run_until_parked();
+}
+
+fn wait(what: &str, workspace: &Entity<Workspace>, cx: &mut VisualTestContext, done: impl Fn(&Workspace) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        cx.run_until_parked();
+        if workspace.read_with(cx, |w, _| done(w)) { return; }
+        if Instant::now() > deadline {
+            workspace.read_with(cx, |w, _| panic!("timed out: {what}\nmessage {:?}\nproblems {:?}\n{}", w.message(), w.problems(), w.text()));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn text(w: &Entity<Workspace>, cx: &mut VisualTestContext) -> String { w.read_with(cx, |w, _| w.text()) }
+fn message(w: &Entity<Workspace>, cx: &mut VisualTestContext) -> String { w.read_with(cx, |w, _| w.message().to_string()) }
+
+/// What the server was told, once it has heard this last thing this many times.
+fn told(folder: &Path, last: &str, times: usize) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let log = fs::read_to_string(folder.join("fake.log")).unwrap_or_default();
+        if log.lines().filter(|line| *line == last).count() >= times { return log.lines().map(String::from).collect(); }
+        assert!(Instant::now() < deadline, "the server never got {last}:\n{log}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn range(line: usize, from: usize, to: usize) -> Value {
+    json!({ "start": { "line": line, "character": from }, "end": { "line": line, "character": to } })
+}
+
+fn error(file: &str, version: Value, message: &str) -> Value {
+    json!({ "uri": format!("ROOT/{file}"), "version": version, "diagnostics": [{ "range": range(0, 0, 1), "message": message }] })
+}
+
+#[gpui::test]
+fn errors_about_other_text_arent_shown(cx: &mut TestAppContext) {
+    let (_turn, folder) = project("stale", json!({}), &[("a.py", "bad\n"), ("b.py", "b\n")]);
+    let done = |text: &str| error("b.py", json!("LAST b.py"), text);
+    let (w, cx) = start(cx, &[folder.join("b.py"), folder.join("a.py")]);
+    // About the file as it was when you opened it the first time.
+    told(&folder, "textDocument/didOpen a.py", 1);
+    let plan = json!({ "after": {
+        "textDocument/didOpen a.py": [error("a.py", json!("FIRST a.py"), "old"), done("one")],
+        "textDocument/didChange a.py": [error("a.py", json!(null), "from before"), done("two")],
+    } });
+    fs::write(folder.join("fake.json"), plan.to_string()).unwrap();
+    cx.simulate_keystrokes("cmd-w");
+    fs::write(folder.join("a.py"), "good\n").unwrap();
+    open(&w, cx, &folder.join("a.py"));
+    for (keys, sign) in [("", "one"), ("x", "two")] {
+        cx.simulate_input(keys);
+        cx.simulate_keystrokes("ctrl-tab");
+        wait(sign, &w, cx, |w| w.problems() == [sign]);
+        cx.simulate_keystrokes("ctrl-tab");
+        assert_eq!(w.read_with(cx, |w, _| (w.text().contains("good"), w.problems())), (true, vec![]), "{sign}");
+    }
+}

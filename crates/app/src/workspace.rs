@@ -120,6 +120,8 @@ pub struct Tab {
     pub(crate) problems: Vec<(Severity, String)>,
     pub(crate) colours: Option<Colours>,
     server: Option<ServerKey>,
+    /// The version of the text that its server has.
+    sent: u64,
     /// The file on disk as we last read or wrote it.
     pub(crate) disk: Option<Stamp>,
     /// The one that its text was last read from. Your own saves don't change this.
@@ -280,6 +282,9 @@ pub struct Workspace {
     drag_from: Option<usize>,
     servers: HashMap<ServerKey, Server>,
     generation: u64,
+    /// The latest version of any text that a server was sent. None is used twice, so that nothing
+    /// about a file you closed is taken for what's in it when you open it again.
+    sent: u64,
     pending: HashMap<(u64, u64), Pending>,
     events: mpsc::UnboundedSender<(ServerKey, u64, Event)>,
     closing: bool,
@@ -404,6 +409,7 @@ impl Workspace {
             drag_from: None,
             servers: HashMap::new(),
             generation: 0,
+            sent: 0,
             pending: HashMap::new(),
             events,
             closing: false,
@@ -753,6 +759,7 @@ impl Workspace {
             reveal: false,
             problems: vec![],
             server: None,
+            sent: 0,
             disk,
             read: disk,
             order: None,
@@ -1705,8 +1712,10 @@ impl Workspace {
         self.tabs[index].wanted = true;
         // You're editing again, so don't run the tests later when it would be a surprise.
         self.tests.after_saving = None;
+        self.sent += 1;
+        self.tabs[index].sent = self.sent;
         if let Some((client, path)) = self.client(index) {
-            client.did_change(path, self.tabs[index].document.version(), &changes);
+            client.did_change(path, self.sent, &changes);
         }
         if let Some(colours) = &mut self.tabs[index].colours {
             if let Some(tree) = &mut colours.tree {
@@ -1782,9 +1791,10 @@ impl Workspace {
         }
         self.tabs[index].server = Some(key);
         self.tabs[index].document.take_changes();
-        let tab = &self.tabs[index];
+        self.sent += 1;
+        self.tabs[index].sent = self.sent;
         if let Some((client, path)) = self.client(index) {
-            client.did_open(path, language.id(path), tab.document.version(), tab.document.snapshot());
+            client.did_open(path, language.id(path), self.sent, self.tabs[index].document.snapshot());
         }
     }
 
@@ -1869,9 +1879,10 @@ impl Workspace {
         match event {
             Event::Ready => {}
             Event::Diagnostics { path, version, items } => {
-                let Some(tab) = self.tabs.iter_mut().find(|tab| tab.path.as_ref() == Some(&path)) else { return };
-                // About older text. The server will send newer ones.
-                if version.is_some_and(|version| version != tab.document.version()) {
+                let its = |tab: &&mut Tab| tab.path.as_ref() == Some(&path) && tab.server.as_ref() == Some(&key);
+                let Some(tab) = self.tabs.iter_mut().find(its) else { return };
+                // About older text, or it doesn't say. The server will send newer ones.
+                if version.map_or(!items.is_empty(), |version| version != tab.sent) {
                     return;
                 }
                 let marks = items.iter().map(|item| tab.document.offset(item.range.start)..tab.document.offset(item.range.end)).collect();
