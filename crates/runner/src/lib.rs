@@ -254,10 +254,21 @@ fn joins_next(joined: bool, c: char) -> bool {
 /// What an open brace belongs to.
 #[derive(Clone, PartialEq)]
 enum Brace {
-    /// A namespace, with its name if it has one.
-    Space(String),
+    /// A namespace, with its name, which can be empty. Several if that depends on an #if.
+    Space(Vec<String>),
     Class,
     Other,
+}
+
+/// Where text goes on after an #endif: like after the first part, but with the namespaces of both.
+fn join(end: &mut [Brace], other: &[Brace]) {
+    if end.len() == other.len() {
+        for pair in end.iter_mut().zip(other) {
+            if let (Brace::Space(names), Brace::Space(more)) = pair {
+                more.iter().for_each(|name| if !names.contains(name) { names.push(name.clone()) });
+            }
+        }
+    }
 }
 
 /// An open #if.
@@ -277,7 +288,7 @@ fn c_tests(text: &str) -> CTests {
     let text = text.trim_start_matches('\u{feff}');
     let (mut tests, mut head) = (CTests::default(), String::new());
     let mut open: Vec<Brace> = vec![];
-    // Which test is being read, how deep it is, and where its brace is.
+    // Which name of the test that's being read is the first, how deep it is, and where its brace is.
     let mut test: Option<(usize, usize, usize)> = None;
     // Functions in a class aren't tests, and main can't be inside anything. But what's inside of
     // something is only certain if every brace has a partner.
@@ -370,7 +381,10 @@ fn c_tests(text: &str) -> CTests {
                         ifs.push(If { on, done, start: (open.clone(), head.clone()), end: None });
                     }
                     "endif" => {
-                        if let Some(end) = ifs.pop().and_then(|last| last.end) {
+                        if let Some(If { on, end: Some(mut end), .. }) = ifs.pop() {
+                            if on {
+                                join(&mut end.0, &open);
+                            }
                             (open, head) = end;
                         }
                     }
@@ -378,8 +392,10 @@ fn c_tests(text: &str) -> CTests {
                         if let Some(last) = ifs.last_mut() {
                             let end = (open, head);
                             (open, head) = last.start.clone();
-                            if last.on && last.end.is_none() {
-                                last.end = Some(end);
+                            match &mut last.end {
+                                _ if !last.on => {}
+                                Some(first) => join(&mut first.0, &end.0),
+                                first => *first = Some(end),
                             }
                             (last.on, last.done) = part(last.done);
                         }
@@ -397,20 +413,29 @@ fn c_tests(text: &str) -> CTests {
                 let reachable = open.iter().all(|brace| matches!(brace, Brace::Space(_)));
                 let mut inside = if C_CLASS.is_match(start) { Brace::Class } else { Brace::Other };
                 if let Some(space) = C_NAMESPACE.captures(start) {
-                    inside = Brace::Space(space[1].replace("inline ", "").split_whitespace().collect());
+                    inside = Brace::Space(vec![space[1].replace("inline ", "").split_whitespace().collect()]);
                 } else if start == "extern \"" {
-                    inside = Brace::Space(String::new());
+                    inside = Brace::Space(vec![String::new()]);
                 } else if let Some(found) = C_TESTS.captures(start).filter(|_| reachable) {
-                    let spaces = open.iter().filter_map(|brace| if let Brace::Space(name) = brace { Some(name.as_str()) } else { None });
-                    let name = spaces.filter(|name| !name.is_empty()).chain([&found[1]]).collect::<Vec<_>>().join("::");
-                    if !tests.names.contains(&name) {
-                        test = Some((tests.names.len(), open.len(), text.len() - chars.clone().map(char::len_utf8).sum::<usize>()));
-                        tests.names.push(name);
-                        // Unless it isn't finished yet, this is filled in later.
-                        tests.bodies.push((0, 0));
+                    let mut names = vec![String::new()];
+                    for brace in &open {
+                        let Brace::Space(spaces) = brace else { continue };
+                        let with = |name: &String| spaces.iter().map(|space| if space.is_empty() { name.clone() } else { format!("{name}{space}::") }).collect::<Vec<_>>();
+                        names = names.iter().flat_map(with).take(20).collect();
+                    }
+                    let first = tests.names.len();
+                    for name in names.into_iter().map(|name| name + &found[1]) {
+                        if !tests.names.contains(&name) {
+                            tests.names.push(name);
+                            // Unless it isn't finished yet, this is filled in later.
+                            tests.bodies.push((0, 0));
+                        }
+                    }
+                    if tests.names.len() > first {
+                        test = Some((first, open.len(), text.len() - chars.clone().map(char::len_utf8).sum::<usize>()));
                     }
                 } else if C_MAIN.is_match(start) {
-                    let outside = open.iter().all(|brace| *brace == Brace::Space(String::new()));
+                    let outside = open.iter().all(|brace| *brace == Brace::Space(vec![String::new()]));
                     *if outside { &mut tests.main } else { &mut inner_main } = true;
                 } else if let Some(test) = C_TEST_LIKE.captures(start).filter(|_| reachable) {
                     tests.unusable.push(test[1].to_string());
@@ -428,13 +453,14 @@ fn c_tests(text: &str) -> CTests {
                     members.clear();
                 }
                 head.clear();
-                if let Some((number, _, start)) = test.filter(|(_, depth, _)| open.len() <= *depth) {
+                if let Some((first_name, _, start)) = test.filter(|(_, depth, _)| open.len() <= *depth) {
                     let end = text.len() - chars.clone().map(char::len_utf8).sum::<usize>() - 1;
                     let line = |at: usize| text[..at].matches('\n').count() + 1;
                     // The lines with the braces only count if there's something else on them.
                     let first = line(start) + usize::from(text[start..end].lines().next().is_none_or(|rest| rest.trim().is_empty()));
                     let last = line(end) - usize::from(text[start..end].rsplit('\n').next().is_some_and(|rest| rest.trim().is_empty()));
-                    tests.bodies[number] = if first <= last { (first, last) } else { (line(start), line(start)) };
+                    // Nothing else is added before it ends.
+                    tests.bodies[first_name..].fill(if first <= last { (first, last) } else { (line(start), line(start)) });
                     test = None;
                 }
             }
@@ -1028,7 +1054,9 @@ impl Job {
         let is_program = loop {
             // A program can have a function that only looks like a test.
             let is_program = !tests || found.names.is_empty() && found.main;
-            let code = wrapper(&path, if is_program { &[] } else { &found.names }, extension == "cpp");
+            // If nothing is left to run, the rest can still have a mistake in it.
+            let nothing = tests && found.names.is_empty() && !found.main;
+            let code = if nothing { format!("#include \"{path}\"\nint main(void) {{ return 0; }}\n") } else { wrapper(&path, if is_program { &[] } else { &found.names }, extension == "cpp") };
             fs::write(&source, &code)?;
             let Some((built, log)) = self.compile(compiler, extension, &scratch.0, &source, &program)? else { return Ok(String::new()) };
             if built {
@@ -1047,9 +1075,6 @@ impl Job {
             }
             left_out.extend(gone.into_iter().map(|(name, _)| name));
             (found.names, origins) = names.into_iter().unzip();
-            if found.names.is_empty() && !found.main {
-                break false;
-            }
         };
         if is_program {
             self.program_marked(&mut self.command(&program), &marker)?;
