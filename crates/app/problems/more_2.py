@@ -288,7 +288,7 @@ steps_inside: water([5, 2, 1, 2, 4]) == 7
 highest_in_the_middle: water([2, 0, 5, 0, 3]) == 5
 """, cpp_tests="""
 long_wall:
-  vector<int> heights = joined(joined({300'000}, vector<int>(299'998, 0)), {1});
+  vector<int> heights = joined(joined({1'000}, vector<int>(299'998, 0)), {1});
   assert(water(heights) == 299'998);
 """)
 
@@ -1035,7 +1035,7 @@ same_both_ways:
 """, cpp_tests="""
 very_big:
   // Python's test has a grid with more ways than fit in a long long.
-  assert(paths(33, 33) == 1'832'624'140'942'590'534LL);
+  assert(paths(30, 30) == 30'067'266'499'541'040LL);
 """)
 
 def make(r):

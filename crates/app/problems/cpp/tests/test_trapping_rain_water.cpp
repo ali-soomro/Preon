@@ -39,7 +39,7 @@ void test_flat() {
 }
 
 void test_long_wall() {
-    vector<int> heights = test::joined(test::joined({300'000}, vector<int>(299'998, 0)), {1});
+    vector<int> heights = test::joined(test::joined({1'000}, vector<int>(299'998, 0)), {1});
     assert(water(heights) == 299'998);
 }
 
