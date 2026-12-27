@@ -133,7 +133,7 @@ impl Store {
 
     fn try_read(&self) -> io::Result<(Session, Option<String>)> {
         let damaged = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_string());
-        let text = match fs::read_to_string(self.folder.join("session.json")) {
+        let text = match files::read_config(&self.folder.join("session.json")) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 // Text without a session that refers to it was being written for the first time.
                 let orphans = self.text_files()?.len();
@@ -153,7 +153,7 @@ impl Store {
             let unsaved = match tab["text"].as_str() {
                 None => None,
                 Some(name) if !is_text_file(name) => return Err(damaged("the session file is damaged")),
-                Some(name) => match fs::read_to_string(self.folder.join(name)) {
+                Some(name) => match files::read_config(&self.folder.join(name)) {
                     Ok(text) => Some(Rope::from_str(&text)),
                     Err(error) => {
                         let what = path.as_ref().map_or("an untitled tab".into(), |path| path.display().to_string());
@@ -275,13 +275,17 @@ impl Store {
 
     /// Copies everything to a new folder next to this one.
     fn keep_aside(&self) -> io::Result<PathBuf> {
+        let mut names = self.text_files()?;
+        names.push("session.json".into());
+        // Copying a pipe would wait forever.
+        if let Some(name) = names.iter().find(|name| fs::metadata(self.folder.join(name)).is_ok_and(|found| !found.is_file())) {
+            return Err(io::Error::other(format!("{name} isn't a file")));
+        }
         let name = self.folder.file_name().unwrap_or_default().to_string_lossy();
         let folder = (1..).map(|i| self.folder.with_file_name(format!("{name}-kept-{i}"))).find(|folder| !folder.exists()).unwrap();
         fs::create_dir(&folder)?;
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
-        let mut names = self.text_files()?;
-        names.push("session.json".into());
         for name in names {
             match fs::copy(self.folder.join(&name), folder.join(&name)) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -298,7 +302,7 @@ impl Store {
 
 /// Where the window was and on which screen, which is needed before anything else.
 pub fn last_window(folder: &Path) -> Option<([f32; 4], Option<String>)> {
-    let value: Value = serde_json::from_str(&fs::read_to_string(folder.join("session.json")).ok()?).ok()?;
+    let value: Value = serde_json::from_str(&files::read_config(&folder.join("session.json")).ok()?).ok()?;
     let numbers: Vec<f32> = value["window"].as_array()?.iter().filter_map(|n| Some(n.as_f64()? as f32)).collect();
     Some((numbers.try_into().ok()?, value["screen"].as_str().map(str::to_string)))
 }
@@ -387,6 +391,25 @@ mod tests {
         // A name that leads elsewhere is never followed.
         fs::write(folder.join("session.json"), r#"{"format":1,"tabs":[{"text":"../../secret"}]}"#).unwrap();
         assert!(store.read().1.is_some());
+    }
+
+    #[test]
+    fn a_pipe_instead_of_a_file_is_reported() {
+        let folder = folder("pipe");
+        let session = Session { tabs: vec![tab(None, Some("precious"))], window: Some([1., 2., 3., 4.]), ..Default::default() };
+        for name in ["session.json", "text-0.txt"] {
+            let _ = fs::remove_dir_all(&folder);
+            let mut store = Store::take(&folder).unwrap().unwrap();
+            store.write(&session, &[(1, 1)], 0).unwrap();
+            fs::remove_file(folder.join(name)).unwrap();
+            assert!(std::process::Command::new("mkfifo").arg(folder.join(name)).status().unwrap().success());
+            let (send, answer) = std::sync::mpsc::channel();
+            let place = folder.clone();
+            std::thread::spawn(move || send.send((last_window(&place).is_some(), store.read().1, store.write(&Session::default(), &[], 1).is_err())));
+            let (window, problem, refused) = answer.recv_timeout(std::time::Duration::from_secs(20)).expect("it waits for the pipe");
+            assert_eq!((window, refused), (name != "session.json", true), "{name}");
+            assert!(problem.unwrap().contains("won't be written over"), "{name}");
+        }
     }
 
     #[test]

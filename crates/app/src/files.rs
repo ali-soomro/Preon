@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, Write},
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
     time::{Duration, SystemTime},
 };
@@ -46,26 +46,36 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
     fs::metadata(path).ok().map(|metadata| Stamp::of(&metadata))
 }
 
-pub fn read(path: &Path) -> io::Result<(String, Option<Stamp>)> {
-    let stamp = stamp(path);
-    // Showing damaged text would mean damaging the file on the next save, so refuse instead.
-    let text = String::from_utf8(fs::read(path)?)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "it isn't UTF-8 text"))?;
-    Ok((text, stamp))
+/// Opens a file to read it. Anything but an ordinary file, such as a pipe, could wait forever or
+/// never end.
+fn open(path: &Path) -> io::Result<File> {
+    // Then opening doesn't wait either, if it's replaced by a pipe just now.
+    const DONT_WAIT: i32 = if cfg!(target_os = "macos") { 4 } else { 0o4000 };
+    let check = |metadata: fs::Metadata| if metadata.is_file() { Ok(()) } else { Err(io::Error::other("it isn't a file")) };
+    check(fs::metadata(path)?)?;
+    let file = File::options().read(true).custom_flags(DONT_WAIT).open(path)?;
+    check(file.metadata()?)?;
+    Ok(file)
 }
 
-/// Reads a file from the settings folder. Anything but an ordinary file, such as a pipe, could
-/// wait forever.
+pub fn read(path: &Path) -> io::Result<(String, Option<Stamp>)> {
+    let mut file = open(path)?;
+    let stamp = Stamp::of(&file.metadata()?);
+    let mut bytes = vec![];
+    file.read_to_end(&mut bytes)?;
+    // Showing damaged text would mean damaging the file on the next save, so refuse instead.
+    let text = String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "it isn't UTF-8 text"))?;
+    Ok((text, Some(stamp)))
+}
+
+/// Reads a file of the editor's own, such as one from the settings folder.
 pub fn read_config(path: &Path) -> io::Result<String> {
     Ok(read_config_with_time(path)?.0)
 }
 
 /// Also when this text was written. If the file is replaced meanwhile, both are of the old one.
 pub fn read_config_with_time(path: &Path) -> io::Result<(String, Option<SystemTime>)> {
-    if !fs::metadata(path)?.is_file() {
-        return Err(io::Error::other("it isn't a file"));
-    }
-    read_settled(File::open(path)?, || ())
+    read_settled(open(path)?, || ())
 }
 
 /// The text and the time have to belong together, but another program can write in the file
@@ -205,7 +215,7 @@ fn keep_extras(from: &Path, to: &File) {
     unsafe extern "C" {
         fn fcopyfile(from: c_int, to: c_int, state: *mut c_void, flags: u32) -> c_int;
     }
-    let Ok(from) = File::open(from) else { return };
+    let Ok(from) = open(from) else { return };
     for flags in [ATTRIBUTES, ACCESS] {
         // SAFETY: both files stay open during the call, and it needs no state.
         unsafe { fcopyfile(from.as_raw_fd(), to.as_raw_fd(), std::ptr::null_mut(), flags) };
@@ -302,6 +312,21 @@ mod tests {
         assert_eq!(run("/usr/bin/xattr", &["-p", "com.apple.metadata:_kMDItemUserTags"]).trim(), "red");
         assert!(run("/bin/ls", &["-le"]).contains("deny execute"));
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_pipe_is_refused_at_once() {
+        let path = folder("pipe").join("a.txt");
+        assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+        let (send, answers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for path in [&path, Path::new("/dev/null"), path.parent().unwrap()] {
+                send.send(read(path).unwrap_err().to_string()).unwrap();
+            }
+        });
+        for _ in 0..3 {
+            assert_eq!(answers.recv_timeout(Duration::from_secs(20)).expect("it waits for the pipe"), "it isn't a file");
+        }
     }
 
     #[test]

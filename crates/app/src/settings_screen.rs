@@ -98,7 +98,7 @@ fn remote_file() -> PathBuf {
 }
 
 fn saved_remote() -> Option<Remote> {
-    let text = std::fs::read_to_string(remote_file()).ok()?;
+    let text = files::read_config(&remote_file()).ok()?;
     let address = serde_json::from_str::<Value>(&text).ok()?["address"].as_str()?.to_string();
     Remote::new(&address, languages::find("gh"), languages::search_path()).ok()
 }

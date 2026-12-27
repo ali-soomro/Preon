@@ -326,7 +326,7 @@ pub fn change(name: &str, value: Option<&Value>, layer: Layer) -> Result<(String
     let path = settings_file(layer);
     let explain = |error: std::io::Error| format!("Couldn't change your settings: {error}");
     let before = crate::files::stamp(&path);
-    let text = match std::fs::read_to_string(&path) {
+    let text = match crate::files::read_config(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         text => text.map_err(explain)?,
     };
