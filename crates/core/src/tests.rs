@@ -246,6 +246,15 @@ fn several_cursors() {
 }
 
 #[test]
+fn selecting_the_next_one_leaves_the_others_as_they_are() {
+    for (before, after) in [("a[aa]aa", "a[aa][aa]"), ("--[---]-----", "--[---][---]--"), (" [    ]   ", " [    ]   "), ("ab[aba]b aba", "ab[aba]b [aba]")] {
+        let mut document = doc(before);
+        for _ in 0..3 { document.select_next(); }
+        assert_eq!(show(&document), after, "{before}");
+    }
+}
+
+#[test]
 fn cursors_that_meet_become_one() {
     let mut document = doc("a|b|c");
     document.delete(Motion::Left);
@@ -309,6 +318,50 @@ fn up_and_down_remember_the_column() {
     assert_eq!(show(&document), "abcdef\nab|\nabcdef");
     document.move_all(Motion::Down, false);
     assert_eq!(show(&document), "abcdef\nab\nabcdef|");
+    // Cursors that are added do too, and so does moving all of them afterwards.
+    let mut document = doc("abcdef|\nab\n\nabcdef\nabcdef");
+    for _ in 0..3 { document.add_cursor(true); }
+    assert_eq!(show(&document), "abcdef|\nab|\n|\nabcdef|\nabcdef");
+    document.move_all(Motion::Down, false);
+    assert_eq!(show(&document), "abcdef\nab|\n|\nabcdef|\nabcdef|");
+    let mut document = doc("abcdef\nab\nabc[def]");
+    for _ in 0..2 { document.add_cursor(false); }
+    assert_eq!(show(&document), "abcdef|\nab|\nabc[def]");
+}
+
+#[test]
+fn up_and_down_with_many_cursors_in_a_line() {
+    // The same as each of them by itself.
+    let line = "aé漢🇬🇧e\u{301}\tb".repeat(3);
+    let text = format!("{line}\nab\n\n{line}{line}\nabc\n{line}");
+    let mut rng = Rng(7);
+    for _ in 0..300 {
+        let heads: Vec<usize> = (0..8).map(|_| rng.below(text.len() + 1)).collect();
+        let motion = [Motion::Up, Motion::Down, Motion::Rows(2), Motion::Rows(-3)][rng.below(4)];
+        let after = |heads: &[usize]| {
+            let mut document = Document::new(&text);
+            document.set_selections(heads.iter().map(|at| Selection::cursor(*at)).collect());
+            document.move_all(motion, false);
+            document.selections().to_vec()
+        };
+        let mut single: Vec<Selection> = heads.iter().flat_map(|at| after(&[*at])).collect();
+        single.sort_by_key(|cursor| cursor.head);
+        single.dedup();
+        assert_eq!(after(&heads), single, "{heads:?} {motion:?}");
+    }
+    // Columns that were remembered can be in any order.
+    let mut document = doc("abcdef|\nab|\nabcdef");
+    document.move_all(Motion::Rows(5), false);
+    assert_eq!(show(&document), "abcdef\nab\nab|cdef|");
+    // Reading the line again for each of them would take many minutes.
+    let count = 40_000;
+    let mut document = Document::new(&format!("{0}\n{0}", "{\"n\": 1},".repeat(count)));
+    document.set_selections((1..=count).map(|i| Selection::cursor(i * 9)).collect());
+    let started = std::time::Instant::now();
+    document.move_all(Motion::Down, false);
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    assert_eq!(document.selections()[count - 1], Selection::cursor(document.len()));
+    assert_eq!(document.selections()[0], Selection::cursor(count * 9 + 1 + 9));
 }
 
 #[test]

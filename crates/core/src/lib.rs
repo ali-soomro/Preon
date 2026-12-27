@@ -421,7 +421,7 @@ impl Document {
                 if !selection.is_empty() {
                     return selection.range();
                 }
-                let mut to = self.destination(selection.head, motion, &mut None);
+                let mut to = self.destination(selection.head, motion);
                 // That moves right in the indentation, but this deletes only what's on the left.
                 if matches!(motion, Motion::LineStart) && to > selection.head {
                     to = self.line_start(self.line_of(selection.head));
@@ -510,36 +510,40 @@ impl Document {
         self.group_open = false;
         let mut goals = self.goals.clone();
         goals.resize(self.selections.len(), None);
-        let moved: Vec<Selection> = self
-            .selections
-            .iter()
-            .zip(&mut goals)
-            .map(|(selection, goal)| {
-                // Left and right first collapse a selection to that side.
-                let head = match motion {
-                    Motion::Left if !extend && !selection.is_empty() => selection.range().start,
-                    Motion::Right if !extend && !selection.is_empty() => selection.range().end,
-                    _ => self.destination(selection.head, motion, goal),
-                };
-                if !matches!(motion, Motion::Up | Motion::Down | Motion::Rows(_)) {
-                    *goal = None;
-                }
-                Selection { anchor: if extend { selection.anchor } else { head }, head }
-            })
-            .collect();
+        let rows = match motion {
+            Motion::Up => Some(-1),
+            Motion::Down => Some(1),
+            Motion::Rows(rows) => Some(rows),
+            _ => None,
+        };
+        let heads: Vec<usize> = if let Some(rows) = rows {
+            let heads: Vec<usize> = self.selections.iter().map(|selection| selection.head).collect();
+            self.vertical(&heads, rows, &mut goals)
+        } else {
+            goals.fill(None);
+            // Left and right first collapse a selection to that side.
+            let head = |selection: &Selection| match motion {
+                Motion::Left if !extend && !selection.is_empty() => selection.range().start,
+                Motion::Right if !extend && !selection.is_empty() => selection.range().end,
+                _ => self.destination(selection.head, motion),
+            };
+            self.selections.iter().map(head).collect()
+        };
+        let moved = self.selections.iter().zip(heads);
+        let moved = moved.map(|(selection, head)| Selection { anchor: if extend { selection.anchor } else { head }, head }).collect();
         self.selections = moved;
         self.goals = goals;
         self.normalize();
     }
 
-    fn destination(&self, at: usize, motion: Motion, goal: &mut Option<usize>) -> usize {
+    fn destination(&self, at: usize, motion: Motion) -> usize {
         let line = self.line_of(at);
         match motion {
             Motion::Left => self.previous_grapheme(at),
             Motion::Right => self.next_grapheme(at),
-            Motion::Up => self.vertical(at, -1, goal),
-            Motion::Down => self.vertical(at, 1, goal),
-            Motion::Rows(rows) => self.vertical(at, rows, goal),
+            Motion::Up => self.vertical(&[at], -1, &mut [None])[0],
+            Motion::Down => self.vertical(&[at], 1, &mut [None])[0],
+            Motion::Rows(rows) => self.vertical(&[at], rows, &mut [None])[0],
             Motion::WordLeft => self.word_left(at),
             Motion::WordRight => self.word_right(at),
             Motion::LineStart => {
@@ -555,28 +559,45 @@ impl Document {
         }
     }
 
-    fn vertical(&self, at: usize, rows: isize, goal: &mut Option<usize>) -> usize {
-        let line = self.line_of(at);
-        let column = *goal.get_or_insert_with(|| {
-            let (mut i, mut column) = (self.line_start(line), 0);
-            while i < at {
+    /// Where cursors get to when they move by `rows`. They have to be in order. Those in the same
+    /// line go through it together, because it can be a very long one.
+    fn vertical(&self, heads: &[usize], rows: isize, goals: &mut [Option<usize>]) -> Vec<usize> {
+        let lines: Vec<usize> = heads.iter().map(|at| self.line_of(*at)).collect();
+        let (mut line, mut i, mut column) = (usize::MAX, 0, 0);
+        for n in 0..heads.len() {
+            if line != lines[n] {
+                (line, i, column) = (lines[n], self.line_start(lines[n]), 0);
+            }
+            if goals[n].is_none() {
+                while i < heads[n] {
+                    i = self.next_grapheme(i);
+                    column += 1;
+                }
+                goals[n] = Some(column);
+            }
+        }
+        let last = self.line_count() - 1;
+        let mut order: Vec<usize> = (0..heads.len()).collect();
+        order.sort_by_key(|n| (lines[*n].saturating_add_signed(rows).min(last), goals[*n]));
+        let mut found = vec![0; heads.len()];
+        let mut line = usize::MAX;
+        for n in order {
+            let target = lines[n].saturating_add_signed(rows).min(last);
+            if target == lines[n] {
+                found[n] = if rows < 0 { 0 } else { self.len() };
+                continue;
+            }
+            if line != target {
+                (line, i, column) = (target, self.line_start(target), 0);
+            }
+            let end = self.line_end(target);
+            while i < end && Some(column) < goals[n] {
                 i = self.next_grapheme(i);
                 column += 1;
             }
-            column
-        });
-        let target = line.saturating_add_signed(rows).min(self.line_count() - 1);
-        if target == line {
-            return if rows < 0 { 0 } else { self.len() };
+            found[n] = i.min(end);
         }
-        let (mut i, end) = (self.line_start(target), self.line_end(target));
-        for _ in 0..column {
-            if i >= end {
-                break;
-            }
-            i = self.next_grapheme(i);
-        }
-        i.min(end)
+        found
     }
 
     fn next_grapheme(&self, at: usize) -> usize {
@@ -691,15 +712,20 @@ impl Document {
 
     /// Adds a cursor on the line above the first one, or below the last one.
     pub fn add_cursor(&mut self, down: bool) {
-        let from = if down { self.selections[self.selections.len() - 1] } else { self.selections[0] };
+        let index = if down { self.selections.len() - 1 } else { 0 };
+        let from = self.selections[index];
         let line = self.line_of(from.head);
         if (down && line + 1 >= self.line_count()) || (!down && line == 0) {
             return;
         }
-        let at = self.vertical(from.head, if down { 1 } else { -1 }, &mut None);
-        let mut selections = self.selections.clone();
-        selections.push(Selection::cursor(at));
-        self.set_selections(selections);
+        // In the column that the first of them had, also after a shorter line.
+        let mut goal = [self.goals[index]];
+        let at = self.vertical(&[from.head], if down { 1 } else { -1 }, &mut goal)[0];
+        self.goals[index] = goal[0];
+        self.goals.push(goal[0]);
+        self.selections.push(Selection::cursor(at));
+        self.normalize();
+        self.group_open = false;
     }
 
     /// Sublime's ⌘D: select the word, then add its next occurrence each time.
@@ -719,7 +745,7 @@ impl Document {
         let needle = self.slice(last.clone());
         // Search a copy: simple, and only runs when the key is pressed.
         let text = self.text.to_string();
-        let taken = |start: usize| self.selections.iter().any(|s| s.range().start == start);
+        let taken = |start: usize| self.selections.iter().any(|s| s.range().start < start + needle.len() && start < s.range().end);
         let after = text[last.end..].match_indices(&needle).map(|(i, _)| i + last.end);
         let wrapped = text[..last.start].match_indices(&needle).map(|(i, _)| i);
         let found = after.chain(wrapped).find(|start| !taken(*start));
