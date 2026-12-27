@@ -45,12 +45,18 @@ fn folder(name: &str) -> PathBuf {
     folder.canonicalize().unwrap()
 }
 
+/// Changes what the server says. It can read this at any moment, so never while it's half written.
+fn set_plan(folder: &Path, plan: &Value) {
+    fs::write(folder.join("next.json"), plan.to_string()).unwrap();
+    fs::rename(folder.join("next.json"), folder.join("fake.json")).unwrap();
+}
+
 /// A folder with these files, and what the server there says.
 fn project(name: &str, plan: Value, files: &[(&str, &str)]) -> (MutexGuard<'static, ()>, PathBuf) {
     let turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     programs();
     let folder = folder(name);
-    fs::write(folder.join("fake.json"), plan.to_string()).unwrap();
+    set_plan(&folder, &plan);
     files.iter().for_each(|(name, text)| fs::write(folder.join(name), text).unwrap());
     (turn, folder)
 }
@@ -119,7 +125,7 @@ fn errors_about_other_text_arent_shown(cx: &mut TestAppContext) {
         "textDocument/didOpen a.py": [error("a.py", json!("FIRST a.py"), "old"), done("one")],
         "textDocument/didChange a.py": [error("a.py", json!(null), "from before"), done("two")],
     } });
-    fs::write(folder.join("fake.json"), plan.to_string()).unwrap();
+    set_plan(&folder, &plan);
     cx.simulate_keystrokes("cmd-w");
     fs::write(folder.join("a.py"), "good\n").unwrap();
     open(&w, cx, &folder.join("a.py"));
@@ -136,7 +142,7 @@ fn errors_about_other_text_arent_shown(cx: &mut TestAppContext) {
 fn a_rename_for_another_file_or_text_changes_nothing(cx: &mut TestAppContext) {
     let edit = |version: Value| json!({ "documentChanges": [{ "textDocument": { "uri": "ROOT/a.cpp", "version": version },
         "edits": [{ "range": range(1, 4, 7), "newText": "bar" }] }] });
-    let plan = |version: Value, wait: &[&str]| json!({ "wait": wait, "answers": { "textDocument/rename": edit(version) } }).to_string();
+    let plan = |version: Value, wait: &[&str]| json!({ "wait": wait, "answers": { "textDocument/rename": edit(version) } });
     let (_turn, folder) = project("rename", json!({}), &[("a.cpp", "\nint foo;\n"), ("b.cpp", "int b;\n")]);
     let (w, cx) = start(cx, &[folder.join("b.cpp"), folder.join("a.cpp")]);
     cx.simulate_keystrokes("enter cmd-z down cmd-right left");
@@ -147,12 +153,12 @@ fn a_rename_for_another_file_or_text_changes_nothing(cx: &mut TestAppContext) {
         wait("an answer", &w, cx, |w| !w.message().is_empty());
     };
     // For the text before what you typed. Then a real one, and one that doesn't say.
-    fs::write(folder.join("fake.json"), plan(json!("FIRST a.cpp"), &[])).unwrap();
+    set_plan(&folder, &plan(json!("FIRST a.cpp"), &[]));
     rename(cx);
     assert_eq!(text(&w, cx), "\nint foo;\n");
     assert!(message(&w, cx).contains("changed meanwhile"), "{}", message(&w, cx));
     for version in [json!("LAST a.cpp"), json!(null)] {
-        fs::write(folder.join("fake.json"), plan(version, &[])).unwrap();
+        set_plan(&folder, &plan(version, &[]));
         rename(cx);
         assert_eq!(text(&w, cx), "\nint bar;\n");
         cx.simulate_keystrokes("cmd-z");
@@ -160,7 +166,7 @@ fn a_rename_for_another_file_or_text_changes_nothing(cx: &mut TestAppContext) {
     }
 
     // And one that comes after you've saved the file under another name.
-    fs::write(folder.join("fake.json"), plan(json!(null), &["textDocument/rename"])).unwrap();
+    set_plan(&folder, &plan(json!(null), &["textDocument/rename"]));
     cx.simulate_keystrokes("f2");
     cx.simulate_input("bar");
     cx.simulate_keystrokes("enter cmd-shift-s");
@@ -182,7 +188,7 @@ fn errors_go_when_their_server_does(cx: &mut TestAppContext) {
     let (w, cx) = start(cx, &[folder.join("a.py")]);
     wait("the error", &w, cx, |w| w.problems() == ["old"]);
     plan["die"] = json!(["textDocument/didChange"]);
-    fs::write(folder.join("fake.json"), plan.to_string()).unwrap();
+    set_plan(&folder, &plan);
     cx.simulate_input("x");
     wait("the end of the server", &w, cx, |w| w.message().contains("stopped: it broke"));
     assert!(w.read_with(cx, |w, _| w.problems().is_empty()));
@@ -252,7 +258,7 @@ fn python_files_with_stray_carriage_returns_have_no_server(cx: &mut TestAppConte
     assert!(!log.contains(&"textDocument/didOpen a.py".to_string()), "{log:?}");
     // Nor is one changed from another file, where the server would mean other lines.
     let edits = json!([{ "range": range(0, 0, 1), "newText": "x" }, { "range": range(1, 4, 5), "newText": "x" }]);
-    fs::write(folder.join("fake.json"), json!({ "answers": { "textDocument/rename": { "changes": { "ROOT/a.py": edits } } } }).to_string()).unwrap();
+    set_plan(&folder, &json!({ "answers": { "textDocument/rename": { "changes": { "ROOT/a.py": edits } } } }));
     cx.simulate_keystrokes("f2");
     cx.simulate_input("x");
     cx.simulate_keystrokes("enter");
