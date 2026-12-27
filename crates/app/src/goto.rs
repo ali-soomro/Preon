@@ -3,6 +3,7 @@
 
 use crate::{keymap::{self, Command, Run}, look::look, paint::*, workspace::*};
 use editor_core::{Document, Position, Selection};
+use editor_syntax::{Grammar, SyntaxTree};
 use gpui::{Context, MouseButton, Window, div, prelude::*, px, rgb};
 use std::path::{Path, PathBuf};
 
@@ -15,11 +16,18 @@ pub(crate) struct Goto {
     commands: Vec<(Command, String, String)>,
     /// Recently used ones first.
     files: Vec<PathBuf>,
+    /// The functions and classes in the file, and the version that they're from.
+    symbols: Option<(Version, Vec<(String, usize)>)>,
+    /// The version that's being looked through for them.
+    collecting: Option<Version>,
     rows: Vec<Row>,
     selected: usize,
     /// Where you were, to go back to if you change your mind.
     before: (u64, Vec<Selection>, (f64, f64)),
 }
+
+/// The tab, its text and its colours.
+type Version = (u64, u64, u64);
 
 #[derive(Clone, Debug, PartialEq)]
 struct Row {
@@ -139,7 +147,7 @@ impl Workspace {
             found.map_or(String::new(), |shortcut| keymap::pretty(&shortcut.keys))
         };
         let commands = Command::ALL.iter().map(|(command, _)| (*command, command.title(), keys(*command))).collect();
-        self.goto = Some(Goto { input, folders: None, commands, root: root.clone(), files: self.recent.clone(), rows: vec![], selected: 0, before });
+        self.goto = Some(Goto { input, folders: None, commands, root: root.clone(), files: self.recent.clone(), symbols: None, collecting: None, rows: vec![], selected: 0, before });
         self.update_goto();
         let Some(root) = root else { return };
         let listing = cx.background_spawn(async move { (list(&root), root) });
@@ -156,6 +164,48 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    /// The version of the functions that the box should show, and what they're found in, once it's
+    /// known. `None` if it doesn't show any.
+    fn wanted_symbols(&self) -> Option<Option<(Version, &'static Grammar, &SyntaxTree)>> {
+        let goto = self.goto.as_ref().filter(|goto| goto.folders.is_none())?;
+        let tab = self.tab();
+        let colours = tab.colours.as_ref().filter(|_| tab.document.len() <= editor_syntax::MAX_BYTES)?;
+        if !plain(&goto.input.slice(0..goto.input.len())).starts_with('@') {
+            return None;
+        }
+        Some(colours.current().map(|(id, tree)| ((tab.id, tab.document.version(), id), colours.grammar, tree)))
+    }
+
+    /// Finds them in the background, because that looks at the whole file.
+    pub(crate) fn update_symbols(&mut self, cx: &mut Context<Self>) {
+        let Some(Some((version, grammar, tree))) = self.wanted_symbols() else { return };
+        let (tree, text) = (tree.clone(), self.tab().document.snapshot());
+        let goto = self.goto.as_mut().unwrap();
+        if goto.collecting == Some(version) {
+            return;
+        }
+        goto.collecting = Some(version);
+        let finding = cx.background_spawn(async move { grammar.symbols(&tree, &text) });
+        cx.spawn(async move |this, cx| {
+            let symbols = finding.await;
+            this.update(cx, |this, cx| {
+                let Some(goto) = this.goto.as_mut().filter(|goto| goto.collecting == Some(version)) else { return };
+                goto.symbols = Some((version, symbols));
+                this.update_goto();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The functions, if they've been found.
+    fn symbols(&self) -> Option<&[(String, usize)]> {
+        let (version, ..) = self.wanted_symbols()??;
+        let (from, symbols) = self.goto.as_ref()?.symbols.as_ref()?;
+        (*from == version).then_some(symbols)
     }
 
     pub(crate) fn update_goto(&mut self) {
@@ -181,13 +231,13 @@ impl Workspace {
                 rows.push((score, Row { title: title.clone(), detail: keys.clone(), target: Target::Command(*command) }));
             }
         } else if let Some(name) = query.strip_prefix('@') {
-            let tree = tab.colours.as_ref().and_then(|colours| Some((colours.grammar, colours.tree.as_ref()?)));
-            let symbols = tree.map_or(vec![], |(grammar, tree)| grammar.symbols(tree, &document.snapshot()));
-            rows.extend(symbols.into_iter().filter_map(|(title, at)| {
-                let detail = format!("line {}", document.line_of(at.min(document.len())) + 1);
-                // All of them, in the order of the file, until something is typed.
-                let score = if name.trim().is_empty() { 0 } else { score(name, &title)? };
-                Some((score, Row { title, detail, target: Target::Offset(at) }))
+            // All of them, in the order of the file, until something is typed.
+            let score = |title: &str| if name.trim().is_empty() { Some(0) } else { score(name, title) };
+            let mut found: Vec<_> = self.symbols().unwrap_or_default().iter().filter_map(|symbol| Some((score(&symbol.0)?, symbol))).collect();
+            found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+            rows.extend(found.into_iter().take(MAX_ROWS).map(|(score, (title, at))| {
+                let detail = format!("line {}", document.line_of((*at).min(document.len())) + 1);
+                (score, Row { title: title.clone(), detail, target: Target::Offset(*at) })
             }));
         } else if let ("", Some(line)) = split_line(&query) {
             let line = line.clamp(1, document.line_count());
@@ -368,6 +418,7 @@ impl Workspace {
                     cx.notify();
                 }))
         });
+        let waiting = self.wanted_symbols().is_some() && self.symbols().is_none();
         let place = goto.root.as_ref().map_or("Open a file or folder first".into(), |root| root.display().to_string());
         let hint = if goto.folders.is_some() { "Recent folders".into() } else { format!(":line   @function   >command   in {place}") };
         let list = div()
@@ -381,7 +432,7 @@ impl Workspace {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(render_box(&goto.input, true, &cx.entity()).overflow_hidden())
             .children(rows)
-            .children(goto.rows.is_empty().then(|| div().px_2().py_1().child("Nothing matches")))
+            .children(goto.rows.is_empty().then(|| div().px_2().py_1().child(if waiting { "Looking for functions…" } else { "Nothing matches" })))
             .child(div().px_2().pt_2().overflow_hidden().whitespace_nowrap().child(hint));
         Some(div().absolute().top_0().left_0().right_0().flex().justify_center().child(list))
     }

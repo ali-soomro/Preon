@@ -156,6 +156,13 @@ pub(crate) struct Colours {
     outdated: bool,
 }
 
+impl Colours {
+    /// The tree, once it's for the text as it is now, and what tells it from other ones.
+    pub(crate) fn current(&self) -> Option<(u64, &SyntaxTree)> {
+        self.tree.as_ref().filter(|_| !self.outdated && self.parsing.is_none()).map(|tree| (self.id, tree))
+    }
+}
+
 /// The find bar. It keeps its contents while closed, so find next still works.
 pub(crate) struct Find {
     pub(crate) open: bool,
@@ -1508,6 +1515,7 @@ impl Workspace {
     /// Starts any background work that's needed. Called before each frame is drawn.
     pub(crate) fn update_background(&mut self, cx: &mut Context<Self>) {
         self.update_colours(cx);
+        self.update_symbols(cx);
         self.update_matches(cx);
     }
 
@@ -2967,6 +2975,35 @@ mod tests {
         });
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| assert_eq!((w.selected(), w.match_count()), (vec![String::new()], 2)));
+    }
+
+    #[gpui::test]
+    fn functions_are_found_in_the_background(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "def one(): pass\n");
+        workspace.update(cx, |w, cx| {
+            w.tab_mut().colours = colours(Some(Path::new("a.py")), &w.tab().document);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        workspace.update_in(cx, |w, window, cx| {
+            w.run(&Run(Command::GotoSymbol), window, cx);
+            assert_eq!(w.goto_rows(), [""; 0], "it doesn't wait for them");
+        });
+        cx.run_until_parked();
+        // Typing only searches the ones it has.
+        workspace.update_in(cx, |w, window, cx| {
+            assert_eq!(w.goto_rows(), ["one"]);
+            w.typed("x");
+            assert_eq!(w.goto_rows(), [""; 0]);
+            w.run(&Run(Command::DeleteLeft), window, cx);
+            assert_eq!(w.goto_rows(), ["one"]);
+            // The file changes while the box is open.
+            w.tab_mut().document.edit(vec![Edit { range: 0..0, text: "class Two: pass\n".into() }]);
+            w.changed(w.active);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| assert_eq!(w.goto_rows(), ["Two", "one"]));
     }
 
     #[gpui::test]
