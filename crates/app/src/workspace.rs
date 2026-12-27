@@ -105,6 +105,8 @@ pub struct Tab {
     server: Option<ServerKey>,
     /// The file on disk as we last read or wrote it.
     pub(crate) disk: Option<Stamp>,
+    /// The one that its text was last read from. Your own saves don't change this.
+    read: Option<Stamp>,
     /// Its place among the tabs of the last session.
     order: Option<usize>,
     /// Where a save is being written right now.
@@ -713,6 +715,7 @@ impl Workspace {
             problems: vec![],
             server: None,
             disk,
+            read: disk,
             order: None,
             saving: None,
             close_when_saved: false,
@@ -745,7 +748,7 @@ impl Workspace {
     /// Updates a file with no unsaved changes to what's now on disk.
     pub(crate) fn show_new_contents(&mut self, index: usize, text: &str, disk: Stamp) {
         let tab = &mut self.tabs[index];
-        tab.disk = Some(disk);
+        (tab.disk, tab.read) = (Some(disk), Some(disk));
         tab.document.edit(smallest_edit(&tab.text(), text).into_iter().collect());
         let state = tab.document.begin_save();
         tab.document.mark_saved(state);
@@ -842,7 +845,8 @@ impl Workspace {
                 };
                 let tab = &self.tabs[index];
                 // Also if it's open here with what was in it before.
-                let changed = tab.disk.is_some_and(|disk| disk.changed_after(asked)) || tab.path.as_deref().and_then(files::stamp) != tab.disk;
+                let changed = tab.read.is_some_and(|read| read.changed_after(asked))
+                    || tab.saving.is_none() && tab.path.as_deref().and_then(files::stamp) != tab.disk;
                 if !changed && edits.iter().all(there) {
                     self.apply(index, edits);
                 } else {
@@ -2601,7 +2605,7 @@ mod tests {
     fn a_rename_never_touches_text_that_changed(cx: &mut TestAppContext) {
         let folder = std::env::temp_dir().join(format!("editor-rename-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let files = ["a.h", "b.h", "c.h", "d.h", "e.h", "f.h"].map(|name| folder.canonicalize().unwrap().join(name));
+        let files = ["a.h", "b.h", "c.h", "d.h", "e.h", "f.h", "g.h"].map(|name| folder.canonicalize().unwrap().join(name));
         std::fs::write(&files[0], "int data;\n").unwrap();
         std::fs::write(&files[1], "int f;\n").unwrap();
         std::fs::write(&files[2], "int ff;\n").unwrap();
@@ -2613,12 +2617,15 @@ mod tests {
         };
         // The last ones change after you asked, and could mean another f now. One is closed, one
         // is opened after that, and one is still open with what was in it before.
-        std::fs::write(&files[5], "int f;\n").unwrap();
-        open(&files[5], cx);
+        for file in &files[5..] { std::fs::write(file, "int f;\n").unwrap(); open(file, cx); }
         std::thread::sleep(Duration::from_millis(5));
         let asked = SystemTime::now();
         std::thread::sleep(Duration::from_millis(5));
         for file in &files[3..5] { std::fs::write(file, "int f;\n").unwrap(); }
+        // Your own save changes nothing.
+        workspace.update_in(cx, |w, window, cx| w.save(w.active, window, cx));
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| assert!(w.tab().path.as_ref() == Some(&files[6]) && w.tab().disk != w.tab().read));
         open(&files[4], cx);
         std::fs::write(&files[5], "int  f;\n").unwrap();
         workspace.update_in(cx, |w, window, cx| {
@@ -2629,7 +2636,7 @@ mod tests {
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| {
             let texts: Vec<_> = files.iter().map(|file| w.tabs.iter().find(|tab| tab.path.as_ref() == Some(file)).unwrap().text()).collect();
-            assert_eq!(texts, ["int data;\n", "int g;\n", "int ff;\n", "int f;\n", "int f;\n", "int f;\n"]);
+            assert_eq!(texts, ["int data;\n", "int g;\n", "int ff;\n", "int f;\n", "int f;\n", "int f;\n", "int g;\n"]);
             assert!(w.message().contains(".h changed meanwhile"), "{}", w.message());
         });
         let windows = Document::new("ab\r\ncd");
@@ -2646,7 +2653,7 @@ mod tests {
             workspace.update_in(cx, |w, window, cx| {
                 w.tab_mut().document = Document::new(text);
                 w.tab_mut().path = Some(files[0].with_extension(if name == "cafe\u{301}" { "PY" } else { "py" }));
-                w.tab_mut().disk = None;
+                (w.tab_mut().disk, w.tab_mut().read) = (None, None);
                 let edits = lsp::text_edits(&json!([part(0, second - 3), part(second, end)]));
                 w.opened(w.active, Then::Apply(edits, name.into(), SystemTime::now()), cx);
                 assert_eq!(w.text(), after.unwrap_or(text), "{name:?}");
