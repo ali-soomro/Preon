@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
-        Arc, LazyLock,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{RecvTimeoutError, sync_channel},
     },
@@ -67,7 +67,22 @@ pub struct Tools {
 
 /// A running test run. Dropping it stops everything it started.
 pub struct Run {
-    stop: Arc<AtomicBool>,
+    state: Arc<State>,
+}
+
+/// What a run and its thread both know.
+#[derive(Default)]
+struct State {
+    stop: AtomicBool,
+    now: Mutex<Now>,
+}
+
+/// What has to be cleaned up, also if the editor quits and the thread doesn't get to it.
+#[derive(Default)]
+struct Now {
+    /// The process group that's running.
+    group: Option<i32>,
+    scratch: Option<PathBuf>,
 }
 
 impl Run {
@@ -78,8 +93,8 @@ impl Run {
         tools: impl FnOnce(&Path) -> Tools + Send + 'static,
         on_event: impl Fn(Event) + Send + 'static,
     ) -> Run {
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopping = stop.clone();
+        let state = Arc::new(State::default());
+        let shared = state.clone();
         thread::spawn(move || {
             // Looking for files can be slow, so that's done here too.
             let file = test_file(&file);
@@ -87,7 +102,7 @@ impl Run {
             let other = tested_file(&file).filter(|other| tools.both && has_tests(other));
             let texts = [Some(file.clone()), other.clone()].into_iter().flatten();
             let texts = texts.map(|file| (fs::read_to_string(&file).unwrap_or_default(), file)).collect();
-            let job = Job { tools, file, other, texts, stop: stopping, send: Box::new(on_event) };
+            let job = Job { tools, file, other, texts, state: shared, send: Box::new(on_event) };
             (job.send)(Event::File(job.file.clone()));
             let note = match job.run() {
                 _ if job.stopped() => "Stopped".to_string(),
@@ -96,17 +111,25 @@ impl Run {
             };
             (job.send)(Event::Finished(note));
         });
-        Run { stop }
+        Run { state }
     }
 
     pub fn stop(&self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.state.stop.store(true, Ordering::Relaxed);
     }
 }
 
 impl Drop for Run {
     fn drop(&mut self) {
         self.stop();
+        // Right away, because the thread that would do it ends when the editor quits.
+        let mut now = self.state.now.lock().unwrap();
+        if let Some(group) = now.group {
+            kill_group(group);
+        }
+        if let Some(scratch) = now.scratch.take() {
+            let _ = fs::remove_dir_all(scratch);
+        }
     }
 }
 
@@ -147,6 +170,66 @@ struct CTests {
     unusable: Vec<String>,
 }
 
+/// The rest of a raw string, such as R"(a)", from after its first quote.
+fn skip_raw(chars: &mut std::iter::Peekable<std::str::Chars>) {
+    let mark: String = std::iter::from_fn(|| chars.next_if(|c| *c != '(')).collect();
+    let (end, mut seen) = (format!("){mark}\""), String::new());
+    for c in chars.by_ref() {
+        seen.push(c);
+        if seen.ends_with(&end) {
+            break;
+        }
+    }
+}
+
+/// Skips the ends of lines that go on in the next one, because of a backslash. C++ takes those out
+/// before anything else, even in the middle of an escape such as \n. Returns how many.
+fn skip_joints(chars: &mut std::iter::Peekable<std::str::Chars>) -> usize {
+    let mut lines = 0;
+    while chars.peek() == Some(&'\\') {
+        let mut ahead = chars.clone();
+        ahead.next();
+        while ahead.next_if(|c| matches!(c, ' ' | '\t' | '\r')).is_some() {}
+        if ahead.next() != Some('\n') {
+            break;
+        }
+        (*chars, lines) = (ahead, lines + 1);
+    }
+    lines
+}
+
+/// What's left of something in these quotes, but not further than the line. Returns how many lines
+/// it went on for.
+fn skip_quotes(chars: &mut std::iter::Peekable<std::str::Chars>, quote: char) -> usize {
+    let mut lines = skip_joints(chars);
+    while let Some(next) = chars.next_if(|next| *next != '\n') && next != quote {
+        lines += skip_joints(chars);
+        if next == '\\' {
+            // Also a quote.
+            chars.next_if(|next| *next != '\n');
+            lines += skip_joints(chars);
+        }
+    }
+    lines
+}
+
+/// The rest of a // comment, which goes on in the next line after a backslash. Returns how many
+/// lines it went on for.
+fn skip_line(chars: &mut std::iter::Peekable<std::str::Chars>) -> usize {
+    let (mut joined, mut lines) = (false, 0);
+    while let Some(c) = chars.next_if(|c| *c != '\n' || joined) {
+        joined = joins_next(joined, c);
+        lines += usize::from(c == '\n');
+    }
+    lines
+}
+
+/// Whether the next line belongs to this one after another character. That's so after a
+/// backslash, and spaces after that don't matter.
+fn joins_next(joined: bool, c: char) -> bool {
+    c == '\\' || joined && matches!(c, ' ' | '\t' | '\r')
+}
+
 /// Finds test functions in C or C++ by following its braces.
 fn c_tests(text: &str) -> CTests {
     let (mut tests, mut head) = (CTests::default(), String::new());
@@ -155,12 +238,25 @@ fn c_tests(text: &str) -> CTests {
     // How deep the test that's being read is, and where its brace is.
     let mut test: Option<(usize, usize)> = None;
     let mut chars = text.chars().peekable();
-    let mut line_start = true;
+    let (mut line_start, mut previous) = (true, ' ');
+    // Whether the word that's being read is a number.
+    let mut number: Option<bool> = None;
+    // For each open #if: whether this part of it may be compiled, and whether an earlier part
+    // or this one surely is. Only 0 and 1 are understood.
+    let mut ifs: Vec<(bool, bool)> = vec![];
     while let Some(c) = chars.next() {
         let first = line_start;
         line_start = c == '\n' || (line_start && c.is_whitespace());
+        let before = std::mem::replace(&mut previous, c);
+        // An apostrophe can also separate digits: 1'000.
+        if c == '\'' && number == Some(true) && chars.peek().is_some_and(char::is_ascii_alphanumeric) {
+            continue;
+        }
+        let in_word = c.is_ascii_alphanumeric() || c == '_';
+        number = in_word.then(|| number.unwrap_or(c.is_ascii_digit()));
+        let skipped = ifs.iter().any(|(on, _)| !on);
         match c {
-            '/' if chars.peek() == Some(&'/') => while chars.next_if(|c| *c != '\n').is_some() {},
+            '/' if chars.peek() == Some(&'/') => drop(skip_line(&mut chars)),
             '/' if chars.peek() == Some(&'*') => {
                 chars.next();
                 let mut last = ' ';
@@ -171,34 +267,73 @@ fn c_tests(text: &str) -> CTests {
                     last = c;
                 }
                 head.push(' ');
+                // A # can follow it.
+                line_start = first;
+            }
+            '"' if before == 'R' => skip_raw(&mut chars),
+            // Not compiled. But something in quotes still can't start a comment, and can be
+            // left open, as in "don't".
+            _ if skipped && !(c == '#' && first) => {
+                if matches!(c, '"' | '\'') {
+                    let _ = skip_quotes(&mut chars, c);
+                }
             }
             // Preprocessor lines, including those continued with a backslash.
             '#' if first => {
-                let mut last = ' ';
-                while let Some(c) = chars.next_if(|c| *c != '\n' || last == '\\') {
-                    last = c;
-                }
-            }
-            '"' if head.ends_with('R') => {
-                let mark: String = std::iter::from_fn(|| chars.next_if(|c| *c != '(')).collect();
-                let (end, mut seen) = (format!("){mark}\""), String::new());
-                for c in chars.by_ref() {
-                    seen.push(c);
-                    if seen.ends_with(&end) {
+                let (mut last, mut text, mut joined) = (' ', String::new(), false);
+                let mut number: Option<bool> = None;
+                while let Some(c) = chars.next_if(|c| *c != '\n' || joined) {
+                    joined = joins_next(joined, c);
+                    if c == '\n' {
+                        text.truncate(text.trim_end().trim_end_matches('\\').len());
+                        (last, _) = (' ', text.push(' '));
+                        continue;
+                    }
+                    if c == '/' && last == '/' {
+                        text.pop();
+                        let _ = skip_line(&mut chars);
                         break;
                     }
-                }
-            }
-            // An apostrophe can also separate digits: 1'000.
-            '\'' if head.ends_with(|c: char| c.is_ascii_hexdigit()) => {}
-            '"' | '\'' => {
-                while let Some(next) = chars.next() {
-                    match next {
-                        '\\' => drop(chars.next()),
-                        next if next == c => break,
+                    if c == '*' && last == '/' {
+                        // A comment, which can go on in the next lines.
+                        text.pop();
+                        last = ' ';
+                        while let Some(c) = chars.next() && !(last == '*' && c == '/') {
+                            last = c;
+                        }
+                        (last, _) = (' ', text.push(' '));
+                        continue;
+                    }
+                    let separator = c == '\'' && number == Some(true);
+                    let in_word = separator || c.is_ascii_alphanumeric() || c == '_';
+                    number = in_word.then(|| number.unwrap_or(c.is_ascii_digit()));
+                    match c {
+                        '"' if last == 'R' => skip_raw(&mut chars),
+                        '"' | '\'' if !separator => drop(skip_quotes(&mut chars, c)),
                         _ => {}
                     }
+                    last = c;
+                    text.push(c);
                 }
+                let (word, condition) = text.trim().split_at(text.trim().find(|c: char| !c.is_alphabetic()).unwrap_or(text.trim().len()));
+                let part = |done: bool| match condition.trim().trim_matches(['(', ')']).trim() {
+                    "0" | "false" if word.ends_with("if") => (false, done),
+                    "1" | "true" if word.ends_with("if") => (!done, true),
+                    _ => (!done, done),
+                };
+                match word {
+                    "if" | "ifdef" | "ifndef" => ifs.push(part(false)),
+                    "endif" => drop(ifs.pop()),
+                    _ if word.starts_with("el") => {
+                        if let Some(last) = ifs.last_mut() {
+                            *last = part(last.1);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            '"' | '\'' => {
+                let _ = skip_quotes(&mut chars, c);
                 head.push('"');
             }
             '{' => {
@@ -312,7 +447,7 @@ fn statement_end(text: &str, line: usize) -> usize {
         match c {
             _ if separator => {}
             '\n' => at += 1,
-            '/' if chars.peek() == Some(&'/') => while chars.next_if(|c| *c != '\n').is_some() {},
+            '/' if chars.peek() == Some(&'/') => at += skip_line(&mut chars),
             '/' if chars.peek() == Some(&'*') => {
                 let mut last = ' ';
                 for c in chars.by_ref().skip(1) {
@@ -323,15 +458,7 @@ fn statement_end(text: &str, line: usize) -> usize {
                     last = c;
                 }
             }
-            '"' | '\'' => {
-                while let Some(next) = chars.next_if(|next| *next != '\n') {
-                    match next {
-                        '\\' => drop(chars.next()),
-                        next if next == c => break,
-                        _ => {}
-                    }
-                }
-            }
+            '"' | '\'' => at += skip_quotes(&mut chars, c),
             '(' | '[' | '{' => depth += 1,
             ')' | ']' | '}' => depth -= 1,
             _ => {}
@@ -401,7 +528,7 @@ struct Job {
     /// What was in both when the run started. You may go on editing meanwhile.
     texts: Vec<(String, PathBuf)>,
     tools: Tools,
-    stop: Arc<AtomicBool>,
+    state: Arc<State>,
     send: Box<dyn Fn(Event) + Send>,
 }
 
@@ -419,13 +546,22 @@ enum Ended {
     Stopped,
 }
 
+/// What a test exits with once it has run to its end, because exit(0) in an answer mustn't count.
+const FINISHED: i32 = 87;
 const MAX_OUTPUT: usize = 100_000;
 /// Longer lines are split. Results are always much shorter than this.
 const MAX_LINE: usize = 4 << 20;
 
 impl Job {
+    fn scratch(&self) -> io::Result<Scratch> {
+        let mut now = self.state.now.lock().unwrap();
+        let scratch = Scratch::new()?;
+        now.scratch = Some(scratch.0.clone());
+        Ok(scratch)
+    }
+
     fn stopped(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
+        self.state.stop.load(Ordering::Relaxed)
     }
 
     fn text(&self, file: &Path) -> &str {
@@ -481,7 +617,16 @@ impl Job {
     /// Runs a process, passing on each line. `limit` is the longest it may go without a
     /// line for which `on_line` returns true.
     fn watch(&self, command: &mut Command, limit: Option<Duration>, mut on_line: impl FnMut(String, Pipe) -> bool) -> io::Result<Ended> {
-        let mut child = Group(command.spawn()?);
+        let mut child = {
+            // Locked meanwhile, so the run can't be dropped without knowing about this one.
+            let mut now = self.state.now.lock().unwrap();
+            if self.stopped() {
+                return Ok(Ended::Stopped);
+            }
+            let child = command.spawn()?;
+            now.group = Some(child.id() as i32);
+            Group(child, self.state.clone())
+        };
         // A small queue makes a program that prints endlessly wait, instead of filling memory.
         let (send, lines) = sync_channel(256);
         let pipes: [(Box<dyn Read + Send>, Pipe); 2] =
@@ -532,7 +677,7 @@ impl Job {
     }
 
     fn python_tests(&self, python: &Path) -> io::Result<String> {
-        let (scratch, marker) = (Scratch::new()?, marker());
+        let (scratch, marker) = (self.scratch()?, marker());
         let script = scratch.0.join("run_tests.py");
         fs::write(&script, include_str!("run_tests.py"))?;
         let (mut running, mut loose, mut count, mut finished) = (None::<(String, Option<Origin>)>, String::new(), 0, false);
@@ -654,7 +799,8 @@ impl Job {
         if let Some(problem) = problem {
             return Ok(Some((TestResult { millis, ..self.result(name, &problem, output) }, None)));
         }
-        if status.success() {
+        // Only tests have an origin. A program is fine if it says so itself.
+        if status.code() == Some(if origin.is_some() { FINISHED } else { 0 }) {
             let output = output.trim_end().to_string();
             return Ok(Some((TestResult { name, status: Status::Passed, millis, message: String::new(), sides: None, place: None, code: String::new(), output }, None)));
         }
@@ -662,7 +808,10 @@ impl Job {
         // matter for tests that are too long to show completely.
         let needed = errors.contains("ERROR: AddressSanitizer: ") || origin.is_some_and(|(_, (first, last))| last - first >= MOST);
         let calls = if needed { self.calls(&errors, &program) } else { vec![] };
-        let (message, place) = self.explain(&errors, &calls).or_else(|| self.explain(&output, &calls)).unwrap_or_else(|| (describe(status), None));
+        let (message, place) = self.explain(&errors, &calls).or_else(|| self.explain(&output, &calls)).unwrap_or_else(|| {
+            let early = origin.is_some() && status.success();
+            (if early { "It stopped before the test had finished. Does something call exit()?".into() } else { describe(status) }, None)
+        });
         let at = origin.and_then(|(file, (first, last))| {
             let place = mentions(file)?;
             let mut lines = calls.iter().filter_map(|line| place.captures(line)?[2].parse().ok());
@@ -757,7 +906,7 @@ impl Job {
     }
 
     fn compiled(&self, compiler: &Path, extension: &str, tests: bool) -> io::Result<String> {
-        let (scratch, marker) = (Scratch::new()?, marker());
+        let (scratch, marker) = (self.scratch()?, marker());
         let (source, program) = (scratch.0.join(format!("run.{extension}")), scratch.0.join("run"));
         fs::write(scratch.0.join("assert.h"), include_str!("cpp/assert.h"))?;
         let path = self.file.to_string_lossy();
@@ -868,16 +1017,16 @@ fn wrapped(path: &str, tests: &[String], cpp: bool) -> String {
         return format!("#include \"{path}\"\n");
     }
     let calls: String =
-        tests.iter().map(|name| format!("    if (!strcmp(argv[1], \"{name}\")) {{ {name}(); return 0; }}\n")).collect();
+        tests.iter().map(|name| format!("    if (!strcmp(argv[1], \"{name}\")) {{ {name}(); return {FINISHED}; }}\n")).collect();
     let main = format!("int main(int argc, char** argv) {{\n    if (argc < 2) return 2;\n{calls}    return 2;\n}}\n");
     if !cpp {
-        return format!("#define main editor_test_your_main\n#include \"{path}\"\n#undef main\n#include <string.h>\n{main}");
+        return format!("#define main editor_test_your_main\n#include \"{path}\"\n#undef main\n#undef int\n#include <string.h>\n{main}");
     }
     // Uncaught exceptions would otherwise only say "abort".
     let main = main.replace("int main(", "static int editor_test_run(");
     format!(
         "#include <exception>\n#include <cstring>\n#include <assert.h>\n\
-         #define main editor_test_your_main\n#include \"{path}\"\n#undef main\n{main}\
+         #define main editor_test_your_main\n#include \"{path}\"\n#undef main\n#undef int\n{main}\
          int main(int argc, char** argv) {{\n\
          #if __cplusplus >= 202002L\n    try {{ return editor_test_run(argc, argv); }}\n\
          \x20   catch (const std::exception& error) {{ editor_test::begin(); editor_test::report(std::string(\"Uncaught exception: \") + error.what(), nullptr, 0); }}\n\
@@ -957,18 +1106,25 @@ fn read_lines(mut pipe: impl Read, mut send: impl FnMut(String) -> bool) {
 }
 
 /// A process and everything it started. All of it is stopped when this is dropped.
-struct Group(Child);
+struct Group(Child, Arc<State>);
 
 impl Drop for Group {
     fn drop(&mut self) {
-        unsafe extern "C" {
-            fn kill(pid: i32, signal: i32) -> i32;
-        }
-        // SAFETY: a plain system call. The child hasn't been replaced by another process,
-        // because its group exists until everything in it is gone or this has waited for it.
-        unsafe { kill(-(self.0.id() as i32), 9) };
+        // Locked, so nothing else can stop a group with this number once it's gone.
+        let mut now = self.1.now.lock().unwrap();
+        kill_group(self.0.id() as i32);
         let _ = self.0.wait();
+        now.group = None;
     }
+}
+
+fn kill_group(group: i32) {
+    unsafe extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+    // SAFETY: a plain system call. The number still belongs to the same group, because that
+    // exists until everything in it is gone or its first process has been waited for.
+    unsafe { kill(-group, 9) };
 }
 
 #[cfg(test)]
@@ -1018,7 +1174,17 @@ mod tests {
         assert_eq!(code_of(cpp, found.bodies[1], Some(5)), "f({1});");
         let text = "a(1); // one; {\nassert(\n  f(\"};\", 1'000) /* ;\n ; */ == g({1, 2})\n); // two\nfor (int i = 0; i < 3; i++) {\n  h(';');\n}\n";
         assert_eq!([1, 2, 6, 7].map(|line| statement_end(text, line)), [1, 5, 6, 7]);
+        assert_eq!(statement_end("int a = 1 / b // C:\\\n  // on\n  + 2;\n", 1), 3);
+        assert_eq!(statement_end("int a = 1 / b // C:\\ \r\n  // on\r\n  + f(\"x\\\n y\");\r\n", 1), 4);
         assert_eq!(statement_end("vector<int> v = {\n  1,\n  2};\nf(v);\n", 1), 3);
+        let off = "#if 0\nvoid test_old() { it's }\n#if X\n#endif\nvoid test_old2() {}\n#else\nvoid test_new() {}\n#endif\n#if 1\nvoid test_on() {}\n#endif\n#  if 0 // later\nvoid test_off() {}\n#endif\nvoid test_after() {}\n";
+        assert_eq!(c_tests(off).names, ["test_new", "test_on", "test_after"]);
+        let parts = "#if 0\nvoid test_a() {}\n#elif 0\nvoid test_b() {}\n#elif X\nvoid test_c() {}\n#else\nvoid test_d() {}\n#endif\n#if (1)\nvoid test_e() {}\n#elif X\nvoid test_f() {}\n#else\nvoid test_g() {}\n#endif\n#ifdef X\n#if 0\n#else\nvoid test_h() {}\n#endif\n#else\nvoid test_i() {}\n#endif\n#else\n#endif\n#if 10\nvoid test_j() {}\n#endif\n";
+        let comments = "#if 0 /* x */ || 1\nvoid test_a() {}\n#endif\n#if /* 1 */ 0 // 1\nvoid test_b() {}\n#endif /* over\nvoid test_c() {}\ntwo lines */\n#define ALL \"/*\"\nvoid test_d() {}\n#if \\\n 0\nvoid test_e() {}\n#endif\n";
+        assert_eq!(c_tests(comments).names, ["test_a", "test_d"]);
+        let skipped = "#if 0\n/*\n#if 0\n*/\n// #if 0 /*\ndon't /* \n\"/*\" '\\'' '\"' /* \" */\n#endif\nvoid test_a() {}\n/*\n*/ #if 0\nvoid test_b() {}\n/* */ #else\nvoid test_c() {}\n#endif\n// a \\\r\n#if 0\nvoid test_d() {}\n#define A \"/*\" // b /* c\nvoid test_e() {}\n#if 0\nauto a = R\"(\n/*\n#endif\n)\";\n#endif\nvoid test_f() {}\n// \\ \t\n#if 0\n#if 1 \\  \n - 1 \\ \r\n\nvoid test_g() {}\n#endif\n#if \\ \n0\nvoid test_h() {}\n#endif\n#if 0\nint a = 0xf'f00; /* b\n#if 0\n*/\n#endif\nvoid test_i() {}\n#define A R\"({\"a\":\"b/*\"})\"\n#define B '\"' // /*\n#define C 1'0 /* '\n*/\nvoid test_j() {}\nconst char* s = \"a\\\\\nn /* \\\\ \r\n\" /* \"; // \";\nvoid test_k() {}\n";
+        assert_eq!(c_tests(skipped).names, ["test_a", "test_c", "test_d", "test_e", "test_f", "test_g", "test_i", "test_j", "test_k"]);
+        assert_eq!(c_tests(parts).names, ["test_c", "test_d", "test_e", "test_h", "test_i", "test_j"]);
         let long: String = (1..=50).map(|i| format!("    x({i})\n")).collect();
         let shown = |at| code_of(&long, (1, 50), at);
         assert!(shown(Some(40)).starts_with("…\nx(27)\n") && shown(Some(40)).ends_with("x(40)"), "{}", shown(Some(40)));

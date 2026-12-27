@@ -303,6 +303,12 @@ impl Workspace {
         })
         .detach();
 
+        // Whatever is still running for you ends with the editor.
+        cx.on_app_quit(|this, _| {
+            this.end_tests();
+            async {}
+        })
+        .detach();
         cx.observe_window_activation(window, |this, window, _| {
             if window.is_window_active() {
                 this.window_activated();

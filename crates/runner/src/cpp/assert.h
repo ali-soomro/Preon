@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -34,12 +35,21 @@ template <class T> std::string show(const T& value) {
         return "nullptr";
     } else if constexpr (std::is_same_v<T, char>) {
         return std::string("'") + value + "'";
-    } else if constexpr (std::is_pointer_v<std::decay_t<T>> && std::is_convertible_v<T, std::string_view>) {
-        const char* text = value;
-        return text ? '"' + std::string(text) + '"' : "nullptr";
-    } else if constexpr (std::is_convertible_v<T, std::string_view>) {
+    } else if constexpr (std::is_floating_point_v<T>) {
+        // As few digits as it takes to tell it apart from every other number.
+        char text[64];
+        for (int digits = 6;; digits++) {
+            std::snprintf(text, sizeof text, "%.*Lg", digits, static_cast<long double>(value));
+            if (digits >= std::numeric_limits<T>::max_digits10 || static_cast<T>(std::strtold(text, nullptr)) == value) return text;
+        }
+    } else if constexpr (std::is_array_v<T> && std::is_convertible_v<T, std::string_view>) {
+        // It may not end with a zero.
+        std::string_view text(value, std::extent_v<T>);
+        return '"' + std::string(text.substr(0, text.find('\0'))) + '"';
+    } else if constexpr (std::is_convertible_v<T, std::string_view> && !std::is_pointer_v<T>) {
         return '"' + std::string(std::string_view(value)) + '"';
     } else if constexpr (std::is_pointer_v<T>) {
+        // Also for text: nobody knows where it ends, or whether it's still there.
         if (!value) return "nullptr";
         std::ostringstream out;
         out << (const void*)value;
@@ -72,54 +82,83 @@ inline const void* right = nullptr;
 inline std::string (*show_left)(const void*) = nullptr;
 inline std::string (*show_right)(const void*) = nullptr;
 
-template <class T> std::string show_at(const void* value) { return show(*static_cast<const T*>(value)); }
+template <class T> inline constexpr bool is_text = std::is_convertible_v<T, std::string_view> && !std::is_pointer_v<std::decay_t<T>> && !std::is_null_pointer_v<T>;
+
+/// Shows one side, knowing what it was compared with.
+template <class T, class Other> std::string show_at(const void* at) {
+    const T& value = *static_cast<const T*>(at);
+    if constexpr (std::is_pointer_v<T> && std::is_convertible_v<T, std::string_view> && is_text<Other>) {
+        // The comparison has just read it as text, so that's safe.
+        return show(std::string_view(value));
+    } else if constexpr (std::is_same_v<std::remove_cv_t<T>, float> && !std::is_same_v<std::remove_cv_t<Other>, float>) {
+        // 0.1f and 0.1 are different numbers.
+        return show(static_cast<double>(value));
+    } else {
+        return show(value);
+    }
+}
 template <class T> const void* place(const T& value) {
     return const_cast<const void*>(static_cast<const volatile void*>(std::addressof(value)));
 }
 
 inline constexpr std::nullptr_t null = nullptr;
 
+// What to say if it fails, from assert(condition, "text").
+inline std::string note;
+
+template <class T> inline constexpr bool is_number = std::is_arithmetic_v<std::remove_cvref_t<T>> || std::is_enum_v<std::remove_cvref_t<T>>;
+
 template <class L> struct Left {
     const L& value;
 
-    template <class R> bool keep(bool ok, const R& other) const {
+    template <class R> constexpr bool keep(bool ok, const R& other) const {
         if constexpr (!std::is_function_v<L> && !std::is_function_v<R>) {
-            if (!ok) { left = place(value); right = place(other); show_left = show_at<L>; show_right = show_at<R>; }
+            if (!ok && !std::is_constant_evaluated()) { left = place(value); right = place(other); show_left = show_at<L, R>; show_right = show_at<R, L>; }
         }
         return ok;
     }
     // The && at the end makes these a better match than comparisons that accept anything,
     // such as those of std::optional.
     // `pointer == NULL` and `pointer == 0` are only allowed with the literal itself.
+    // A number is taken by `const R&`, because a bit-field can't be passed in another way.
 #define EDITOR_TEST_COMPARE(op) \
-    template <class R> bool operator op(R&& other) && { \
+    EDITOR_TEST_BOTH(op, const R&, is_number<R>) \
+    EDITOR_TEST_BOTH(op, R&&, !is_number<R>)
+#define EDITOR_TEST_BOTH(op, Other, when) \
+    template <class R> requires(when) constexpr bool operator op(Other other) && { \
         if constexpr (std::is_pointer_v<L> && std::is_integral_v<std::remove_cvref_t<R>>) return keep(value op static_cast<L>(nullptr), null); \
         else EDITOR_TEST_PLAIN(op) \
     }
     // The result of <=> can only be compared with the literal 0.
 #define EDITOR_TEST_PLAIN(op) \
         if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<R>>) return keep(value op 0, other); \
+        else if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<L>>) return keep(0 op other, other); \
         else return keep(static_cast<bool>(value op other), other);
     EDITOR_TEST_COMPARE(==)
     EDITOR_TEST_COMPARE(!=)
-#undef EDITOR_TEST_COMPARE
-#define EDITOR_TEST_COMPARE(op) \
-    template <class R> bool operator op(R&& other) && { EDITOR_TEST_PLAIN(op) }
+#undef EDITOR_TEST_BOTH
+#define EDITOR_TEST_BOTH(op, Other, when) \
+    template <class R> requires(when) constexpr bool operator op(Other other) && { EDITOR_TEST_PLAIN(op) }
     EDITOR_TEST_COMPARE(<)
     EDITOR_TEST_COMPARE(>)
     EDITOR_TEST_COMPARE(<=)
     EDITOR_TEST_COMPARE(>=)
 #undef EDITOR_TEST_COMPARE
+#undef EDITOR_TEST_BOTH
 #undef EDITOR_TEST_PLAIN
     // These bind less tightly than a comparison, so they see this instead of the value.
-    template <class R> decltype(auto) operator&(R&& other) && { return value & std::forward<R>(other); }
-    template <class R> decltype(auto) operator|(R&& other) && { return value | std::forward<R>(other); }
-    template <class R> decltype(auto) operator^(R&& other) && { return value ^ std::forward<R>(other); }
-    explicit operator bool() const { return static_cast<bool>(value); }
+#define EDITOR_TEST_BITS(op) \
+    template <class R> requires(is_number<R>) constexpr decltype(auto) operator op(const R& other) && { return value op other; } \
+    template <class R> requires(!is_number<R>) constexpr decltype(auto) operator op(R&& other) && { return value op std::forward<R>(other); }
+    EDITOR_TEST_BITS(&)
+    EDITOR_TEST_BITS(|)
+    EDITOR_TEST_BITS(^)
+#undef EDITOR_TEST_BITS
+    constexpr explicit operator bool() const { return static_cast<bool>(value); }
 };
 
 struct Start {
-    template <class L> Left<L> operator<=(const L& value) const { return {value}; }
+    template <class L> constexpr Left<L> operator<=(const L& value) const { return {value}; }
 };
 
 inline std::string json(std::string_view text) {
@@ -145,17 +184,32 @@ inline void report(std::string_view message, const char* file, int line) {
 }
 
 [[noreturn]] inline void fail(const char* expression, const char* file, int line) {
-    report(std::string("assert(") + expression + ") is false", file, line);
+    report(note.empty() ? std::string("assert(") + expression + ") is false" : note, file, line);
     std::_Exit(1);
 }
 
-inline bool begin() { show_left = nullptr; return true; }
+constexpr bool begin() {
+    if (!std::is_constant_evaluated()) { show_left = nullptr; note.clear(); }
+    return true;
+}
+
+// A function, so a comma that isn't inside anything can't make the condition disappear. It takes
+// `const T&` because a bit-field, as in `a ? flags.b : flags.c`, can't be passed in another way.
+template <class T> constexpr bool holds(const T& condition) {
+    if constexpr (requires { static_cast<bool>(condition); }) return static_cast<bool>(condition);
+    else return static_cast<bool>(const_cast<T&>(condition));
+}
+template <class T> constexpr bool holds(const T& condition, std::string_view text) {
+    bool ok = holds(condition);
+    if (!ok && !std::is_constant_evaluated()) note = text;
+    return ok;
+}
 
 }  // namespace editor_test
 #endif
 
 #undef assert
 #define assert(...) \
-    ((::editor_test::begin() && static_cast<bool>(::editor_test::Start{} <= __VA_ARGS__)) \
+    ((::editor_test::begin() && ::editor_test::holds(::editor_test::Start{} <= __VA_ARGS__)) \
          ? (void)0 : ::editor_test::fail(#__VA_ARGS__, __FILE__, __LINE__))
 #endif
