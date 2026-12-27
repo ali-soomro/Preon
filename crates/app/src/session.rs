@@ -150,10 +150,9 @@ impl Store {
         let mut tabs = vec![];
         for tab in value["tabs"].as_array().ok_or_else(|| damaged("the session file is damaged"))? {
             let path = tab["path"].as_str().map(PathBuf::from);
-            let unsaved = match tab["text"].as_str() {
-                None => None,
-                Some(name) if !is_text_file(name) => return Err(damaged("the session file is damaged")),
-                Some(name) => match files::read_config(&self.folder.join(name)) {
+            let unsaved = match tab.get("text") {
+                Some(Value::Null) => None,
+                Some(Value::String(name)) if is_text_file(name) => match files::read_config(&self.folder.join(name)) {
                     Ok(text) => Some(Rope::from_str(&text)),
                     Err(error) => {
                         let what = path.as_ref().map_or("an untitled tab".into(), |path| path.display().to_string());
@@ -164,6 +163,8 @@ impl Store {
                         None
                     }
                 },
+                // Its text may be there, but there's no telling which one it is.
+                _ => return Err(damaged("the session file is damaged")),
             };
             let number = |value: &Value| value.as_u64().unwrap_or(0) as usize;
             let selections = tab["selections"].as_array().into_iter().flatten();
@@ -388,9 +389,12 @@ mod tests {
         assert_eq!(found.tabs.len(), 1);
         assert_eq!(found.tabs[0].unsaved, Some("also".into()));
         assert!(problem.unwrap().contains("untitled"));
-        // A name that leads elsewhere is never followed.
-        fs::write(folder.join("session.json"), r#"{"format":1,"tabs":[{"text":"../../secret"}]}"#).unwrap();
-        assert!(store.read().1.is_some());
+        // A name that leads elsewhere is never followed. And without a proper name, there's no
+        // telling which text belongs there.
+        for tab in [r#"{"text":"../../secret"}"#, r#"{"text":0}"#, r#"{"txt":"text-0.txt"}"#, "5"] {
+            fs::write(folder.join("session.json"), format!(r#"{{"format":1,"tabs":[{tab}]}}"#)).unwrap();
+            assert!(store.read().1.is_some(), "{tab}");
+        }
     }
 
     #[test]
