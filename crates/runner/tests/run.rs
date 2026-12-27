@@ -537,6 +537,7 @@ class Plain(unittest.TestCase):
 #[test]
 fn assert_in_cpp_means_what_it_says() {
     let (results, note) = run(&write("asserts.cpp", r#"#include <cassert>
+#include <compare>
 #include <map>
 #include <string>
 #include <vector>
@@ -556,13 +557,16 @@ void test_float() { assert(0.1f == 0.1); }
 void test_text() { char* a = new char[1]{'a'}; char* b = new char[1]{'b'}; assert(a == b); }
 struct Flags { unsigned a : 1, b : 1; };
 struct Once { explicit operator bool() { return true; } };
-void test_bits() { Flags flags{1, 1}; Once once; bool choose = true; assert(choose ? flags.a : flags.b); assert(choose ? flags.a : flags.b, "bits"); assert(flags.a == 1); assert(choose ? once : once); }
+void test_bits() { Flags flags{1, 1}; Once once; bool choose = true; assert(choose ? flags.a : flags.b); assert(choose ? flags.a : flags.b, "bits"); assert(flags.a == 1); assert(choose ? once : once);
+    assert(flags.a == flags.b); assert(1 == flags.a); assert(0 < flags.a); assert(flags.a & flags.b); enum Kind { x, y } kind = y; volatile int v = 1; assert(y == kind && 1 == v); assert(0 > (1 <=> 2)); assert((1 <=> 2) < 0); }
+void test_bits_differ() { Flags flags{1, 0}; assert(flags.a == flags.b); }
 void test_word() { const char* a = "a"; assert(a == string("b")); }
 "#));
     assert_eq!(note, "", "{results:#?}");
     assert_eq!(outcome(&results, "test_message"), (Status::Failed, "adds".into()));
     assert_eq!(get(&results, "test_message").sides, Some(("0".into(), "3".into())));
     assert_eq!((get(&results, "test_fine").status, get(&results, "test_bits").status), (Status::Passed, Status::Passed));
+    assert_eq!(get(&results, "test_bits_differ").sides, Some(("1".into(), "0".into())));
     assert_eq!(get(&results, "test_doubles").sides, Some(("0.30000000000000004".into(), "0.3".into())));
     let (left, right) = get(&results, "test_float").sides.clone().unwrap();
     assert!(left != right && right == "0.1", "{left} {right}");

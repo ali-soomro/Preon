@@ -182,16 +182,35 @@ fn skip_raw(chars: &mut std::iter::Peekable<std::str::Chars>) {
     }
 }
 
-/// What's left of something in these quotes, but not further than the line.
-fn skip_quotes(chars: &mut std::iter::Peekable<std::str::Chars>, quote: char) {
+/// Skips the ends of lines that go on in the next one, because of a backslash. C++ takes those out
+/// before anything else, even in the middle of an escape such as \n. Returns how many.
+fn skip_joints(chars: &mut std::iter::Peekable<std::str::Chars>) -> usize {
+    let mut lines = 0;
+    while chars.peek() == Some(&'\\') {
+        let mut ahead = chars.clone();
+        ahead.next();
+        while ahead.next_if(|c| matches!(c, ' ' | '\t' | '\r')).is_some() {}
+        if ahead.next() != Some('\n') {
+            break;
+        }
+        (*chars, lines) = (ahead, lines + 1);
+    }
+    lines
+}
+
+/// What's left of something in these quotes, but not further than the line. Returns how many lines
+/// it went on for.
+fn skip_quotes(chars: &mut std::iter::Peekable<std::str::Chars>, quote: char) -> usize {
+    let mut lines = skip_joints(chars);
     while let Some(next) = chars.next_if(|next| *next != '\n') && next != quote {
+        lines += skip_joints(chars);
         if next == '\\' {
-            // Also a quote, or the end of a line that goes on.
-            if chars.next() == Some('\r') {
-                chars.next_if(|next| *next == '\n');
-            }
+            // Also a quote.
+            chars.next_if(|next| *next != '\n');
+            lines += skip_joints(chars);
         }
     }
+    lines
 }
 
 /// The rest of a // comment, which goes on in the next line after a backslash. Returns how many
@@ -256,7 +275,7 @@ fn c_tests(text: &str) -> CTests {
             // left open, as in "don't".
             _ if skipped && !(c == '#' && first) => {
                 if matches!(c, '"' | '\'') {
-                    skip_quotes(&mut chars, c);
+                    let _ = skip_quotes(&mut chars, c);
                 }
             }
             // Preprocessor lines, including those continued with a backslash.
@@ -290,7 +309,7 @@ fn c_tests(text: &str) -> CTests {
                     number = in_word.then(|| number.unwrap_or(c.is_ascii_digit()));
                     match c {
                         '"' if last == 'R' => skip_raw(&mut chars),
-                        '"' | '\'' if !separator => skip_quotes(&mut chars, c),
+                        '"' | '\'' if !separator => drop(skip_quotes(&mut chars, c)),
                         _ => {}
                     }
                     last = c;
@@ -314,13 +333,7 @@ fn c_tests(text: &str) -> CTests {
                 }
             }
             '"' | '\'' => {
-                while let Some(next) = chars.next() {
-                    match next {
-                        '\\' => drop(chars.next()),
-                        next if next == c => break,
-                        _ => {}
-                    }
-                }
+                let _ = skip_quotes(&mut chars, c);
                 head.push('"');
             }
             '{' => {
@@ -445,15 +458,7 @@ fn statement_end(text: &str, line: usize) -> usize {
                     last = c;
                 }
             }
-            '"' | '\'' => {
-                while let Some(next) = chars.next_if(|next| *next != '\n') {
-                    match next {
-                        '\\' => at += usize::from(chars.next() == Some('\n')),
-                        next if next == c => break,
-                        _ => {}
-                    }
-                }
-            }
+            '"' | '\'' => at += skip_quotes(&mut chars, c),
             '(' | '[' | '{' => depth += 1,
             ')' | ']' | '}' => depth -= 1,
             _ => {}
@@ -1177,8 +1182,8 @@ mod tests {
         let parts = "#if 0\nvoid test_a() {}\n#elif 0\nvoid test_b() {}\n#elif X\nvoid test_c() {}\n#else\nvoid test_d() {}\n#endif\n#if (1)\nvoid test_e() {}\n#elif X\nvoid test_f() {}\n#else\nvoid test_g() {}\n#endif\n#ifdef X\n#if 0\n#else\nvoid test_h() {}\n#endif\n#else\nvoid test_i() {}\n#endif\n#else\n#endif\n#if 10\nvoid test_j() {}\n#endif\n";
         let comments = "#if 0 /* x */ || 1\nvoid test_a() {}\n#endif\n#if /* 1 */ 0 // 1\nvoid test_b() {}\n#endif /* over\nvoid test_c() {}\ntwo lines */\n#define ALL \"/*\"\nvoid test_d() {}\n#if \\\n 0\nvoid test_e() {}\n#endif\n";
         assert_eq!(c_tests(comments).names, ["test_a", "test_d"]);
-        let skipped = "#if 0\n/*\n#if 0\n*/\n// #if 0 /*\ndon't /* \n\"/*\" '\\'' '\"' /* \" */\n#endif\nvoid test_a() {}\n/*\n*/ #if 0\nvoid test_b() {}\n/* */ #else\nvoid test_c() {}\n#endif\n// a \\\r\n#if 0\nvoid test_d() {}\n#define A \"/*\" // b /* c\nvoid test_e() {}\n#if 0\nauto a = R\"(\n/*\n#endif\n)\";\n#endif\nvoid test_f() {}\n// \\ \t\n#if 0\n#if 1 \\  \n - 1 \\ \r\n\nvoid test_g() {}\n#endif\n#if \\ \n0\nvoid test_h() {}\n#endif\n#if 0\nint a = 0xf'f00; /* b\n#if 0\n*/\n#endif\nvoid test_i() {}\n#define A R\"({\"a\":\"b/*\"})\"\n#define B '\"' // /*\n#define C 1'0 /* '\n*/\nvoid test_j() {}\n";
-        assert_eq!(c_tests(skipped).names, ["test_a", "test_c", "test_d", "test_e", "test_f", "test_g", "test_i", "test_j"]);
+        let skipped = "#if 0\n/*\n#if 0\n*/\n// #if 0 /*\ndon't /* \n\"/*\" '\\'' '\"' /* \" */\n#endif\nvoid test_a() {}\n/*\n*/ #if 0\nvoid test_b() {}\n/* */ #else\nvoid test_c() {}\n#endif\n// a \\\r\n#if 0\nvoid test_d() {}\n#define A \"/*\" // b /* c\nvoid test_e() {}\n#if 0\nauto a = R\"(\n/*\n#endif\n)\";\n#endif\nvoid test_f() {}\n// \\ \t\n#if 0\n#if 1 \\  \n - 1 \\ \r\n\nvoid test_g() {}\n#endif\n#if \\ \n0\nvoid test_h() {}\n#endif\n#if 0\nint a = 0xf'f00; /* b\n#if 0\n*/\n#endif\nvoid test_i() {}\n#define A R\"({\"a\":\"b/*\"})\"\n#define B '\"' // /*\n#define C 1'0 /* '\n*/\nvoid test_j() {}\nconst char* s = \"a\\\\\nn /* \\\\ \r\n\" /* \"; // \";\nvoid test_k() {}\n";
+        assert_eq!(c_tests(skipped).names, ["test_a", "test_c", "test_d", "test_e", "test_f", "test_g", "test_i", "test_j", "test_k"]);
         assert_eq!(c_tests(parts).names, ["test_c", "test_d", "test_e", "test_h", "test_i", "test_j"]);
         let long: String = (1..=50).map(|i| format!("    x({i})\n")).collect();
         let shown = |at| code_of(&long, (1, 50), at);

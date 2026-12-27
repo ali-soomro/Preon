@@ -106,6 +106,8 @@ inline constexpr std::nullptr_t null = nullptr;
 // What to say if it fails, from assert(condition, "text").
 inline std::string note;
 
+template <class T> inline constexpr bool is_number = std::is_arithmetic_v<std::remove_cvref_t<T>> || std::is_enum_v<std::remove_cvref_t<T>>;
+
 template <class L> struct Left {
     const L& value;
 
@@ -118,30 +120,40 @@ template <class L> struct Left {
     // The && at the end makes these a better match than comparisons that accept anything,
     // such as those of std::optional.
     // `pointer == NULL` and `pointer == 0` are only allowed with the literal itself.
+    // A number is taken by `const R&`, because a bit-field can't be passed in another way.
 #define EDITOR_TEST_COMPARE(op) \
-    template <class R> constexpr bool operator op(R&& other) && { \
+    EDITOR_TEST_BOTH(op, const R&, is_number<R>) \
+    EDITOR_TEST_BOTH(op, R&&, !is_number<R>)
+#define EDITOR_TEST_BOTH(op, Other, when) \
+    template <class R> requires(when) constexpr bool operator op(Other other) && { \
         if constexpr (std::is_pointer_v<L> && std::is_integral_v<std::remove_cvref_t<R>>) return keep(value op static_cast<L>(nullptr), null); \
         else EDITOR_TEST_PLAIN(op) \
     }
     // The result of <=> can only be compared with the literal 0.
 #define EDITOR_TEST_PLAIN(op) \
         if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<R>>) return keep(value op 0, other); \
+        else if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<L>>) return keep(0 op other, other); \
         else return keep(static_cast<bool>(value op other), other);
     EDITOR_TEST_COMPARE(==)
     EDITOR_TEST_COMPARE(!=)
-#undef EDITOR_TEST_COMPARE
-#define EDITOR_TEST_COMPARE(op) \
-    template <class R> constexpr bool operator op(R&& other) && { EDITOR_TEST_PLAIN(op) }
+#undef EDITOR_TEST_BOTH
+#define EDITOR_TEST_BOTH(op, Other, when) \
+    template <class R> requires(when) constexpr bool operator op(Other other) && { EDITOR_TEST_PLAIN(op) }
     EDITOR_TEST_COMPARE(<)
     EDITOR_TEST_COMPARE(>)
     EDITOR_TEST_COMPARE(<=)
     EDITOR_TEST_COMPARE(>=)
 #undef EDITOR_TEST_COMPARE
+#undef EDITOR_TEST_BOTH
 #undef EDITOR_TEST_PLAIN
     // These bind less tightly than a comparison, so they see this instead of the value.
-    template <class R> constexpr decltype(auto) operator&(R&& other) && { return value & std::forward<R>(other); }
-    template <class R> constexpr decltype(auto) operator|(R&& other) && { return value | std::forward<R>(other); }
-    template <class R> constexpr decltype(auto) operator^(R&& other) && { return value ^ std::forward<R>(other); }
+#define EDITOR_TEST_BITS(op) \
+    template <class R> requires(is_number<R>) constexpr decltype(auto) operator op(const R& other) && { return value op other; } \
+    template <class R> requires(!is_number<R>) constexpr decltype(auto) operator op(R&& other) && { return value op std::forward<R>(other); }
+    EDITOR_TEST_BITS(&)
+    EDITOR_TEST_BITS(|)
+    EDITOR_TEST_BITS(^)
+#undef EDITOR_TEST_BITS
     constexpr explicit operator bool() const { return static_cast<bool>(value); }
 };
 
