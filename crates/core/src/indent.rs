@@ -18,6 +18,8 @@ const MAX_BYTES: usize = 2_000_000;
 const MAX_CURSORS: usize = 100;
 /// More strings inside each other than this aren't followed to the next line.
 const MAX_AROUND: usize = 3;
+/// How many lines a value in a string can have.
+const MAX_VALUE_LINES: usize = 100;
 
 fn leading(line: &str) -> &str {
     &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
@@ -68,7 +70,6 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
     if let Within::Continued(q, values) = *within {
         (quote, has_values, *within) = (Some(q), values, Within::Code);
     }
-    let goes_on = matches!(within, Within::Value(..));
     if let Within::Value(strings, count) = *within {
         around.extend(&strings[..count]);
         *within = Within::Code;
@@ -154,7 +155,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
             (None, '(' | '[' | '{' | ')' | ']' | '}') if !around.is_empty() => {
                 around.last_mut().unwrap().1 += if matches!(c, '(' | '[' | '{') { 1 } else { -1 };
             }
-            (None, '#') if language == Indent::Python && around.is_empty() => {
+            (None, '#') if language == Indent::Python => {
                 found.in_comment = true;
                 break;
             }
@@ -184,10 +185,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
     if let Some(q) = quote.filter(|_| continued) {
         *within = Within::Continued(q, has_values);
     }
-    // Only if it looks like more is to come. Otherwise the string just isn't finished yet, and
-    // the lines below have nothing to do with it.
-    let more = quote.is_none() && *within == Within::Code && around.last().is_some_and(|(_, open)| goes_on || *open > 0 || found.last == Some('{'));
-    if more && around.len() <= MAX_AROUND {
+    if quote.is_none() && *within == Within::Code && (1..=MAX_AROUND).contains(&around.len()) {
         let mut strings = [(' ', 0); MAX_AROUND];
         strings[..around.len()].copy_from_slice(&around);
         *within = Within::Value(strings, around.len());
@@ -229,9 +227,25 @@ impl Document {
         let (mut now, mut found) = (Within::Code, vec![]);
         for line in top..=last {
             found.push(now);
+            let before = now;
             read(&self.line_text(line), language, &mut now);
+            if matches!(now, Within::Value(..)) && !matches!(before, Within::Value(..)) && !self.is_finished(line + 1, now) {
+                now = Within::Code;
+            }
         }
         Some((top, found))
+    }
+
+    /// Whether a value that goes on from this line in a string has an end. If not, the string just
+    /// isn't finished yet, and the lines below have nothing to do with it.
+    fn is_finished(&self, line: usize, mut within: Within) -> bool {
+        for line in line..self.line_count().min(line + MAX_VALUE_LINES) {
+            let read = read(&self.line_text(line), Indent::Python, &mut within);
+            if !matches!(within, Within::Value(..)) {
+                return !read.in_string || within != Within::Code;
+            }
+        }
+        false
     }
 
     /// Whether something typed here is part of a string or a comment, also if that isn't closed
