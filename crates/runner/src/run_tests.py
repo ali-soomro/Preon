@@ -6,7 +6,6 @@ Needs nothing beyond Python itself.
 import ast
 import asyncio
 import contextlib
-import functools
 import inspect
 import io
 import json
@@ -317,24 +316,22 @@ def main():
         run_module(module)
 
 
-def checked(case):
+def call_test_method(case, method):
     """unittest ignores what a method gives back, so it never runs the body of a generator or, in most cases, of an async method."""
-    def test(method):
-        result = case._callMaybeAsync(method)
-        if inspect.isawaitable(result):
-            async def rest():
-                await result
-            # In the same event loop as asyncSetUp. Before Python 3.11, unittest does this itself.
-            case._asyncioRunner.run(rest(), context=case._asyncioTestContext)
-        else:
-            call(lambda: result)
-
-    if isinstance(case, unittest.IsolatedAsyncioTestCase):
-        case._callTestMethod = test
+    if not isinstance(case, unittest.IsolatedAsyncioTestCase):
+        return call(method)
+    result = case._callMaybeAsync(method)
+    if inspect.isawaitable(result):
+        async def rest():
+            await result
+        # In the same event loop as asyncSetUp. Before Python 3.11, unittest does this itself.
+        case._asyncioRunner.run(rest(), context=case._asyncioTestContext)
     else:
-        method = getattr(case, case._testMethodName)
-        setattr(case, case._testMethodName, functools.wraps(method)(lambda: call(method)))
-    return case
+        call(lambda: result)
+
+
+# For the classes, because a test that's sent to another process can't take a function along.
+unittest.TestCase._callTestMethod = unittest.IsolatedAsyncioTestCase._callTestMethod = call_test_method
 
 
 def run_module(module):
@@ -345,7 +342,7 @@ def run_module(module):
         if getattr(thing, "__module__", None) != module.__name__:
             continue
         if inspect.isclass(thing) and issubclass(thing, unittest.TestCase):
-            cases.addTests([checked(case) for case in unittest.defaultTestLoader.loadTestsFromTestCase(thing)])
+            cases.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(thing))
         elif inspect.isclass(thing) and name.startswith("Test") or inspect.isfunction(thing) and name.startswith("test"):
             found.append((name, thing))
     if found and shared("setup_module", module, module):

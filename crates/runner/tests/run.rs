@@ -570,19 +570,23 @@ fn odd_but_ordinary_cpp_files() {
 fn python_tests_with_processes_and_odd_text() {
     let (results, note) = run(&write("helpers_mp.py", r#"
 from concurrent.futures import ProcessPoolExecutor
-import multiprocessing
+import multiprocessing, unittest
 def double(x): return 2 * x
 def test_executor():
     with ProcessPoolExecutor(2) as pool: assert list(pool.map(double, [1, 2])) == [2, 4]
 def test_pool():
     with multiprocessing.get_context("spawn").Pool(2) as pool: assert pool.map(double, [1, 2]) == [2, 4]
+class T(unittest.TestCase):
+    def double(self, x): return 2 * x
+    def test_bound(self):
+        with multiprocessing.get_context("fork").Pool(1) as pool: assert pool.map(self.double, [1, 2]) == [2, 4]
 def test_half(): print("\ud83d")
 def test_message(): raise ValueError("\ud83d")
 def test_last(): assert 1 == 2
 "#));
     let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
     let (passed, failed) = (Status::Passed, Status::Failed);
-    assert_eq!(status, [("test_executor", passed), ("test_pool", passed), ("test_half", passed), ("test_message", failed), ("test_last", failed)], "{results:#?} {note}");
+    assert_eq!(status, [("test_executor", passed), ("test_pool", passed), ("test_half", passed), ("test_message", failed), ("test_last", failed), ("T.test_bound", passed)], "{results:#?} {note}");
     assert_eq!((get(&results, "test_half").output.as_str(), get(&results, "test_last").output.as_str()), ("?", ""));
 }
 
