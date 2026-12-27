@@ -295,7 +295,7 @@ impl Version {
             self.tests.to_string()
         } else if let Some(end) = known_part(text, &self.earlier_tests, self.tests).filter(|_| !text.starts_with(latest)) {
             let own = &text[end..];
-            static TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\\n])*""#).unwrap());
+            static TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"//[^\n]*|/\*[\s\S]*?\*/|R"\([\s\S]*?\)"|'(?:\\.|[^'\\\n])'|"(?:\\.|[^"\\\n])*""#).unwrap());
             static OLD_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\btest\s*::|\bnamespace\s+(?:\w+\s*=\s*)?(?:::\s*)?test\b").unwrap());
             if text[..end].contains("namespace test {") && OLD_NAME.is_match(&TEXT.replace_all(own, " ")) {
                 return format!("{latest}\n\n{OLD_SPACE}{own}");
@@ -860,7 +860,7 @@ mod tests {
         let new = format!("{}\n\n{OLD_SPACE}{own}", tests.trim_end());
         assert_eq!(version.renewed_tests(&format!("{old}{own}")), new);
         assert!(version.renewed_tests(&new) == new && version.has_its_tests(&new));
-        for own in ["using test::two;", "using namespace test;", "namespace test { int three(); }", "namespace h = ::test;", "int x = test ::two();"] {
+        for own in ["using test::two;", "using namespace test;", "namespace test { int three(); }", "namespace h = ::test;", "int x = test ::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");"] {
             assert!(version.renewed_tests(&format!("{old}\n\n{own}\n")).contains(OLD_SPACE), "{own}");
         }
         // It isn't there if they don't, because an answer can have a function with that name.

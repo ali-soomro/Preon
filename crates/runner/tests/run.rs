@@ -344,11 +344,12 @@ extern "C" void test_f() { assert(sum(3) == 7); }
     let failed = Status::Failed;
     assert_eq!(status, [("testFirst", Status::Passed), ("test_a", failed), ("test_b", Status::Passed), ("testC", failed), ("q::test_d", failed), ("a::b::test_e", failed), ("test_f", failed)], "{results:#?}");
     assert_eq!((note.as_str(), get(&results, "test_a").code.as_str()), ("", "void test_a() { assert(sum(3) == 7); }"));
-    // What can't be followed is mentioned at least.
-    let (results, _) = run(&write("unclear.cpp", "#define BEGIN {\nvoid test_a() {}\nvoid other() BEGIN }\nnamespace x BEGIN }\nvoid half() {\n#ifdef A\n    if (1) {\n#endif\n#ifndef A\n    if (2) {\n#endif\n    }\n}\nvoid test_b() {}\n"));
+    // Also if a brace is in a macro.
+    let (results, _) = run(&write("unclear.cpp", "#define BEGIN {\nvoid test_a() {}\nvoid other() BEGIN }\nnamespace x BEGIN void test_c() {} }\nvoid half() {\n#ifdef A\n    if (1) {\n#endif\n#ifndef A\n    if (2) {\n#endif\n    }\n}\nvoid test_b() {}\n"));
     let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
-    assert_eq!(status, [("test_a", Status::Passed), ("test_b", Status::Skipped)], "{results:#?}");
-    assert!(results[1].message.contains("don't match up"), "{results:#?}");
+    assert_eq!(status, [("test_a", Status::Passed), ("x::test_c", Status::Passed), ("test_b", Status::Passed)], "{results:#?}");
+    let (results, _) = run(&write("macro.cpp", "#define BEGIN {\nvoid other() BEGIN }\nvoid test_a() {}\n"));
+    assert_eq!((results.len(), results[0].status), (1, Status::Passed), "{results:#?}");
 }
 
 /// Even if something in it is called test.
@@ -366,12 +367,10 @@ fn cpp_programs_are_run() {
         assert_eq!(note, "This file has no tests, so it was run as a program");
     }
     // Tests that can't be called are still mentioned.
-    for code in ["bool test_a() { return false; }\n".to_string(), format!("void half() {{\n{branches}}}\nvoid test_a() {{}}\n")] {
-        let (results, note) = run(&write("program.cpp", &format!("#include <cstdio>\n{code}{main}")));
-        let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status, result.output.as_str())).collect();
-        assert_eq!(status, [("program.cpp", Status::Passed, "ran"), ("test_a", Status::Skipped, "")], "{results:#?}");
-        assert_eq!(note, "None of this file's tests can be called, so it was run as a program");
-    }
+    let (results, note) = run(&write("program.cpp", &format!("#include <cstdio>\nbool test_a() {{ return false; }}\n{main}")));
+    let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status, result.output.as_str())).collect();
+    assert_eq!(status, [("program.cpp", Status::Passed, "ran"), ("test_a", Status::Skipped, "")], "{results:#?}");
+    assert_eq!(note, "None of this file's tests can be called, so it was run as a program");
     // Only the compiler knows which part of an #if is there.
     for (extension, more) in [("cpp", "namespace a {\n#ifndef HERE\nvoid test_d() {}\n#endif\n}\n#ifndef HERE\nnamespace b { void test_e() {} }\n#endif\n"), ("c", "")] {
         let code = format!("#include <assert.h>\n#define HERE\n#ifdef HERE\nvoid test_a(void) {{\n#else\nvoid test_b(void) {{\n#endif\n    assert(1 == 1);\n}}\n#ifndef HERE\nvoid test_c(void) {{}}\n#endif\n{more}");
@@ -391,15 +390,19 @@ fn cpp_programs_are_run() {
     // The namespace can depend on it too.
     let spaces = "#include <cassert>\n#ifdef NO\nnamespace debug {\n#elif defined(NEITHER)\nnamespace neither {\n#else\nnamespace release {\n#endif\nvoid test_a() { assert(false); }\n}\n";
     let (results, _) = run(&write("spaces.cpp", spaces));
-    let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
-    assert_eq!(status, [("release::test_a", Status::Failed), ("debug::test_a", Status::Skipped), ("neither::test_a", Status::Skipped)], "{results:#?}");
+    assert_eq!((results.len(), results[0].name.as_str(), results[0].status), (1, "release::test_a", Status::Failed), "{results:#?}");
     assert_eq!(results[0].place.as_ref().unwrap().1, 9);
     // Or there may be none.
     let wrapped = "#include <cassert>\n#ifdef WRAP\nnamespace checks {\n#endif\nvoid test_a() { assert(false); }\n#ifdef WRAP\n}\n#endif\n";
-    for (code, there, not) in [(wrapped.to_string(), "test_a", "checks::test_a"), (format!("#define WRAP\n{wrapped}"), "checks::test_a", "test_a")] {
+    for (code, name) in [(wrapped.to_string(), "test_a"), (format!("#define WRAP\n{wrapped}"), "checks::test_a")] {
         let (results, _) = run(&write("wrapped.cpp", &code));
-        let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
-        assert_eq!(status, [(there, Status::Failed), (not, Status::Skipped)], "{results:#?}");
+        assert_eq!((results.len(), results[0].name.as_str(), results[0].status), (1, name, Status::Failed), "{results:#?}");
+    }
+    for spaces in ["#ifdef NO\n#else\nnamespace checks {\n#endif\n", "#ifdef NO\nnamespace no\n#else\nnamespace checks\n#endif\n{\n", "#define SPACE namespace checks {\n#ifndef NO\nSPACE\n#endif\n"] {
+        let (results, _) = run(&write("parts.cpp", &format!("#include <cassert>\n{spaces}void test_a() {{ assert(false); }}\n#ifndef NO\n}}\n#endif\nvoid test_b() {{}}\n")));
+        let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status, result.place.as_ref().map(|(_, line)| *line))).collect();
+        let line = spaces.lines().count() + 2;
+        assert_eq!(status, [("checks::test_a", Status::Failed, Some(line)), ("test_b", Status::Passed, None)], "{results:#?}");
     }
     let (results, _) = run(&write("wrong.cpp", "void test_a() { nothing(); }\n"));
     assert!(results[0].status == Status::Failed && results[0].message.contains("undeclared"), "{results:#?}");
