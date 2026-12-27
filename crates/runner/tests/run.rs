@@ -415,3 +415,25 @@ fn shows_what_led_to_a_failure() {
         assert!(shown.starts_with('…') && shown.ends_with(code), "{results:?}");
     }
 }
+
+#[test]
+fn editing_during_a_run_doesnt_change_what_is_shown() {
+    for (name, before, after, code) in [
+        ("edited.py", "import time\ndef test_slow(): time.sleep(1)\ndef test_bad():\n    assert 1 == 2\n", "\n\n\n", "assert 1 == 2"),
+        ("edited.cpp", "#include <cassert>\n#include <unistd.h>\nvoid test_slow() { sleep(1); }\nvoid test_bad() {\n    assert(1 == 2);\n}\n", "// x\n// y\n// z\n", "assert(1 == 2);"),
+    ] {
+        let file = write(name, before);
+        let (send, events) = channel();
+        let _run = Run::start(file.clone(), |_| tools(), move |event| { let _ = send.send(event); });
+        let mut shown = None;
+        loop {
+            match events.recv_timeout(Duration::from_secs(60)).expect("the run never finished") {
+                Event::Progress(what) if what == "test_slow" => fs::write(&file, after.to_string() + before).unwrap(),
+                Event::Result(result) if result.name == "test_bad" => shown = Some(result.code),
+                Event::Finished(_) => break,
+                _ => {}
+            }
+        }
+        assert_eq!(shown.as_deref(), Some(code), "{name}");
+    }
+}

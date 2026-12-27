@@ -83,7 +83,11 @@ impl Run {
         thread::spawn(move || {
             // Looking for files can be slow, so that's done here too.
             let file = test_file(&file);
-            let job = Job { tools: tools(&file), file, stop: stopping, send: Box::new(on_event) };
+            let tools = tools(&file);
+            let other = tested_file(&file).filter(|other| tools.both && has_tests(other));
+            let texts = [Some(file.clone()), other.clone()].into_iter().flatten();
+            let texts = texts.map(|file| (fs::read_to_string(&file).unwrap_or_default(), file)).collect();
+            let job = Job { tools, file, other, texts, stop: stopping, send: Box::new(on_event) };
             (job.send)(Event::File(job.file.clone()));
             let note = match job.run() {
                 _ if job.stopped() => "Stopped".to_string(),
@@ -336,6 +340,10 @@ impl Drop for Scratch {
 
 struct Job {
     file: PathBuf,
+    /// The file these tests are for, if its own tests should run too.
+    other: Option<PathBuf>,
+    /// What was in both when the run started. You may go on editing meanwhile.
+    texts: Vec<(String, PathBuf)>,
     tools: Tools,
     stop: Arc<AtomicBool>,
     send: Box<dyn Fn(Event) + Send>,
@@ -364,9 +372,8 @@ impl Job {
         self.stop.load(Ordering::Relaxed)
     }
 
-    /// The file these tests are for, if its own tests should run too.
-    fn other(&self) -> Option<PathBuf> {
-        tested_file(&self.file).filter(|file| self.tools.both && has_tests(file))
+    fn text(&self, file: &Path) -> &str {
+        self.texts.iter().find(|(_, other)| other == file).map_or("", |(text, _)| text)
     }
 
     /// `at` is the line of the test itself that failed, if the place is in the answer.
@@ -375,7 +382,7 @@ impl Job {
             && let Some((file, body)) = origin
         {
             let line = result.place.as_ref().filter(|(place, _)| *place == file).map(|(_, line)| *line);
-            result.code = code_of(&fs::read_to_string(&file).unwrap_or_default(), body, at.or(line));
+            result.code = code_of(self.text(&file), body, at.or(line));
         }
         (self.send)(Event::Result(result));
     }
@@ -469,7 +476,7 @@ impl Job {
         fs::write(&script, include_str!("run_tests.py"))?;
         let (mut running, mut loose, mut count, mut finished) = (None::<(String, Option<Origin>)>, String::new(), 0, false);
         let mut command = self.command(python);
-        command.arg("-u").arg(&script).arg(&self.file).arg(&marker).args(self.other());
+        command.arg("-u").arg(&script).arg(&self.file).arg(&marker).args(&self.other);
         (self.send)(Event::Progress("Loading".into()));
         let ended = self.watch(&mut command, Some(self.tools.limit), |line, _| {
             let Some(event) = event(&line, &marker) else {
@@ -664,12 +671,12 @@ impl Job {
         if path.contains(['"', '\n', '\\']) {
             return Err(io::Error::other("The file's path contains characters that the compiler can't handle"));
         }
-        let text = fs::read_to_string(&self.file)?;
-        let mut found = c_tests(&text);
+        let text = self.text(&self.file);
+        let mut found = c_tests(text);
         let mut origins: Vec<Origin> = found.bodies.iter().map(|body| (self.file.clone(), *body)).collect();
         // Its tests can only be called if it's included.
-        if let Some(file) = self.other().filter(|file| text.contains(&format!("{}\"", file.file_name().unwrap_or_default().to_string_lossy()))) {
-            let more = c_tests(&fs::read_to_string(&file)?);
+        if let Some(file) = self.other.as_ref().filter(|file| text.contains(&format!("{}\"", file.file_name().unwrap_or_default().to_string_lossy()))) {
+            let more = c_tests(self.text(file));
             origins.extend(more.bodies.iter().map(|body| (file.clone(), *body)));
             found.names.extend(more.names);
             found.unusable.extend(more.unusable);
