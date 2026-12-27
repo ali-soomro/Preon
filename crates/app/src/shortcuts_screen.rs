@@ -1,7 +1,7 @@
 //! The keyboard shortcuts screen: every command, its keys, and a way to change them.
 
 use crate::{
-    keymap::{self, Change, Command, Shortcut},
+    keymap::{self, Binding, Change, Command, Shortcut},
     look::look,
     paint::*,
     workspace::*,
@@ -111,10 +111,12 @@ impl Workspace {
         self.marked = None;
     }
 
-    pub(crate) fn refresh_shortcuts(&mut self) {
+    /// Uses these changes of yours to the shortcuts.
+    pub(crate) fn apply_shortcuts(&mut self, user: Vec<Binding>, cx: &mut Context<Self>) {
         if let Some(screen) = &mut self.shortcuts {
-            screen.all = keymap::shortcuts();
+            screen.all = keymap::shortcuts_with(user.clone());
         }
+        keymap::apply(user, cx);
     }
 
     /// The titles and keys on the screen, for tests.
@@ -239,11 +241,13 @@ impl Workspace {
                         if let Some(index) = open.filter(|index| !this.tabs[*index].document.is_modified()) {
                             this.show_new_contents(index, &text, stamp);
                         }
-                        keymap::load(cx).into_iter().next().unwrap_or_default()
+                        let (user, problems) = keymap::parse_user(&text);
+                        this.config_version += 1;
+                        this.apply_shortcuts(user, cx);
+                        problems.into_iter().next().unwrap_or_default()
                     }
                     Err(problem) => problem,
                 };
-                this.refresh_shortcuts();
                 if let Some(screen) = &mut this.shortcuts {
                     screen.problem = problem;
                 }

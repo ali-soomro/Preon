@@ -251,7 +251,8 @@ fn too_much_data_is_refused_before_it_breaks_anything() {
     a.set("big", json!("x".repeat(6_000_000)));
     assert!(a.sync(&remote).unwrap_err().0.contains("too big"));
     a.values.remove("big"); a.set("x", json!(2));
-    assert_eq!(a.sync(&remote).unwrap().sent, 1);
+    // Also that it's gone, because it was noticed and could have been sent.
+    assert_eq!(a.sync(&remote).unwrap().sent, 2);
 }
 
 #[test]

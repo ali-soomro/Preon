@@ -202,6 +202,9 @@ pub struct Workspace {
     /// Unsaved text can't be kept right now, for example because the disk is full.
     pub(crate) session_problem: bool,
     pub(crate) window_bounds: Option<[f32; 4]>,
+    pub(crate) window_screen: Option<String>,
+    /// Goes up when the settings are applied, so that nothing older is applied later.
+    pub(crate) config_version: u64,
     /// The folder you chose to work in.
     pub(crate) folder: Option<PathBuf>,
     pub(crate) recent: Vec<PathBuf>,
@@ -303,6 +306,8 @@ impl Workspace {
             arriving: vec![],
             session_problem: false,
             window_bounds: None,
+            window_screen: None,
+            config_version: 0,
             folder: None,
             recent: vec![],
             folders: vec![],
@@ -406,7 +411,7 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let (session, problem) = reading.await;
             let started = this.update_in(cx, |this, window, cx| {
-                let Session { tabs, active, folder, recent, folders, window: _ } = session;
+                let Session { tabs, active, folder, recent, folders, window: _, screen: _ } = session;
                 let mut active_id = None;
                 for (index, tab) in tabs.into_iter().enumerate() {
                     // Unsaved text first. It's on this computer, so that's quick.
@@ -566,6 +571,7 @@ impl Workspace {
             recent: self.recent.clone(),
             folders: self.folders.clone(),
             window: self.window_bounds,
+            screen: self.window_screen.clone(),
         };
         (session, versions, self.snapshots)
     }

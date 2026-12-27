@@ -10,13 +10,23 @@ fn main() {
         look::match_window(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let folder = data_folder().join("session");
-        let last = session::last_window(&folder)
-            .map(|[x, y, width, height]| Bounds::new(point(px(x), px(y)), size(px(width.max(400.)), px(height.max(300.)))))
+        let last = session::last_window(&folder).and_then(|([x, y, width, height], screen)| {
+            let bounds = Bounds::new(point(px(x), px(y)), size(px(width.max(400.)), px(height.max(300.))));
             // The screen it was on may be gone.
-            .filter(|bounds| cx.displays().iter().any(|display| display.bounds().contains(&(bounds.origin + point(px(60.), px(10.))))));
-        let bounds = last.unwrap_or_else(|| Bounds::centered(None, size(px(1100.), px(760.)), cx));
+            let display = match screen {
+                Some(screen) => cx.displays().into_iter().find(|display| display.uuid().is_ok_and(|id| id.to_string() == screen))?,
+                None => cx.primary_display()?,
+            };
+            // Places on a screen count from its own corner.
+            display.bounds().contains(&(bounds.origin + point(px(60.), px(10.)))).then(|| (bounds, display.id()))
+        });
+        let (bounds, display_id) = match last {
+            Some((bounds, display)) => (bounds, Some(display)),
+            None => (Bounds::centered(None, size(px(1100.), px(760.)), cx), None),
+        };
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            display_id,
             // On a Mac the tabs are the title bar, so it's always in the theme's colours.
             titlebar: Some(TitlebarOptions {
                 title: None,

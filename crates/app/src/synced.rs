@@ -3,7 +3,7 @@
 use crate::{files, keymap, look::{self, Layer}, jsonc};
 use editor_sync::{Error, Store, Values};
 use serde_json::Value;
-use std::{io, path::Path};
+use std::{io, path::Path, time::SystemTime};
 
 /// Reads and changes the files in the settings folder. `this-machine.json` is left out.
 pub struct SettingsFolder;
@@ -17,7 +17,7 @@ fn theme_key(name: &str) -> String {
 }
 
 fn read(path: &Path) -> Result<Option<String>, Error> {
-    match std::fs::read_to_string(path) {
+    match files::read_config(path) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(Error(format!("couldn't read {}: {error}", path.display()))),
@@ -76,6 +76,40 @@ impl Store for SettingsFolder {
             }
         }
         Ok((values, missing))
+    }
+
+    fn changed_at(&self, name: &str) -> Option<SystemTime> {
+        let path = if name.starts_with(SETTING) {
+            look::settings_file(Layer::Everywhere)
+        } else if name.starts_with(KEYS) {
+            keymap::user_file()
+        } else {
+            // Removing a theme changes the folder.
+            look::theme_file(name.strip_prefix(THEME)?).ok()?.unwrap_or_else(look::themes_folder)
+        };
+        std::fs::metadata(path).ok()?.modified().ok()
+    }
+
+    /// A theme can be an evening of work. For anything else, the shared value is fine.
+    fn keep_copy(&mut self, name: &str, taken: &dyn Fn(&str) -> bool) -> Result<(), Error> {
+        let Some(short) = name.strip_prefix(THEME) else { return Ok(()) };
+        let failed = |error: io::Error| Error(format!("couldn't keep a copy of your theme {short}: {error}"));
+        let Some(path) = look::theme_file(short).map_err(failed)? else { return Ok(()) };
+        let Some(text) = read(&path)? else { return Ok(()) };
+        let mut themes = look::theme_files().map_err(failed)?;
+        themes.retain(|(_, other)| *other != path);
+        for (_, other) in &themes {
+            // Kept already, by a sync that was interrupted.
+            if read(other)?.as_ref() == Some(&text) {
+                return Ok(());
+            }
+        }
+        let title = path.file_stem().unwrap_or_default().to_string_lossy();
+        // Names can't be longer than 60.
+        let title = title.get(..50).unwrap_or(&title).trim_end();
+        let free = |title: &String| !taken(&theme_key(title)) && !themes.iter().any(|(other, _)| other.eq_ignore_ascii_case(title));
+        let title = (2..).map(|i| format!("{title} {i}")).find(free).unwrap();
+        write(&look::themes_folder().join(format!("{title}.json")), None, &text)
     }
 
     fn apply(&mut self, changes: &Values, before: &Values) -> Result<(), Error> {

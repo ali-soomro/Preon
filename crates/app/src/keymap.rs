@@ -91,7 +91,7 @@ const TEMPLATE: &str = r#"// Your keybindings. They're added to the defaults and
 //   { "keys": "cmd-k cmd-f", "command": "code.format" }        two in a row
 //   { "keys": "cmd-d", "command": null }                       turn one off
 //
-// Add "when": "find" to use a shortcut only while typing in the find box.
+// Add "when": "find" for a shortcut that only counts while typing in the find box.
 // Modifiers: cmd, ctrl, alt, shift. Sublime's "super+shift+d" style works too.
 [
 ]
@@ -200,6 +200,12 @@ pub fn parse(text: &str) -> (Vec<Binding>, Vec<String>) {
     (bindings, problems)
 }
 
+/// The capital of a letter outside A to Z, such as Ö.
+fn capital(key: &str) -> Option<String> {
+    let upper = key.to_uppercase();
+    (!key.is_ascii() && key.chars().count() == 1 && upper.chars().count() == 1 && upper != key).then_some(upper)
+}
+
 /// The one way to write a shortcut, so that two spellings of it can be compared.
 fn canonical(keys: &str) -> Option<String> {
     const MAC: gpui::OperatingSystem = gpui::OperatingSystem::Mac;
@@ -211,6 +217,11 @@ fn canonical(keys: &str) -> Option<String> {
         let other = symbols.chunks(2).find(|pair| key.key.chars().eq([pair[0]]));
         if let Some(pair) = other.filter(|_| key.modifiers.shift) {
             key.key = pair[1].to_string();
+            key.modifiers.shift = false;
+        }
+        // And with a letter outside A to Z as its capital.
+        if let Some(capital) = capital(&key.key).filter(|_| key.modifiers.shift) {
+            key.key = capital;
             key.modifiers.shift = false;
         }
         Some(key.unparse(MAC))
@@ -239,7 +250,8 @@ pub fn pretty(keys: &str) -> String {
     let one = |key: &str| {
         let Ok(key) = gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac) else { return key.to_string() };
         let held = &key.modifiers;
-        let symbols = [(held.function, "fn "), (held.control, "⌃"), (held.alt, "⌥"), (held.shift, "⇧"), (held.platform, "⌘")];
+        let shift = held.shift || capital(&key.key.to_lowercase()).is_some_and(|capital| capital == key.key);
+        let symbols = [(held.function, "fn "), (held.control, "⌃"), (held.alt, "⌥"), (shift, "⇧"), (held.platform, "⌘")];
         let upper = key.key.to_uppercase();
         let name = match key.key.as_str() {
             "enter" => "↩", "tab" => "⇥", "backspace" => "⌫", "delete" => "⌦", "escape" => "Esc", "space" => "Space",
@@ -254,11 +266,13 @@ pub fn pretty(keys: &str) -> String {
 
 /// Accepts Sublime's `super+shift+d` as well as `cmd-shift-d`.
 fn normalize(keys: &str) -> String {
+    // A capital outside A to Z means that shift is held.
+    let lowercase = str::to_ascii_lowercase;
     let one = |key: &str| {
         if !key.contains('+') || key.ends_with("-+") || key == "+" {
-            return key.to_lowercase();
+            return lowercase(key);
         }
-        let key = key.to_lowercase();
+        let key = lowercase(key);
         let parts: Vec<&str> = key.split('+').collect();
         parts.iter().map(|part| match *part { "super" | "command" => "cmd", "option" => "alt", "control" => "ctrl", part => part })
             .collect::<Vec<_>>().join("-")
@@ -348,11 +362,10 @@ pub struct Shortcut {
 
 /// The defaults with your changes applied, in order of increasing priority.
 fn merge(user: Vec<Binding>) -> Vec<(Binding, bool)> {
-    let off_everywhere = |mine: &Binding| mine.command.is_none() && mine.when.is_none();
     let mut all: Vec<(Binding, bool)> = parse(DEFAULTS)
         .0
         .into_iter()
-        .filter(|default| !user.iter().any(|mine| mine.keys == default.keys && (mine.when == default.when || off_everywhere(mine))))
+        .filter(|default| !user.iter().any(|mine| mine.keys == default.keys && mine.when == default.when))
         .map(|binding| (binding, false))
         .collect();
     for binding in user {
@@ -364,13 +377,13 @@ fn merge(user: Vec<Binding>) -> Vec<(Binding, bool)> {
 }
 
 fn read_user_file() -> std::io::Result<String> {
-    match std::fs::read_to_string(user_file()) {
+    match crate::files::read_config(&user_file()) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         result => result,
     }
 }
 
-fn parse_user(text: &str) -> (Vec<Binding>, Vec<String>) {
+pub(crate) fn parse_user(text: &str) -> (Vec<Binding>, Vec<String>) {
     if text.trim().is_empty() { (vec![], vec![]) } else { parse(text) }
 }
 
@@ -378,8 +391,13 @@ pub fn shortcuts() -> Vec<Shortcut> {
     shortcuts_in(&read_user_file().unwrap_or_default())
 }
 
-fn shortcuts_in(text: &str) -> Vec<Shortcut> {
-    let found = merge(parse_user(text).0).into_iter();
+pub(crate) fn shortcuts_in(text: &str) -> Vec<Shortcut> {
+    shortcuts_with(parse_user(text).0)
+}
+
+/// The shortcuts that work with these changes of yours.
+pub fn shortcuts_with(user: Vec<Binding>) -> Vec<Shortcut> {
+    let found = merge(user).into_iter();
     found.filter_map(|(Binding { keys, command, when }, custom)| Some(Shortcut { command: command?, keys, when, custom })).collect()
 }
 
@@ -397,7 +415,7 @@ pub enum Change {
 pub fn rewrite(text: &str, change: &Change) -> Result<String, String> {
     let mut text = if text.trim().is_empty() { new_file() } else { text.to_string() };
     let (_, before) = parse(&text);
-    if serde_json::from_str::<Value>(&strip_comments(&text)).map_or(true, |value| !value.is_array()) {
+    if !is_list(&text) {
         return Err(format!("Your keybindings file has a mistake, so it can't be changed here: {}", before.join(", ")));
     }
     let off = |shortcut: &Shortcut| Binding { keys: shortcut.keys.clone(), command: None, when: shortcut.when.clone() };
@@ -432,8 +450,15 @@ pub fn rewrite(text: &str, change: &Change) -> Result<String, String> {
             });
         }
     }
+    if !is_list(&text) {
+        return Err("That didn't work, so your keybindings file wasn't changed".into());
+    }
     let (_, after) = parse(&text);
     if after.len() > before.len() { Err(format!("That didn't work: {}", after.join(", "))) } else { Ok(text) }
+}
+
+fn is_list(text: &str) -> bool {
+    serde_json::from_str::<Value>(&strip_comments(text)).is_ok_and(|value| value.is_array())
 }
 
 /// Where each entry of the list is.
@@ -496,16 +521,19 @@ fn add(text: &str, binding: &Binding) -> String {
     let items = structure(&blank_comments(&text));
     let close = items.iter().rposition(|(_, c)| *c == b']').expect("checked to be a list");
     let close_at = items[close].0;
+    // Whatever is last now needs a comma after it, even if it isn't an entry.
+    let blanked = blank_comments(&text);
+    let last = blanked[..close_at].trim_end();
+    let empty = serde_json::from_str::<Vec<Value>>(&strip_comments(&text)).is_ok_and(|list| list.is_empty());
+    let comma = (!empty && !last.ends_with(',')).then_some(last.len());
     let line_start = text[..close_at].rfind('\n').map_or(0, |at| at + 1);
     if text[line_start..close_at].trim().is_empty() {
         text.insert_str(line_start, &entry);
     } else {
         text.insert_str(close_at, &format!("\n{entry}"));
     }
-    if let Some((range, _)) = entries(&text).iter().rev().nth(1)
-        && !matches!(structure(&blank_comments(&text)).iter().find(|(at, _)| *at >= range.end), Some((_, b',')))
-    {
-        text.insert(range.end, ',');
+    if let Some(at) = comma {
+        text.insert(at, ',');
     }
     text
 }
@@ -523,10 +551,21 @@ pub fn save_change(change: &Change) -> Result<(String, crate::files::Stamp), Str
 
 /// Replaces all keybindings with the defaults plus yours. Returns any problems found.
 pub fn load(cx: &mut App) -> Vec<String> {
-    let (user, problems) = match read_user_file() {
+    let (user, problems) = read();
+    apply(user, cx);
+    problems
+}
+
+/// Your changes to the shortcuts, and any problems with them. Can take a while.
+pub fn read() -> (Vec<Binding>, Vec<String>) {
+    match read_user_file() {
         Ok(text) => parse_user(&text),
         Err(error) => (vec![], vec![error.to_string()]),
-    };
+    }
+}
+
+/// Replaces all keybindings with the defaults plus these.
+pub fn apply(user: Vec<Binding>, cx: &mut App) {
     let mut bindings: Vec<Binding> = merge(user).into_iter().map(|(binding, _)| binding).collect();
     cx.clear_key_bindings();
     // For the same keys, the last one that applies wins, so the special places go last.
@@ -545,7 +584,6 @@ pub fn load(cx: &mut App) -> Vec<String> {
         .collect();
     cx.bind_keys(bindings);
     set_menus(cx);
-    problems
 }
 
 #[cfg(test)]
@@ -597,6 +635,11 @@ mod tests {
         assert_eq!(pretty("cmd-k cmd-i"), "⌘K ⌘I");
         for key in ["a", "shift-a", "A", "space", "enter", "?"] { assert!(is_plain_typing(key), "{key}"); }
         for key in ["cmd-a", "f5", "alt-enter", "ctrl-space", "shift-tab"] { assert!(!is_plain_typing(key), "{key}"); }
+        // Outside A to Z, keyboards report the capital instead of shift.
+        let press = |key: &str, shift| pressed(&gpui::Keystroke { modifiers: gpui::Modifiers { platform: true, shift, ..Default::default() }, key: key.into(), key_char: None }).unwrap();
+        assert_eq!((press("ö", false), press("Ö", false), press("s", true)), ("cmd-ö".into(), "cmd-Ö".into(), "cmd-shift-s".into()));
+        assert_eq!((canonical("cmd-shift-ö"), canonical("super+shift+ö"), canonical("cmd-Ö")), (Some("cmd-Ö".into()), Some("cmd-Ö".into()), Some("cmd-Ö".into())));
+        assert_eq!((pretty("cmd-Ö"), pretty("cmd-ö"), pretty("cmd-ß")), ("⇧⌘Ö".into(), "⌘Ö".into(), "⌘SS".into()));
         for (command, name) in Command::ALL { assert_eq!(command.name(), *name); }
         assert_eq!(Command::SelectAll.title(), "Select: All");
     }
@@ -633,6 +676,33 @@ mod tests {
         assert!(keys_for(&removed, Command::Save).is_empty() && keys_for(&removed, Command::SelectNext).is_empty());
         let reset = rewrite(&removed, &Change::Reset(Command::Save)).unwrap();
         assert_eq!(keys_for(&reset, Command::Save), ["cmd-s"]);
+    }
+
+    #[test]
+    fn the_same_keys_in_the_find_box_are_another_shortcut() {
+        let in_find = |text: &str| shortcuts_in(text).into_iter().find(|s| s.keys == "cmd-g" && s.when.is_some()).map(|s| s.command);
+        assert_eq!(in_find(""), Some(Command::FindNext));
+        let line = shortcuts_in("").into_iter().find(|s| s.keys == "cmd-g" && s.when.is_none()).unwrap();
+        for change in [Change::Remove(line.clone()), Change::Set { command: line.command, old: Some(line.clone()), keys: "f9".into() }] {
+            let text = rewrite("", &change).unwrap();
+            assert!(!shortcuts_in(&text).contains(&line));
+            assert_eq!(in_find(&text), Some(Command::FindNext), "{text}");
+        }
+        assert_eq!(in_find(r#"[{ "keys": "cmd-g", "command": null, "when": "find" }]"#), None);
+    }
+
+    #[test]
+    fn entries_that_make_no_sense_dont_break_the_list() {
+        let set = Change::Set { command: Command::Save, old: None, keys: "f9".into() };
+        let good = r#"{ "keys": "cmd-u", "command": "edit.undo" }"#;
+        for list in ["null", "\"a,\\\"\"", "5, ", "[1, [2]]", good, "true /* , */", "// x,\n1 // y,\n", "", " /* [ */ ", "\"//\" , // ,\n"] {
+            for list in [format!("[{list}]"), format!("// [\n[\n  {good},\n  {list}\n] // ]\n")] {
+                let values = |text: &str| serde_json::from_str::<Vec<Value>>(&strip_comments(text)).unwrap_or_else(|error| panic!("{error}: {text}"));
+                let after = rewrite(&list, &set).unwrap();
+                assert_eq!(values(&after).len(), values(&list).len() + 1, "{after}");
+                assert!(keys_for(&after, Command::Save).contains(&"f9".into()));
+            }
+        }
     }
 
     #[test]

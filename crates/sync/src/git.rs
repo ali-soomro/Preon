@@ -102,6 +102,8 @@ pub(crate) struct Repository<'a> {
     folder: PathBuf,
     remote: &'a Remote,
     allowed: &'a dyn Fn() -> bool,
+    /// How Git runs SSH.
+    ssh: String,
 }
 
 /// The state of the remote repository that a change is based on.
@@ -126,12 +128,41 @@ struct Output {
 
 impl<'a> Repository<'a> {
     pub(crate) fn open(folder: &Path, remote: &'a Remote, allowed: &'a dyn Fn() -> bool) -> Result<Self, Error> {
-        let repository = Repository { folder: folder.to_path_buf(), remote, allowed };
+        let mut repository = Repository { folder: folder.to_path_buf(), remote, allowed, ssh: "ssh".into() };
         if !folder.join("HEAD").is_file() {
             std::fs::create_dir_all(folder).map_err(|problem| Error(format!("couldn't create the sync folder: {problem}")))?;
             repository.must(&["init", "--quiet", "--bare", "."], None)?;
         }
+        // Your own way of connecting, such as with another key.
+        let yours = repository.git(&["config", "--get", "core.sshCommand"], None)?;
+        if yours.ok {
+            repository.ssh = String::from_utf8_lossy(&yours.out).trim().to_string();
+        }
+        // Never wait for a question that nobody can see. Other programs don't know these options.
+        if repository.ssh.split(' ').next().is_some_and(|program| program.trim_matches(['"', '\'']).rsplit('/').next() == Some("ssh")) {
+            repository.ssh += " -o BatchMode=yes -o ConnectTimeout=15";
+        }
         Ok(repository)
+    }
+
+    /// If the copy on this computer is damaged, it makes a new one. There's nothing in it that
+    /// isn't also on the server.
+    pub(crate) fn fetch_or_rebuild(&mut self) -> Result<Base, Error> {
+        let problem = match self.fetch() {
+            Err(problem) if problem.0.starts_with(UNKNOWN) || problem.0.starts_with(NO_REPOSITORY) => problem,
+            result => return result,
+        };
+        let fresh = self.folder.with_extension("new");
+        let _ = std::fs::remove_dir_all(&fresh);
+        let base = Repository::open(&fresh, self.remote, self.allowed).and_then(|repository| repository.fetch());
+        // The server has the same problem, so it isn't this copy.
+        let Ok(base) = base else {
+            let _ = std::fs::remove_dir_all(&fresh);
+            return Err(problem);
+        };
+        let replaced = std::fs::remove_dir_all(&self.folder).and_then(|()| std::fs::rename(&fresh, &self.folder));
+        replaced.map_err(|problem| Error(format!("couldn't repair the sync folder: {problem}")))?;
+        Ok(base)
     }
 
     fn command(&self, args: &[&str]) -> Command {
@@ -158,7 +189,7 @@ impl<'a> Repository<'a> {
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_ASKPASS", "/usr/bin/false")
             .env("SSH_ASKPASS", "/usr/bin/false")
-            .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=15")
+            .env("GIT_SSH_COMMAND", &self.ssh)
             .env("LC_ALL", "C")
             .env("GIT_AUTHOR_NAME", "Editor sync")
             .env("GIT_AUTHOR_EMAIL", "editor-sync@localhost")
@@ -319,6 +350,9 @@ pub(crate) fn tool(command: Command) -> Result<Result<String, String>, Error> {
     Ok(if output.ok { Ok(String::from_utf8_lossy(&output.out).trim().to_string()) } else { Err(output.log) })
 }
 
+const UNKNOWN: &str = "Git reported a problem: ";
+const NO_REPOSITORY: &str = "that repository doesn't exist";
+
 fn explain(log: &str) -> String {
     let has = |signs: &[&str]| signs.iter().any(|sign| log.contains(sign));
     if has(&["Could not resolve host", "Couldn't connect", "Failed to connect", "Network is unreachable", "Operation timed out", "Connection refused", "Connection timed out"]) {
@@ -331,13 +365,13 @@ fn explain(log: &str) -> String {
         return "this computer hasn't connected to that server before. Connect once with ssh in a terminal, then try again".into();
     }
     if has(&["Repository not found", "does not appear to be a git repository", "not found", "does not exist"]) {
-        return "that repository doesn't exist, or you can't see it".into();
+        return format!("{NO_REPOSITORY}, or you can't see it");
     }
     if has(&["Write access to repository not granted", "protected branch", "[remote rejected]", "403"]) {
         return "you can read that repository, but not change it".into();
     }
     let line = log.lines().find(|line| line.starts_with("fatal: ") || line.starts_with("error: ")).or(log.lines().next()).unwrap_or("");
-    format!("Git reported a problem: {}", line.trim_start_matches("fatal: ").trim_start_matches("error: "))
+    format!("{UNKNOWN}{}", line.trim_start_matches("fatal: ").trim_start_matches("error: "))
 }
 
 #[cfg(test)]

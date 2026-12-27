@@ -1,0 +1,288 @@
+//! The latest change wins, whichever computer happens to sync first.
+
+use editor_sync::*;
+use serde_json::{Value, json};
+use std::{cell::Cell, collections::BTreeMap, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
+
+thread_local! {
+    /// The real time, and how wrong the clock of the computer that's syncing is.
+    static CLOCK: Cell<(u64, i64)> = const { Cell::new((1_800_000_000_000, 0)) };
+}
+fn clock() -> u64 {
+    let (now, wrong) = CLOCK.get();
+    now.strict_add_signed(wrong)
+}
+fn wait() { CLOCK.set((CLOCK.get().0 + 10, 0)); }
+
+fn folder(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("editor-times-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+fn server(folder: &Path) -> Remote {
+    assert!(Command::new("git").current_dir(folder).args(["init", "--quiet", "--bare", "server"]).status().unwrap().success());
+    Remote::new(folder.join("server").to_str().unwrap(), None, std::env::var_os("PATH").unwrap()).unwrap()
+}
+/// While this is on, changes arrive but nobody hears about it.
+fn lose_answers(folder: &Path, on: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let hook = folder.join("server/hooks/post-receive");
+    if on {
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nkill -9 $PPID\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    } else {
+        std::fs::remove_file(&hook).unwrap();
+    }
+}
+fn disconnect(folder: &Path, on: bool) {
+    let (server, away) = (folder.join("server"), folder.join("away"));
+    if on { std::fs::rename(server, away).unwrap() } else { std::fs::rename(away, server).unwrap() }
+}
+
+#[derive(Clone)]
+struct Machine {
+    folder: PathBuf,
+    values: Values,
+    /// When each was changed, if the files say so.
+    changed: BTreeMap<String, u64>,
+    files_have_times: bool,
+    clock_wrong_by: i64,
+    /// Something you do during the next sync.
+    during: Option<(String, Value)>,
+    copies: Vec<String>,
+}
+
+impl Store for Machine {
+    fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
+        let values = self.values.clone();
+        if let Some((key, value)) = self.during.take() { self.set(&key, value); }
+        Ok((values, vec![]))
+    }
+    fn changed_at(&self, key: &str) -> Option<SystemTime> {
+        self.files_have_times.then(|| UNIX_EPOCH + Duration::from_millis(*self.changed.get(key).unwrap_or(&0)))
+    }
+    fn keep_copy(&mut self, name: &str, taken: &dyn Fn(&str) -> bool) -> Result<(), Error> {
+        assert!(taken(name));
+        self.copies.push(name.into());
+        Ok(())
+    }
+    fn apply(&mut self, changes: &Values, before: &Values) -> Result<(), Error> {
+        for (key, value) in changes {
+            if self.values.get(key) != before.get(key) { continue; }
+            if value.is_null() { self.values.remove(key); } else { self.values.insert(key.clone(), value.clone()); }
+        }
+        Ok(())
+    }
+}
+
+impl Machine {
+    fn new(folder: &Path, name: &str) -> Self {
+        Machine { folder: folder.join(name), values: Values::new(), changed: BTreeMap::new(), files_have_times: true, clock_wrong_by: 0, during: None, copies: vec![] }
+    }
+    fn engine(&self) -> Sync {
+        CLOCK.set((CLOCK.get().0, self.clock_wrong_by));
+        Sync::new(&self.folder, "x").with_clock(clock)
+    }
+    fn sync(&mut self, remote: &Remote) -> Result<Report, Error> {
+        wait();
+        self.engine().run(remote, self, &|| true)
+    }
+    fn notice(&mut self, remote: &Remote) { self.engine().notice(remote, self).unwrap(); }
+    fn set(&mut self, key: &str, value: Value) {
+        wait();
+        if value.is_null() { self.values.remove(key); } else { self.values.insert(key.into(), value); }
+        self.changed.insert(key.into(), CLOCK.get().0.strict_add_signed(self.clock_wrong_by));
+    }
+    fn get(&self, key: &str) -> Value { self.values.get(key).cloned().unwrap_or_default() }
+    /// Makes this look like what versions before this one left behind.
+    fn forget_times(&self, change: impl FnOnce(&mut Value)) {
+        let path = self.folder.join("state.json");
+        let mut state: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for new in ["pending", "times", "arriving_times", "looked", "old"] { state.as_object_mut().unwrap().remove(new); }
+        change(&mut state);
+        std::fs::write(&path, state.to_string()).unwrap();
+    }
+}
+
+#[test]
+fn the_latest_change_wins_whoever_syncs_first() {
+    for files_have_times in [true, false] {
+        for older in [json!(20), Value::Null] {
+            let folder = folder("latest");
+            let remote = server(&folder);
+            let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+            (a.files_have_times, b.files_have_times) = (files_have_times, files_have_times);
+            a.set("size", json!(14)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+            // The file says when, even if the editor was closed. Otherwise it was noticed.
+            b.set("size", older.clone());
+            if !files_have_times { b.notice(&remote); }
+            a.set("size", json!(16)); a.sync(&remote).unwrap();
+            b.sync(&remote).unwrap(); a.sync(&remote).unwrap();
+            assert_eq!((a.get("size"), b.get("size")), (json!(16), json!(16)), "{files_have_times} {older}");
+            a.set("size", json!(1)); a.sync(&remote).unwrap();
+            b.set("size", json!(2)); b.sync(&remote).unwrap(); a.sync(&remote).unwrap();
+            assert_eq!((a.get("size"), b.get("size")), (json!(2), json!(2)));
+        }
+    }
+}
+
+#[test]
+fn a_change_keeps_its_time_until_it_arrives() {
+    let folder = folder("tries");
+    let remote = server(&folder);
+    let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+    b.files_have_times = false;
+    a.set("size", json!(14)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    b.set("size", json!(20));
+    disconnect(&folder, true);
+    for _ in 0..3 { assert!(b.sync(&remote).is_err()); }
+    disconnect(&folder, false);
+    a.set("size", json!(16)); a.sync(&remote).unwrap();
+    b.sync(&remote).unwrap(); a.sync(&remote).unwrap();
+    assert_eq!((a.get("size"), b.get("size")), (json!(16), json!(16)));
+}
+
+#[test]
+fn a_wrong_clock_never_hides_a_change_you_saw() {
+    for wrong in [-3_600_000, 3_600_000] {
+        let folder = folder("clock");
+        let remote = server(&folder);
+        let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+        a.clock_wrong_by = wrong;
+        for i in 0..3 {
+            a.set("size", json!(i)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+            assert_eq!(b.get("size"), json!(i), "{wrong}");
+            b.set("size", json!(i + 100)); b.sync(&remote).unwrap(); a.sync(&remote).unwrap();
+            assert_eq!(a.get("size"), json!(i + 100), "{wrong}");
+        }
+    }
+}
+
+#[test]
+fn joining_loses_nothing() {
+    let folder = folder("join");
+    let remote = server(&folder);
+    let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+    // The answer to the very first sync got lost, and then you changed it.
+    a.set("size", json!(14)); a.set("old", json!(1)); a.set("theme", json!("a's")); a.set("same", json!(1));
+    lose_answers(&folder, true);
+    assert!(a.sync(&remote).is_err());
+    lose_answers(&folder, false);
+    a.set("size", json!(20)); a.sync(&remote).unwrap();
+    assert_eq!(a.get("size"), 20);
+    a.set("old", Value::Null); a.sync(&remote).unwrap();
+    // What's shared wins, but something else with the same name is kept. A setting that others
+    // have removed isn't shared, so yours stays.
+    for (key, value) in [("size", json!(8)), ("old", json!(2)), ("theme", json!("b's")), ("same", json!(1))] { b.set(key, value); }
+    b.sync(&remote).unwrap(); a.sync(&remote).unwrap();
+    assert_eq!(b.copies, ["size", "theme"]);
+    assert_eq!(b.values, Values::from([("size".into(), json!(20)), ("old".into(), json!(2)), ("theme".into(), json!("a's")), ("same".into(), json!(1))]));
+    assert_eq!(a.values, b.values);
+    assert!(a.copies.is_empty());
+}
+
+#[test]
+fn what_earlier_versions_left_behind_still_counts() {
+    for (connected, lost) in [(true, false), (false, false), (true, true)] {
+        let folder = folder("before");
+        let remote = server(&folder);
+        let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+        // Those versions could give a change a time in the future.
+        b.clock_wrong_by = 60_000;
+        b.set("size", json!(14)); b.set("gone", json!(1)); b.sync(&remote).unwrap(); a.sync(&remote).unwrap();
+        b.clock_wrong_by = 0;
+        a.set("size", json!(15)); a.set("gone", Value::Null);
+        a.forget_times(|state| if lost { state["leaving"] = json!({ "size": { "value": 15, "time": [CLOCK.get().0, 0] } }) });
+        b.forget_times(|_| ());
+        if !connected {
+            disconnect(&folder, true);
+            assert!(a.sync(&remote).is_err());
+            disconnect(&folder, false);
+        }
+        a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        assert_eq!((&a.values, &b.values), (&Values::from([("size".into(), json!(15))]), &a.values.clone()), "{connected} {lost}");
+        assert_eq!((a.sync(&remote).unwrap(), b.sync(&remote).unwrap()), (Report::default(), Report::default()));
+        b.set("size", json!(16)); b.sync(&remote).unwrap(); a.sync(&remote).unwrap();
+        assert_eq!(a.get("size"), 16);
+    }
+}
+
+/// Three computers, with lost connections and answers, and changes during a sync. In the end all
+/// have the latest change to each setting.
+#[test]
+fn random_use_ends_with_the_latest_changes() {
+    std::thread::scope(|scope| for seed in 1..=6u64 { scope.spawn(move || {
+        let mut random = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut below = |n: u64| { random ^= random << 13; random ^= random >> 7; random ^= random << 17; random % n };
+        let folder = folder(&format!("random-{seed}"));
+        let remote = server(&folder);
+        let mut machines: Vec<Machine> = (0..3).map(|i| Machine::new(&folder, &format!("m{i}"))).collect();
+        for machine in &mut machines { machine.sync(&remote).unwrap(); }
+        let mut latest = Values::new();
+        for step in 0..30 {
+            let machine = &mut machines[below(3) as usize];
+            let (key, value) = (format!("k{}", below(4)), if below(5) == 0 { Value::Null } else { json!(step) });
+            let changes = machine.get(&key) != value;
+            match below(10) {
+                0..=4 if changes => {
+                    machine.set(&key, value.clone());
+                    latest.insert(key, value);
+                    // While it's running, the editor looks after every change.
+                    machine.notice(&remote);
+                }
+                5 => {
+                    lose_answers(&folder, true);
+                    let _ = machine.sync(&remote);
+                    lose_answers(&folder, false);
+                }
+                6 => {
+                    disconnect(&folder, true);
+                    assert!(machine.sync(&remote).is_err());
+                    disconnect(&folder, false);
+                }
+                7 if changes => {
+                    machine.during = Some((key.clone(), value.clone()));
+                    machine.sync(&remote).unwrap();
+                    latest.insert(key, value);
+                    machine.notice(&remote);
+                }
+                _ => drop(machine.sync(&remote).unwrap()),
+            }
+        }
+        for _ in 0..2 { for machine in &mut machines { machine.sync(&remote).unwrap(); } }
+        latest.retain(|_, value| !value.is_null());
+        for machine in &machines { assert_eq!(machine.values, latest, "seed {seed}"); }
+    }); });
+}
+
+#[test]
+fn a_damaged_copy_is_made_again() {
+    let folder = folder("damaged");
+    let remote = server(&folder);
+    let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+    a.set("size", json!(0)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    let copy = b.folder.join("repository");
+    let damages: [fn(&Path); 5] = [
+        |copy| std::fs::write(copy.join("refs/remote"), "nonsense").unwrap(),
+        |copy| std::fs::write(copy.join("refs/remote.lock"), "").unwrap(),
+        |copy| std::fs::write(copy.join("config"), "[nonsense").unwrap(),
+        |copy| std::fs::write(copy.join("HEAD"), "").unwrap(),
+        |copy| std::fs::remove_dir_all(copy.join("objects")).unwrap(),
+    ];
+    for (i, damage) in damages.into_iter().enumerate() {
+        a.set("size", json!(i + 1)); a.sync(&remote).unwrap();
+        b.set("mine", json!(i));
+        damage(&copy);
+        b.sync(&remote).unwrap_or_else(|problem| panic!("{i}: {problem}"));
+        a.sync(&remote).unwrap();
+        assert_eq!((b.get("size"), a.get("mine")), (json!(i + 1), json!(i)));
+        assert!(!copy.with_extension("new").exists());
+    }
+    // A problem on the server isn't one here.
+    std::fs::write(copy.join("kept"), "").unwrap();
+    disconnect(&folder, true);
+    assert!(b.sync(&remote).is_err());
+    assert!(copy.join("kept").exists());
+}

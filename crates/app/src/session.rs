@@ -36,7 +36,9 @@ pub struct Session {
     /// Folders you worked in, the latest first.
     pub folders: Vec<PathBuf>,
     /// Left, top, width and height.
+    /// Where it was on its screen, and which screen that was.
     pub window: Option<[f32; 4]>,
+    pub screen: Option<String>,
 }
 
 /// More cursors than this aren't worth remembering.
@@ -182,6 +184,7 @@ impl Store {
             recent: paths(&value["recent"]),
             folders: paths(&value["folders"]),
             window: window.try_into().ok(),
+            screen: value["screen"].as_str().map(str::to_string),
         };
         Ok((session, problem))
     }
@@ -228,6 +231,7 @@ impl Store {
             "recent": session.recent.iter().filter_map(text).collect::<Vec<_>>(),
             "folders": session.folders.iter().filter_map(text).collect::<Vec<_>>(),
             "window": session.window,
+            "screen": session.screen,
         });
         let path = self.folder.join("session.json");
         files::write(&path, files::stamp(&path), std::iter::once(value.to_string().as_str()))?;
@@ -292,11 +296,11 @@ impl Store {
     }
 }
 
-/// Where the window was, which is needed before anything else.
-pub fn last_window(folder: &Path) -> Option<[f32; 4]> {
+/// Where the window was and on which screen, which is needed before anything else.
+pub fn last_window(folder: &Path) -> Option<([f32; 4], Option<String>)> {
     let value: Value = serde_json::from_str(&fs::read_to_string(folder.join("session.json")).ok()?).ok()?;
     let numbers: Vec<f32> = value["window"].as_array()?.iter().filter_map(|n| Some(n.as_f64()? as f32)).collect();
-    numbers.try_into().ok()
+    Some((numbers.try_into().ok()?, value["screen"].as_str().map(str::to_string)))
 }
 
 fn is_text_file(name: &str) -> bool {
@@ -328,14 +332,14 @@ mod tests {
         fs::write(&file, "x").unwrap();
         let mut one = tab(file.to_str(), Some("unsaved 漢字 🙂\r\n"));
         one.disk = files::stamp(&file);
-        let session = Session { tabs: vec![one, tab(None, Some("")), tab(Some("/b"), None)], active: 1, folder: Some("/x".into()), recent: vec!["/b".into()], folders: vec!["/x".into(), "/y".into()], window: Some([1., 2., 3., 4.5]) };
+        let session = Session { tabs: vec![one, tab(None, Some("")), tab(Some("/b"), None)], active: 1, folder: Some("/x".into()), recent: vec!["/b".into()], folders: vec!["/x".into(), "/y".into()], window: Some([1., 2., 3., 4.5]), screen: Some("x".into()) };
         let mut store = Store::take(&folder).unwrap().unwrap();
         assert!(Store::take(&folder).unwrap().is_none(), "only one at a time");
         store.write(&session, &[(1, 1), (2, 1), (3, 0)], 0).unwrap();
         drop(store);
         let mut store = Store::take(&folder).unwrap().unwrap();
         assert_eq!(store.read(), (session.clone(), None));
-        assert_eq!(last_window(&folder), session.window);
+        assert_eq!(last_window(&folder), session.window.zip(Some(session.screen.clone())));
         // Old text is cleaned up, and unchanged text isn't written twice.
         for version in 0..5 { store.write(&session, &[(1, version), (2, 1), (3, 0)], 0).unwrap(); }
         assert_eq!(count(&folder), 2);

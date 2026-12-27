@@ -9,7 +9,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// Identifies a version of a file on disk, to notice when another program changes it.
+/// Identifies a version of a file on disk, to notice when another program changes it. A program
+/// that keeps the length and sets the time back on purpose isn't noticed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {
     modified: Option<SystemTime>,
@@ -49,6 +50,15 @@ pub fn read(path: &Path) -> io::Result<(String, Option<Stamp>)> {
     Ok((text, stamp))
 }
 
+/// Reads a file from the settings folder. Anything but an ordinary file, such as a pipe, could
+/// wait forever.
+pub fn read_config(path: &Path) -> io::Result<String> {
+    if !fs::metadata(path)?.is_file() {
+        return Err(io::Error::other("it isn't a file"));
+    }
+    fs::read_to_string(path)
+}
+
 /// Writes a new file next to the old one, then swaps it in. A crash at any point leaves
 /// either the complete old file or the complete new one.
 ///
@@ -73,6 +83,7 @@ pub fn write<'a>(path: &Path, expected: Option<Stamp>, parts: impl Iterator<Item
         }
         if let Some(existing) = &existing {
             file.set_permissions(existing.permissions())?;
+            keep_extras(&target, &file);
         }
         file.sync_all()?;
         // Taken before the swap, so a later change by another program can't be mistaken for ours.
@@ -127,7 +138,8 @@ fn replace(new: &Path, target: &Path, expected: Option<Stamp>) -> io::Result<()>
             Err(conflict())
         }
         Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists) => Err(conflict()),
-        // Some drives, such as network ones, can't swap. Check just before replacing instead.
+        // Some drives, such as network ones and USB sticks for Windows, can't swap. Check just
+        // before replacing instead. That leaves a moment in which another program could save.
         Err(error) if error.kind() == io::ErrorKind::Unsupported => {
             if stamp(target) != expected {
                 return Err(conflict());
@@ -152,6 +164,26 @@ fn put_back(held: &Path, target: &Path, mut placed: Option<Stamp>) -> io::Result
     }
     Ok(())
 }
+
+/// Copies what else belongs to a file, such as its tags in the Finder and who may use it. Not
+/// every drive has these, and the text matters more.
+#[cfg(target_os = "macos")]
+fn keep_extras(from: &Path, to: &File) {
+    use std::{ffi::{c_int, c_void}, os::fd::AsRawFd};
+    const ACCESS: u32 = 1;
+    const ATTRIBUTES: u32 = 4;
+    unsafe extern "C" {
+        fn fcopyfile(from: c_int, to: c_int, state: *mut c_void, flags: u32) -> c_int;
+    }
+    let Ok(from) = File::open(from) else { return };
+    for flags in [ATTRIBUTES, ACCESS] {
+        // SAFETY: both files stay open during the call, and it needs no state.
+        unsafe { fcopyfile(from.as_raw_fd(), to.as_raw_fd(), std::ptr::null_mut(), flags) };
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn keep_extras(_: &Path, _: &File) {}
 
 /// Swaps two files in one step, or moves `new` to `target` if nothing is there.
 #[cfg(target_os = "macos")]
@@ -197,6 +229,27 @@ mod tests {
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
         assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o750);
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 2, "a temporary file was left behind");
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn saving_keeps_tags_and_access() {
+        use std::process::Command;
+        let folder = folder("extras");
+        let path = folder.join("a.txt");
+        fs::write(&path, "old").unwrap();
+        let run = |program: &str, args: &[&str]| {
+            let output = Command::new(program).args(args).arg(&path).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        run("/usr/bin/xattr", &["-w", "com.apple.metadata:_kMDItemUserTags", "red"]);
+        run("/bin/chmod", &["+a", "everyone deny execute"]);
+        let written = write(&path, stamp(&path), ["new"].into_iter()).unwrap();
+        assert_eq!((fs::read_to_string(&path).unwrap(), stamp(&path)), ("new".into(), Some(written)));
+        assert_eq!(run("/usr/bin/xattr", &["-p", "com.apple.metadata:_kMDItemUserTags"]).trim(), "red");
+        assert!(run("/bin/ls", &["-le"]).contains("deny execute"));
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
     }
 
     #[test]

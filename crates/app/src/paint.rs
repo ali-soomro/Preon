@@ -680,7 +680,11 @@ impl Render for Workspace {
         window.set_window_edited(self.tabs.iter().any(|tab| tab.document.is_modified()));
         self.update_background(cx);
         if let gpui::WindowBounds::Windowed(bounds) = window.window_bounds() {
-            self.window_bounds = Some([bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].map(f32::from));
+            let bounds = Some([bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].map(f32::from));
+            if self.window_bounds != bounds {
+                self.window_bounds = bounds;
+                self.window_screen = window.display(cx).and_then(|display| Some(display.uuid().ok()?.to_string()));
+            }
         }
         let this = cx.entity();
         let input = this.clone();

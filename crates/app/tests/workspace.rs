@@ -304,7 +304,7 @@ fn a_warning_stays_while_unsaved_text_cant_be_kept(cx: &mut TestAppContext) {
     let (w, cx) = start(cx, &[]);
     w.update_in(cx, |w, window, cx| w.restore(&store, vec![], window, cx));
     cx.run_until_parked();
-    let mut tick = |cx: &mut VisualTestContext, writable: bool| {
+    let tick = |cx: &mut VisualTestContext, writable: bool| {
         fs::set_permissions(&store, fs::Permissions::from_mode(if writable { 0o700 } else { 0o500 })).unwrap();
         cx.simulate_input("x");
         cx.executor().advance_clock(Duration::from_secs(1));
@@ -523,6 +523,9 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
         ("themes/sea", json!("{ \"colors\": { \"background\": \"#001122\" } }")),
     ].into_iter().map(|(name, value)| (name.to_string(), value)).collect());
     other.run(&remote, &mut values, &|| true).unwrap();
+    // This one has another theme with the same name.
+    fs::create_dir_all(config().join("themes")).unwrap();
+    fs::write(config().join("themes/Sea.json"), "{ \"colors\": { \"background\": \"#334455\" } } // mine").unwrap();
 
     w.update(cx, |w, cx| w.sync_with(remote.address().to_string(), cx));
     wait("the first sync", &w, cx, |w| !w.is_syncing());
@@ -531,7 +534,10 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     assert!(settings.contains("\"font_size\": 20") && settings.contains("// big") && settings.contains("\"line_height\": 2"), "{settings}");
     assert!(!settings.contains("unknown"));
     assert!(config().join("themes/Sea.json").is_file() && !config().join("evil.json").exists() && !config().join("../evil.json").exists());
+    let theme = |name: &str| fs::read_to_string(config().join("themes").join(name)).unwrap();
+    assert!(theme("Sea.json").contains("#001122") && theme("Sea 2.json").contains("#334455"));
     // The new shortcut works at once.
+    tick(cx);
     cx.simulate_input("abc");
     cx.simulate_keystrokes("cmd-u");
     assert_eq!(text(&w, cx), "");
@@ -546,6 +552,22 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     other.run(&remote, &mut values, &|| true).unwrap();
     assert_eq!((&values.0["settings/theme"], &values.0["settings/font_size"], &values.0["settings/unknown"]), (&json!("Sea"), &json!(20), &json!(1)));
     assert!(!values.0.contains_key("settings/tab_size"));
+    assert!(values.0["themes/sea 2"].as_str().unwrap().contains("// mine"));
+
+    // Without a connection, a change still counts from when you made it.
+    let font_size = || SettingsFolder.read().unwrap().0["settings/font_size"].clone();
+    look::change("font_size", Some(&json!(30)), Layer::Everywhere).unwrap();
+    fs::rename(folder.join("server"), folder.join("away")).unwrap();
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the offline sync", &w, cx, |w| !w.is_syncing());
+    assert_eq!(font_size(), 30);
+    std::thread::sleep(Duration::from_millis(20));
+    fs::rename(folder.join("away"), folder.join("server")).unwrap();
+    values.0.insert("settings/font_size".into(), json!(25));
+    other.run(&remote, &mut values, &|| true).unwrap();
+    w.update(cx, |w, cx| w.sync_now(cx));
+    wait("the sync after that", &w, cx, |w| !w.is_syncing());
+    assert_eq!(font_size(), 25);
 
     // A mistake in a file pauses sync, and removes nothing anywhere.
     fs::write(config().join("settings.json"), "{ \"font_size\": 20, oops").unwrap();
@@ -553,12 +575,12 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     wait("the paused sync", &w, cx, |w| !w.is_syncing());
     assert!(w.read_with(cx, |w, _| w.sync_summary().contains("paused until settings.json is fixed")));
     // The whole folder disappearing brings everything back.
-    for name in ["keybindings.json", "settings.json", "themes/Sea.json"] { fs::remove_file(config().join(name)).unwrap(); }
+    for name in ["keybindings.json", "settings.json", "themes/Sea.json", "themes/Sea 2.json"] { fs::remove_file(config().join(name)).unwrap(); }
     fs::remove_dir(config().join("themes")).unwrap();
     w.update(cx, |w, cx| w.sync_now(cx));
     wait("the restoring sync", &w, cx, |w| !w.is_syncing());
     let (values, _) = SettingsFolder.read().unwrap();
-    assert_eq!((&values["settings/font_size"], &values["settings/theme"], &values["keys/mac//cmd-d"]), (&json!(20), &json!("Sea"), &json!(false)));
+    assert_eq!((&values["settings/font_size"], &values["settings/theme"], &values["keys/mac//cmd-d"]), (&json!(25), &json!("Sea"), &json!(false)));
     assert!(values["themes/sea"].as_str().unwrap().contains("#001122"));
     assert!(!config().join("themes/Evil.json").exists() && !config().join("themes/Odd.json").exists());
     // Not being able to look in the folder must not look like having no themes.
@@ -571,6 +593,15 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
 
     w.update(cx, |w, _| w.stop_sync());
     assert_eq!(w.read_with(cx, |w, _| w.sync_summary()), "Sync is off");
+
+    // Something that can't be read, such as a pipe that nobody writes to, doesn't stop the window.
+    let settings = config().join("settings.json");
+    fs::remove_file(&settings).unwrap();
+    assert!(std::process::Command::new("/usr/bin/mkfifo").arg(&settings).status().unwrap().success());
+    tick(cx);
+    assert!(w.read_with(cx, |w, _| w.message().contains("it isn't a file")), "{}", w.read_with(cx, |w, _| w.message().to_string()));
+    cx.simulate_input("still here");
+    assert_eq!(text(&w, cx), "still here");
     for name in ["keybindings.json", "settings.json", "this-machine.json"] { let _ = fs::remove_file(config().join(name)); }
 }
 

@@ -256,18 +256,37 @@ pub fn look() -> Rc<Look> {
 pub fn current_values() -> BTreeMap<String, (Value, Layer)> {
     let mut values = BTreeMap::new();
     for layer in [Layer::Everywhere, Layer::ThisMachine] {
-        let text = std::fs::read_to_string(settings_file(layer)).unwrap_or_default();
+        let text = crate::files::read_config(&settings_file(layer)).unwrap_or_default();
         values.extend(read_layer(&text).0.into_iter().map(|(name, value)| (name, (value, layer))));
     }
     values
 }
 
+/// What the settings files say.
+pub struct Loaded {
+    pub look: Look,
+    /// As from `current_values`.
+    pub values: BTreeMap<String, (Value, Layer)>,
+    pub problems: Vec<String>,
+}
+
 /// Applies the settings files. Returns any problems found.
 pub fn load() -> Vec<String> {
+    let found = read();
+    apply(found.look);
+    found.problems
+}
+
+pub fn apply(look: Look) {
+    LOOK.with(|now| *now.borrow_mut() = Rc::new(look));
+}
+
+/// Reads the settings files. Can take a while.
+pub fn read() -> Loaded {
     let mut problems = vec![];
     for layer in [Layer::Everywhere, Layer::ThisMachine] {
         let file = settings_file(layer);
-        let found = match std::fs::read_to_string(&file) {
+        let found = match crate::files::read_config(&file) {
             Ok(text) => read_layer(&text).1,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => vec![],
             Err(error) => vec![error.to_string()],
@@ -275,18 +294,18 @@ pub fn load() -> Vec<String> {
         let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
         problems.extend(found.into_iter().map(|problem| format!("{name}: {problem}")));
     }
-    let values: BTreeMap<String, Value> = current_values().into_iter().map(|(name, (value, _))| (name, value)).collect();
+    let found = current_values();
+    let values: BTreeMap<String, Value> = found.iter().map(|(name, (value, _))| (name.clone(), value.clone())).collect();
     let name = values.get("theme").and_then(Value::as_str).unwrap_or("Night").to_string();
     let theme = built_in(&name).map(Ok).unwrap_or_else(|| {
         let file = theme_file(&name).ok().flatten().ok_or("it isn't in the themes folder")?;
-        parse_theme(&std::fs::read_to_string(file).map_err(|error| error.to_string())?)
+        parse_theme(&crate::files::read_config(&file).map_err(|error| error.to_string())?)
     });
     let theme = theme.unwrap_or_else(|problem| {
         problems.push(format!("theme \"{name}\": {problem}"));
         Theme::night()
     });
-    LOOK.with(|look| *look.borrow_mut() = Rc::new(Look::new(&values, theme)));
-    problems
+    Loaded { look: Look::new(&values, theme), values: found, problems }
 }
 
 /// Makes the parts that the system draws, such as dialogs and the window's edge, light or dark

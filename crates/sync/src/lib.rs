@@ -138,10 +138,20 @@ struct Memory {
     /// Values from other machines that were being put in place. If that was interrupted, this
     /// tells them apart from changes you made.
     arriving: Values,
-    /// Changes that were being sent. If the answer got lost, this machine's file in the
-    /// repository shows whether they arrived.
-    leaving: Records,
+    /// The times of the changes in `arriving`.
+    arriving_times: Times,
+    /// Your changes that aren't known to have arrived, each with the time it was made. The time
+    /// never changes again, so sending one twice does no harm.
+    pending: Records,
+    /// The time of the change behind each value you've seen, also for removed settings.
+    times: Times,
+    /// When this machine last looked at its settings. A change found later was made after that.
+    looked: u64,
+    /// Written by a version that didn't remember times yet, and not synced since.
+    old: bool,
 }
+
+type Times = BTreeMap<String, Time>;
 
 impl Memory {
     fn read(path: &Path) -> Result<Memory, Error> {
@@ -157,7 +167,12 @@ impl Memory {
             remote: value["remote"].as_str().unwrap_or("").to_string(),
             seen: values("seen"),
             arriving: values("arriving"),
-            leaving: changes_from_json(&value["leaving"]).unwrap_or_default(),
+            arriving_times: times_from_json(&value["arriving_times"]),
+            // Versions before this one called it `leaving`.
+            pending: changes_from_json(&value["pending"]).or_else(|_| changes_from_json(&value["leaving"])).unwrap_or_default(),
+            times: times_from_json(&value["times"]),
+            looked: value["looked"].as_u64().unwrap_or(0),
+            old: value["old"].as_bool().unwrap_or(value.get("pending").is_none()),
             joined: value["joined"].as_bool().unwrap_or(false),
         })
     }
@@ -165,10 +180,21 @@ impl Memory {
     fn write(&self, path: &Path) -> Result<(), Error> {
         let value = json!({
             "machine": self.machine, "remote": self.remote, "joined": self.joined,
-            "seen": self.seen, "arriving": self.arriving, "leaving": changes_to_json(&self.leaving),
+            "seen": self.seen, "arriving": self.arriving, "pending": changes_to_json(&self.pending),
+            "arriving_times": times_to_json(&self.arriving_times), "times": times_to_json(&self.times),
+            "looked": self.looked, "old": self.old,
         });
         write_safely(path, &value.to_string()).map_err(|problem| Error(format!("couldn't save the sync state: {problem}")))
     }
+}
+
+fn times_to_json(times: &Times) -> Value {
+    times.iter().map(|(key, time)| (key.clone(), json!([time.millis, time.count]))).collect::<Map<_, _>>().into()
+}
+
+fn times_from_json(value: &Value) -> Times {
+    let one = |value: &Value| Some(Time { millis: value[0].as_u64()?, count: value[1].as_u64()? }).filter(|time| time.is_real());
+    value.as_object().into_iter().flatten().filter_map(|(key, value)| Some((key.clone(), one(value)?))).collect()
 }
 
 fn write_safely(path: &Path, text: &str) -> std::io::Result<()> {
@@ -187,6 +213,17 @@ pub trait Store {
     /// would look like you had removed your settings.
     fn read(&mut self) -> Result<(Values, Vec<String>), Error>;
 
+    /// When the file that holds this setting was last changed, if that's known.
+    fn changed_at(&self, _name: &str) -> Option<SystemTime> {
+        None
+    }
+
+    /// This is about to be replaced because the machine joins others that have something else
+    /// under the same name. If it's your own work, keep it under a name that isn't `taken`.
+    fn keep_copy(&mut self, _name: &str, _taken: &dyn Fn(&str) -> bool) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// Changes these settings. `Null` removes one. A setting that no longer has the value it
     /// had in `before` was changed meanwhile, and must be left alone. So must anything this
     /// version of the editor doesn't understand.
@@ -203,12 +240,83 @@ pub struct Report {
 pub struct Sync {
     folder: PathBuf,
     machine_name: String,
+    clock: fn() -> u64,
+}
+
+fn millis(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64)
 }
 
 impl Sync {
     /// `folder` is where this machine keeps its copy of the repository.
     pub fn new(folder: impl Into<PathBuf>, machine_name: impl Into<String>) -> Self {
-        Sync { folder: folder.into(), machine_name: machine_name.into() }
+        Sync { folder: folder.into(), machine_name: machine_name.into(), clock: || millis(SystemTime::now()) }
+    }
+
+    #[doc(hidden)]
+    pub fn with_clock(mut self, clock: fn() -> u64) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// Writes down what you changed, and when. Needs no connection, so that a change made
+    /// without one still counts from when you made it.
+    pub fn notice(&self, remote: &Remote, store: &mut dyn Store) -> Result<(), Error> {
+        if !self.memory_file().exists() {
+            return Ok(());
+        }
+        let _only = Lock::take(&self.folder)?;
+        let mut memory = Memory::read(&self.memory_file())?;
+        if memory.remote != remote.address() {
+            return Ok(());
+        }
+        self.look(&mut memory, store)?;
+        memory.write(&self.memory_file())
+    }
+
+    /// Reads the settings, and adds what's different to the changes that have to be sent.
+    fn look(&self, memory: &mut Memory, store: &mut dyn Store) -> Result<(Values, Vec<String>), Error> {
+        let now = (self.clock)();
+        let (local, missing) = store.read()?;
+        // What an interrupted sync did put in place isn't a change of yours.
+        let mut times = std::mem::take(&mut memory.arriving_times);
+        for (key, value) in std::mem::take(&mut memory.arriving) {
+            if local.get(&key).unwrap_or(&Value::Null) == &value {
+                memory.pending.remove(&key);
+                if let Some(time) = times.remove(&key) {
+                    memory.times.insert(key.clone(), time);
+                }
+                match value {
+                    Value::Null => drop(memory.seen.remove(&key)),
+                    value => drop(memory.seen.insert(key, value)),
+                }
+            }
+        }
+        let mut keys: BTreeSet<String> = memory.pending.keys().cloned().collect();
+        // Before joining, nothing counts as a change yet.
+        if memory.joined {
+            keys.extend(local.keys().chain(memory.seen.keys()).cloned());
+        }
+        for key in keys {
+            let value = local.get(&key).cloned().unwrap_or(Value::Null);
+            let pending = memory.pending.get(&key);
+            let before = pending.map(|record| &record.value).or(memory.seen.get(&key)).unwrap_or(&Value::Null);
+            let lost = value.is_null() && missing.iter().any(|start| key.starts_with(start.as_str()));
+            if *before == value || lost {
+                continue;
+            }
+            // Later than what you saw, whatever the clocks say.
+            let known = pending.map(|record| record.time).max(memory.times.get(&key).copied()).unwrap_or_default();
+            let time = known.after(self.made(&*store, &key, memory.looked, now))?;
+            memory.pending.insert(key, Record { value, time });
+        }
+        memory.looked = now;
+        Ok((local, missing))
+    }
+
+    /// When a change that was found now was made: not before we last looked, and not in the future.
+    fn made(&self, store: &dyn Store, key: &str, looked: u64, now: u64) -> u64 {
+        store.changed_at(key).map_or(now, millis).max(looked).min(now)
     }
 
     #[doc(hidden)]
@@ -236,43 +344,65 @@ impl Sync {
             // A different repository knows nothing about what was seen in the last one.
             memory = Memory { machine: memory.machine, remote: remote.address().to_string(), ..Memory::default() };
         }
-        // Saved before anything is sent, so this machine never writes under two names.
+        let (local, _missing) = self.look(&mut memory, store)?;
+        // Saved before anything is sent, so this machine never writes under two names, and what
+        // you changed keeps its time however long it takes to arrive.
         memory.write(&self.memory_file())?;
 
-        let repository = git::Repository::open(&self.folder.join("repository"), remote, allowed)?;
-        let (local, missing) = store.read()?;
-        // What an interrupted sync did put in place counts as seen.
-        for (key, value) in std::mem::take(&mut memory.arriving) {
-            if local.get(&key).unwrap_or(&Value::Null) == &value {
-                match value {
-                    Value::Null => drop(memory.seen.remove(&key)),
-                    value => drop(memory.seen.insert(key, value)),
-                }
-            }
-        }
+        let mut repository = git::Repository::open(&self.folder.join("repository"), remote, allowed)?;
         let mut tries = 0;
         let (latest, sent) = loop {
-            let base = repository.fetch()?;
+            let base = if tries == 0 { repository.fetch_or_rebuild()? } else { repository.fetch()? };
             let mut machines = BTreeMap::new();
             for (machine, text) in &base.files {
                 machines.insert(machine.clone(), read_records(text)?);
             }
             let before = merge(machines.iter());
-            // What did arrive last time isn't a new change, even if nobody said that it had.
-            for (key, record) in std::mem::take(&mut memory.leaving) {
-                if memory.joined && machines.get(&memory.machine).and_then(|mine| mine.get(&key)) == Some(&record) {
-                    match record.value {
-                        Value::Null => drop(memory.seen.remove(&key)),
-                        value => drop(memory.seen.insert(key, value)),
+            if !memory.joined {
+                // What's already shared wins, and the rest is added to it. But what this machine
+                // sent itself, before the answer got lost, isn't someone else's.
+                let mine = machines.get(&memory.machine);
+                let shared = |key: &str| before.get(key).filter(|record| !record.value.is_null());
+                memory.pending.retain(|key, _| shared(key).is_none() || mine.is_some_and(|mine| mine.contains_key(key)));
+                for (key, value) in &local {
+                    if memory.pending.contains_key(key) {
+                        continue;
+                    }
+                    if let Some(record) = shared(key) {
+                        if record.value != *value {
+                            store.keep_copy(key, &|name| before.contains_key(name) || local.contains_key(name))?;
+                        }
+                        memory.seen.insert(key.clone(), value.clone());
+                    } else {
+                        // Later than if it was once shared and then removed.
+                        let known = before.get(key).map_or(Time::default(), |record| record.time);
+                        let time = known.after(self.made(&*store, key, 0, memory.looked))?;
+                        memory.pending.insert(key.clone(), Record { value: value.clone(), time });
                     }
                 }
+                memory.joined = true;
+                memory.old = false;
+                memory.write(&self.memory_file())?;
+            } else if memory.old {
+                // From a version that didn't remember times. If the shared value is still the one
+                // you last saw, your change came after it.
+                for (key, record) in &mut memory.pending {
+                    let seen = memory.seen.get(key).unwrap_or(&Value::Null);
+                    if let Some(known) = before.get(key).filter(|known| known.value == *seen && known.time >= record.time) {
+                        record.time = known.time.after(record.time.millis)?;
+                    }
+                }
+                memory.old = false;
+                memory.write(&self.memory_file())?;
             }
-            let changes = self.changes(&memory, &local, &missing, &before)?;
+            // Anything newer from another machine wins, and needs no answer.
+            let mut changes = memory.pending.clone();
+            changes.retain(|key, record| before.get(key).is_none_or(|known| known.time <= record.time && known.value != record.value));
             if changes.is_empty() && base.is_ready() {
                 break (before, 0);
             }
             let sent = changes.len();
-            machines.entry(memory.machine.clone()).or_default().extend(changes.clone());
+            machines.entry(memory.machine.clone()).or_default().extend(changes);
             let text = write_records(&self.machine_name, &machines[&memory.machine]);
             if text.len() > git::MAX_FILE {
                 return error("your themes are too big to sync. Remove some, or make them smaller");
@@ -280,8 +410,6 @@ impl Sync {
             // Never send something that no machine could read.
             read_records(&text)?;
             check()?;
-            memory.leaving = changes;
-            memory.write(&self.memory_file())?;
             if repository.push(&base, &memory.machine, &text, &format!("Changes from {}", self.machine_name))? {
                 break (merge(machines.iter()), sent);
             }
@@ -293,6 +421,7 @@ impl Sync {
             std::thread::sleep(std::time::Duration::from_millis(100 << tries));
         };
 
+        let latest_times: Times = latest.iter().map(|(key, record)| (key.clone(), record.time)).collect();
         let wanted: Values = latest.into_iter().map(|(key, record)| (key, record.value)).collect();
         let incoming: Values = wanted
             .iter()
@@ -302,15 +431,11 @@ impl Sync {
         if !incoming.is_empty() {
             check()?;
             memory.arriving = incoming.clone();
-            // Until this has worked, the sync isn't finished, and this machine may have joined
-            // for the first time. What it knows now is what it had.
-            if !memory.joined {
-                memory.seen = local.clone();
-                memory.joined = true;
-            }
+            memory.arriving_times = incoming.keys().map(|key| (key.clone(), latest_times[key])).collect();
             memory.write(&self.memory_file())?;
             store.apply(&incoming, &local)?;
         }
+        let ended = (self.clock)();
         let after = if incoming.is_empty() { local.clone() } else { store.read()?.0 };
         let mut report = Report { sent, received: 0 };
         let keys: BTreeSet<&String> = local.keys().chain(after.keys()).chain(wanted.keys()).collect();
@@ -321,47 +446,24 @@ impl Sync {
             // If it changed while this was running, remember the old value, so that the next
             // sync notices. If it couldn't be applied, that isn't a change you made.
             let known = if now == wanted.get(key).filter(|value| !value.is_null()) || now == then { now } else { then };
+            if now == wanted.get(key).filter(|value| !value.is_null()) && let Some(time) = latest_times.get(key) {
+                memory.times.insert(key.clone(), *time);
+            }
             if let Some(value) = known {
                 seen.insert(key.clone(), value.clone());
             }
         }
         memory.seen = seen;
         memory.arriving.clear();
-        memory.leaving.clear();
-        memory.joined = true;
+        memory.arriving_times.clear();
+        // Each has now arrived, or something newer won.
+        memory.pending.clear();
+        // The files were changed by this, so their times no longer say when you did.
+        if !incoming.is_empty() {
+            memory.looked = ended;
+        }
         memory.write(&self.memory_file())?;
         Ok(report)
-    }
-
-    /// The changes made on this machine since the last sync.
-    fn changes(&self, memory: &Memory, local: &Values, missing: &[String], latest: &Records) -> Result<Records, Error> {
-        let highest = latest.values().map(|record| record.time).max().unwrap_or_default();
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64);
-        let keys: BTreeSet<&String> = local.keys().chain(memory.seen.keys()).collect();
-        let changes: Values = keys
-            .into_iter()
-            .filter_map(|key| {
-                let value = local.get(key).cloned().unwrap_or(Value::Null);
-                let known = latest.get(key);
-                // Already the latest everywhere, perhaps because the last sync was interrupted.
-                if known.map_or(&Value::Null, |record| &record.value) == &value {
-                    return None;
-                }
-                let changed = if memory.joined {
-                    memory.seen.get(key) != local.get(key)
-                } else {
-                    // When joining, what's already shared wins, and the rest is added to it.
-                    known.is_none()
-                };
-                let lost = value.is_null() && missing.iter().any(|start| key.starts_with(start.as_str()));
-                (changed && !lost).then(|| (key.clone(), value))
-            })
-            .collect();
-        if changes.is_empty() {
-            return Ok(Records::new());
-        }
-        let time = highest.after(now)?;
-        Ok(changes.into_iter().map(|(key, value)| (key, Record { value, time })).collect())
     }
 }
 
