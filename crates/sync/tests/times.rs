@@ -63,8 +63,8 @@ impl Store for Machine {
     fn changed_at(&self, key: &str) -> Option<SystemTime> {
         self.files_have_times.then(|| UNIX_EPOCH + Duration::from_millis(*self.changed.get(key).unwrap_or(&0)))
     }
-    fn keep_copy(&mut self, name: &str, taken: &dyn Fn(&str) -> bool) -> Result<(), Error> {
-        assert!(taken(name));
+    fn keep_copy(&mut self, name: &str, shared: &dyn Fn(&str) -> bool) -> Result<(), Error> {
+        assert!(shared(name));
         self.copies.push(name.into());
         Ok(())
     }
@@ -89,7 +89,7 @@ impl Machine {
         wait();
         self.engine().run(remote, self, &|| true)
     }
-    fn notice(&mut self, remote: &Remote) { self.engine().notice(remote, self).unwrap(); }
+    fn notice(&mut self) { self.engine().notice(self).unwrap(); }
     fn set(&mut self, key: &str, value: Value) {
         wait();
         if value.is_null() { self.values.remove(key); } else { self.values.insert(key.into(), value); }
@@ -100,7 +100,8 @@ impl Machine {
     fn forget_times(&self, change: impl FnOnce(&mut Value)) {
         let path = self.folder.join("state.json");
         let mut state: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        for new in ["pending", "times", "arriving_times", "looked", "old"] { state.as_object_mut().unwrap().remove(new); }
+        std::fs::remove_file(self.folder.join("changes.json")).unwrap();
+        for new in ["pending", "times", "arriving_times", "old"] { state.as_object_mut().unwrap().remove(new); }
         change(&mut state);
         std::fs::write(&path, state.to_string()).unwrap();
     }
@@ -117,7 +118,7 @@ fn the_latest_change_wins_whoever_syncs_first() {
             a.set("size", json!(14)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
             // The file says when, even if the editor was closed. Otherwise it was noticed.
             b.set("size", older.clone());
-            if !files_have_times { b.notice(&remote); }
+            if !files_have_times { b.notice(); }
             a.set("size", json!(16)); a.sync(&remote).unwrap();
             b.sync(&remote).unwrap(); a.sync(&remote).unwrap();
             assert_eq!((a.get("size"), b.get("size")), (json!(16), json!(16)), "{files_have_times} {older}");
@@ -142,6 +143,45 @@ fn a_change_keeps_its_time_until_it_arrives() {
     a.set("size", json!(16)); a.sync(&remote).unwrap();
     b.sync(&remote).unwrap(); a.sync(&remote).unwrap();
     assert_eq!((a.get("size"), b.get("size")), (json!(16), json!(16)));
+}
+
+#[test]
+fn the_same_value_again_is_still_a_newer_change() {
+    let folder = folder("again");
+    let remote = server(&folder);
+    let mut machines = ["a", "b", "c"].map(|name| Machine::new(&folder, name));
+    machines[0].set("size", json!(14));
+    for machine in &mut machines { machine.sync(&remote).unwrap(); }
+    for (i, size) in [(1, 20), (2, 16), (0, 20)] { machines[i].set("size", json!(size)); }
+    for i in [1, 0, 2, 0, 1] { machines[i].sync(&remote).unwrap(); }
+    assert_eq!(machines.map(|machine| machine.get("size")), [json!(20), json!(20), json!(20)]);
+}
+
+/// All settings are in one file, so its time isn't enough. What matters is that each change is
+/// written down when it's made, even while a sync is waiting for the network.
+#[test]
+fn a_change_during_a_slow_sync_isnt_made_newer_by_the_next_one() {
+    let folder = folder("slow");
+    let remote = server(&folder);
+    let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+    a.files_have_times = false;
+    a.set("size", json!(14)); a.set("height", json!(1)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    a.set("theme", json!("sea"));
+    let (mut waiting, engine, mut calls) = (a.clone(), a.engine(), 0);
+    let calls = std::cell::RefCell::new((&mut a, &mut calls));
+    let result = engine.run(&remote, &mut waiting, &|| {
+        let (a, calls) = &mut *calls.borrow_mut();
+        **calls += 1;
+        // It has begun, and then the connection is gone.
+        if **calls == 2 { a.set("size", json!(20)); a.notice(); }
+        **calls < 2
+    });
+    assert_eq!(result.unwrap_err().0, TURNED_OFF);
+    drop(calls);
+    b.set("size", json!(25)); b.sync(&remote).unwrap();
+    a.set("height", json!(2)); a.notice();
+    a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    assert_eq!((a.get("size"), b.get("size"), b.get("height")), (json!(25), json!(25), json!(2)));
 }
 
 #[test]
@@ -230,7 +270,7 @@ fn random_use_ends_with_the_latest_changes() {
                     machine.set(&key, value.clone());
                     latest.insert(key, value);
                     // While it's running, the editor looks after every change.
-                    machine.notice(&remote);
+                    machine.notice();
                 }
                 5 => {
                     lose_answers(&folder, true);
@@ -246,7 +286,7 @@ fn random_use_ends_with_the_latest_changes() {
                     machine.during = Some((key.clone(), value.clone()));
                     machine.sync(&remote).unwrap();
                     latest.insert(key, value);
-                    machine.notice(&remote);
+                    machine.notice();
                 }
                 _ => drop(machine.sync(&remote).unwrap()),
             }

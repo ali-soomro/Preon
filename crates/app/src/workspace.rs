@@ -33,6 +33,11 @@ use std::{
 /// Language servers get slow and use a lot of memory above this size.
 const MAX_SERVER_BYTES: usize = 20_000_000;
 
+/// Which screen the window is on. It stays the same when the computer restarts.
+fn screen_of(window: &Window, cx: &App) -> Option<String> {
+    Some(window.display(cx)?.uuid().ok()?.to_string())
+}
+
 pub struct Tab {
     pub(crate) id: u64,
     pub(crate) path: Option<PathBuf>,
@@ -231,6 +236,7 @@ impl Workspace {
         })
         .detach();
 
+        cx.observe_window_display(window, |this, window, cx| this.window_screen = screen_of(window, cx)).detach();
         cx.observe_window_activation(window, |this, window, _| {
             if window.is_window_active() {
                 this.window_activated();
@@ -306,7 +312,7 @@ impl Workspace {
             arriving: vec![],
             session_problem: false,
             window_bounds: None,
-            window_screen: None,
+            window_screen: screen_of(window, cx),
             config_version: 0,
             folder: None,
             recent: vec![],

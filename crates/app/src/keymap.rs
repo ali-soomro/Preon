@@ -220,7 +220,7 @@ fn canonical(keys: &str) -> Option<String> {
             key.modifiers.shift = false;
         }
         // And with a letter outside A to Z as its capital.
-        if let Some(capital) = capital(&key.key).filter(|_| key.modifiers.shift) {
+        if let Some(capital) = capital(&key.key.to_lowercase()).filter(|_| key.modifiers.shift) {
             key.key = capital;
             key.modifiers.shift = false;
         }
@@ -639,6 +639,7 @@ mod tests {
         let press = |key: &str, shift| pressed(&gpui::Keystroke { modifiers: gpui::Modifiers { platform: true, shift, ..Default::default() }, key: key.into(), key_char: None }).unwrap();
         assert_eq!((press("ö", false), press("Ö", false), press("s", true)), ("cmd-ö".into(), "cmd-Ö".into(), "cmd-shift-s".into()));
         assert_eq!((canonical("cmd-shift-ö"), canonical("super+shift+ö"), canonical("cmd-Ö")), (Some("cmd-Ö".into()), Some("cmd-Ö".into()), Some("cmd-Ö".into())));
+        assert_eq!((canonical("cmd-shift-Ö"), canonical("cmd-shift-ß")), (Some("cmd-Ö".into()), Some("cmd-shift-ß".into())));
         assert_eq!((pretty("cmd-Ö"), pretty("cmd-ö"), pretty("cmd-ß")), ("⇧⌘Ö".into(), "⌘Ö".into(), "⌘SS".into()));
         for (command, name) in Command::ALL { assert_eq!(command.name(), *name); }
         assert_eq!(Command::SelectAll.title(), "Select: All");

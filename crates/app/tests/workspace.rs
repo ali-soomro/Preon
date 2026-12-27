@@ -150,6 +150,17 @@ fn keybindings_reload_when_the_file_changes(cx: &mut TestAppContext) {
     assert_eq!(w.read_with(cx, |w, _| w.selected()), [""]);
     cx.simulate_keystrokes("cmd-k cmd-9");
     assert_eq!(w.read_with(cx, |w, _| w.selected()), ["abc"]);
+    // Keyboards report shift with a letter outside A to Z as its capital.
+    for keys in ["cmd-shift-Ö", "cmd-shift-ö", "cmd-Ö"] {
+        fs::write(config().join("keybindings.json"), format!("[{{ \"keys\": \"{keys}\", \"command\": \"edit.undo\" }}]")).unwrap();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("cmd-ö");
+        assert_eq!(text(&w, cx), "abc", "{keys}");
+        cx.simulate_keystrokes("cmd-Ö");
+        assert_eq!(text(&w, cx), "", "{keys}");
+        cx.simulate_input("abc");
+    }
 }
 
 const CODE: &str = "struct Point { int width; int height; };\nint area(Point p) { return p.width * p.height; }\nint main() {\n    Point q;\n    \n    return area(q);\n}\n";
@@ -521,11 +532,12 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
         ("keys/mac//cmd-d", json!(false)), ("keys/mac//cmd-7", json!("no.such")), ("themes/../../evil", json!("{}")),
         ("themes/Evil", json!("{}")), ("themes/odd", json!({ "text": 1 })),
         ("themes/sea", json!("{ \"colors\": { \"background\": \"#001122\" } }")),
+        ("themes/sand", json!("{ \"colors\": { \"background\": \"#112233\" } }")),
     ].into_iter().map(|(name, value)| (name.to_string(), value)).collect());
     other.run(&remote, &mut values, &|| true).unwrap();
     // This one has another theme with the same name.
     fs::create_dir_all(config().join("themes")).unwrap();
-    fs::write(config().join("themes/Sea.json"), "{ \"colors\": { \"background\": \"#334455\" } } // mine").unwrap();
+    for name in ["Sea.json", "Sand.json"] { fs::write(config().join("themes").join(name), "{ \"colors\": { \"background\": \"#334455\" } } // mine").unwrap(); }
 
     w.update(cx, |w, cx| w.sync_with(remote.address().to_string(), cx));
     wait("the first sync", &w, cx, |w| !w.is_syncing());
@@ -535,7 +547,8 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     assert!(!settings.contains("unknown"));
     assert!(config().join("themes/Sea.json").is_file() && !config().join("evil.json").exists() && !config().join("../evil.json").exists());
     let theme = |name: &str| fs::read_to_string(config().join("themes").join(name)).unwrap();
-    assert!(theme("Sea.json").contains("#001122") && theme("Sea 2.json").contains("#334455"));
+    assert!(theme("Sea.json").contains("#001122") && theme("Sand.json").contains("#112233") && theme("Sand 2.json").contains("#334455"));
+    assert!(!config().join("themes/Sea 2.json").exists(), "one copy of the same theme is enough");
     // The new shortcut works at once.
     tick(cx);
     cx.simulate_input("abc");
@@ -552,7 +565,7 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     other.run(&remote, &mut values, &|| true).unwrap();
     assert_eq!((&values.0["settings/theme"], &values.0["settings/font_size"], &values.0["settings/unknown"]), (&json!("Sea"), &json!(20), &json!(1)));
     assert!(!values.0.contains_key("settings/tab_size"));
-    assert!(values.0["themes/sea 2"].as_str().unwrap().contains("// mine"));
+    assert!(values.0["themes/sand 2"].as_str().unwrap().contains("// mine"));
 
     // Without a connection, a change still counts from when you made it.
     let font_size = || SettingsFolder.read().unwrap().0["settings/font_size"].clone();
@@ -575,7 +588,7 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     wait("the paused sync", &w, cx, |w| !w.is_syncing());
     assert!(w.read_with(cx, |w, _| w.sync_summary().contains("paused until settings.json is fixed")));
     // The whole folder disappearing brings everything back.
-    for name in ["keybindings.json", "settings.json", "themes/Sea.json", "themes/Sea 2.json"] { fs::remove_file(config().join(name)).unwrap(); }
+    for name in ["keybindings.json", "settings.json", "themes/Sea.json", "themes/Sand.json", "themes/Sand 2.json"] { fs::remove_file(config().join(name)).unwrap(); }
     fs::remove_dir(config().join("themes")).unwrap();
     w.update(cx, |w, cx| w.sync_now(cx));
     wait("the restoring sync", &w, cx, |w| !w.is_syncing());

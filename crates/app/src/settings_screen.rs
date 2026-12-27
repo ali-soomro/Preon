@@ -118,13 +118,17 @@ fn save_remote(remote: Option<&Remote>) -> Result<(), String> {
     }
 }
 
-/// `new` is for a repository you've just chosen, which isn't remembered until it works.
-fn sync(remote: &Remote, new: bool, cancelled: &AtomicBool) -> Result<Report, Error> {
+fn engine() -> Sync {
     // The name appears in the repository's history, so it says no more than it needs to.
     let kind = if cfg!(target_os = "macos") { "a Mac" } else if cfg!(windows) { "a Windows PC" } else { "a Linux PC" };
-    let engine = Sync::new(data_folder().join("sync"), kind);
+    Sync::new(data_folder().join("sync"), kind)
+}
+
+/// `new` is for a repository you've just chosen, which isn't remembered until it works.
+fn sync(remote: &Remote, new: bool, cancelled: &AtomicBool) -> Result<Report, Error> {
+    let engine = engine();
     // First, so that a change made without a connection keeps the time you made it.
-    engine.notice(remote, &mut SettingsFolder)?;
+    engine.notice(&mut SettingsFolder)?;
     github::check_private(remote)?;
     // Any window can turn it off, and that has to count for all of them.
     let allowed = || {
@@ -194,7 +198,10 @@ impl Workspace {
             return Err("That settings file is open with unsaved changes. Save or close it first.".into());
         }
         look::change(name, value.as_ref(), layer)?;
-        self.reload_config(cx);
+        // At once, so that what comes next starts from it. The rest is up to `watch_config`.
+        self.config_version += 1;
+        self.apply_look(look::read(), cx);
+        cx.notify();
         Ok(())
     }
 
@@ -212,12 +219,6 @@ impl Workspace {
         };
     }
 
-    /// Applies the files in the settings folder again, for something you just did.
-    fn reload_config(&mut self, cx: &mut Context<Self>) {
-        let config = Config::read(self.saved_tabs());
-        self.apply_config(config, cx);
-    }
-
     fn saved_tabs(&self) -> SavedTabs {
         let saved = self.tabs.iter().filter(|tab| !tab.document.is_modified() && tab.saving.is_none());
         saved.filter_map(|tab| Some((tab.path.clone()?, tab.disk))).collect()
@@ -226,11 +227,10 @@ impl Workspace {
     /// Returns any problems found.
     fn apply_config(&mut self, config: Config, cx: &mut Context<Self>) -> Vec<String> {
         self.config_version += 1;
-        look::apply(config.look.look);
-        look::match_window(cx);
+        self.apply_look(config.look, cx);
         self.apply_shortcuts(config.shortcuts, cx);
         if let Some(screen) = &mut self.settings {
-            (screen.values, screen.themes) = (config.look.values, config.themes);
+            screen.themes = config.themes;
         }
         for (path, before, text, disk) in config.tabs {
             // Not if you've changed or saved it since.
@@ -239,11 +239,19 @@ impl Workspace {
                 self.show_new_contents(index, &text, disk);
             }
         }
+        cx.notify();
+        config.problems
+    }
+
+    fn apply_look(&mut self, found: look::Loaded, cx: &mut Context<Self>) {
+        look::apply(found.look);
+        look::match_window(cx);
+        if let Some(screen) = &mut self.settings {
+            screen.values = found.values;
+        }
         for tab in &mut self.tabs {
             tab.reveal = true;
         }
-        cx.notify();
-        config.problems
     }
 
     /// Notices changes to the files in the settings folder, whoever makes them.
@@ -261,8 +269,16 @@ impl Workspace {
                 let now = cx.background_spawn(async move { stamps() }).await;
                 let mut config = None;
                 if now != last {
-                    let Ok((version, tabs)) = this.update(cx, |this, _| (this.config_version, this.saved_tabs())) else { break };
-                    config = Some((version, cx.background_spawn(async move { Config::read(tabs) }).await));
+                    let Ok((version, tabs, synced)) = this.update(cx, |this, _| (this.config_version, this.saved_tabs(), this.sync.remote.is_some())) else { break };
+                    let reading = cx.background_spawn(async move {
+                        if synced {
+                            // Also while a sync is running. With a mistake in a file, it waits
+                            // until that's fixed.
+                            let _ = engine().notice(&mut SettingsFolder);
+                        }
+                        Config::read(tabs)
+                    });
+                    config = Some((version, reading.await));
                 }
                 last = now;
                 let updated = this.update(cx, |this, cx| {
