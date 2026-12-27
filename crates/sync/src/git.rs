@@ -242,7 +242,7 @@ impl<'a> Repository<'a> {
     fn must(&self, args: &[&str], input: Option<&str>) -> Result<String, Error> {
         let output = self.git(args, input)?;
         if !output.ok {
-            return error(explain(&output.log));
+            return error(explain(&output.log, false));
         }
         String::from_utf8(output.out).map_err(|_| Error("a synced file is damaged".into()))
     }
@@ -323,7 +323,7 @@ impl<'a> Repository<'a> {
         let sent = format!("{commit}\n{}", base.commit.iter().map(|base| format!("^{base}\n")).collect::<String>());
         match self.git(&["pack-objects", "--quiet", "--revs", "--stdout"], Some(&sent)) {
             Ok(output) if !output.ok => Ok(Pushed::Damaged(Error(DAMAGED.into()))),
-            _ => error(explain(&log)),
+            _ => error(explain(&log, true)),
         }
     }
 
@@ -333,7 +333,7 @@ impl<'a> Repository<'a> {
             let mut command = self.command(args);
             command.env("GIT_INDEX_FILE", index);
             let output = run(command, None, self.allowed)?;
-            if output.ok { Ok(String::from_utf8_lossy(&output.out).trim().to_string()) } else { error(explain(&output.log)) }
+            if output.ok { Ok(String::from_utf8_lossy(&output.out).trim().to_string()) } else { error(explain(&output.log, false)) }
         };
         let store = |text: &str| Ok::<_, Error>(self.must(&["hash-object", "-w", "--stdin"], Some(text))?.trim().to_string());
         let mut files = vec![(format!("{FOLDER}{machine}.json"), store(text)?)];
@@ -417,15 +417,17 @@ pub(crate) fn tool(command: Command) -> Result<Result<String, String>, Error> {
 
 const UNKNOWN: &str = "Git reported a problem: ";
 const DAMAGED: &str = "the copy of your settings on this computer is damaged";
+const NOT_SIGNED_IN: &str = "you aren't signed in, or this account can't use that repository";
 const NO_REPOSITORY: &str = "that repository doesn't exist";
 
-fn explain(log: &str) -> String {
+/// What went wrong, in plain words. Before `pushing`, reading has always worked.
+fn explain(log: &str, pushing: bool) -> String {
     let has = |signs: &[&str]| signs.iter().any(|sign| log.contains(sign));
     if has(&["Could not resolve host", "Couldn't connect", "Failed to connect", "Network is unreachable", "Operation timed out", "Connection refused", "Connection timed out"]) {
         return "there's no connection to the server".into();
     }
     if has(&["Authentication failed", "could not read Username", "Permission denied (publickey", "terminal prompts disabled", "Invalid username or"]) {
-        return "you aren't signed in, or this account can't use that repository".into();
+        return NOT_SIGNED_IN.into();
     }
     if has(&["Host key verification failed"]) {
         return "this computer hasn't connected to that server before. Connect once with ssh in a terminal, then try again".into();
@@ -434,7 +436,7 @@ fn explain(log: &str) -> String {
         return format!("{NO_REPOSITORY}, or you can't see it");
     }
     if has(&["Write access to repository not granted", "protected branch", "[remote rejected]", "error: 403"]) {
-        return "you can read that repository, but not change it".into();
+        return if pushing { "you can read that repository, but not change it" } else { NOT_SIGNED_IN }.into();
     }
     let line = log.lines().find(|line| line.starts_with("fatal: ") || line.starts_with("error: ")).or(log.lines().next()).unwrap_or("");
     format!("{UNKNOWN}{}", line.trim_start_matches("fatal: ").trim_start_matches("error: "))
@@ -443,6 +445,27 @@ fn explain(log: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refused_reading_isnt_refused_changing() {
+        let folder = std::env::temp_dir().join(format!("editor-sync-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        // Such as GitHub for someone else's repository, and other servers for one you may not see.
+        let git = folder.join("git");
+        let path = format!("{}:{}", folder.display(), std::env::var("PATH").unwrap());
+        for (refused, expected) in [("ls-remote", "you aren't signed in, or this account can't use that repository"), ("push", "you can read that repository, but not change it")] {
+            let text = format!("#!/bin/sh\nfor a; do [ \"$a\" = {refused} ] && {{ echo 'remote: Write access to repository not granted.' >&2; echo \"fatal: unable to access 'https://x/': The requested URL returned error: 403\" >&2; exit 128; }}; done\nPATH=${{PATH#*:}} exec git \"$@\"\n");
+            std::fs::write(&git, text).unwrap();
+            std::fs::set_permissions(&git, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            let server = folder.join(format!("server-{refused}"));
+            assert!(Command::new("git").args(["init", "--quiet", "--bare"]).arg(&server).status().unwrap().success());
+            let remote = Remote::new(server.to_str().unwrap(), None, path.clone().into()).unwrap();
+            let repository = Repository::open(&folder.join(refused), &remote, &|| true).unwrap();
+            let result = repository.fetch().and_then(|base| repository.push(&base, "a", "{}", "x"));
+            assert_eq!(result.err().unwrap().0, expected);
+        }
+    }
 
     #[test]
     fn addresses() {

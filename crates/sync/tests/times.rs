@@ -60,6 +60,8 @@ struct Machine {
     broken: bool,
     /// Applying stops after this many changes.
     fails_after: Option<usize>,
+    /// This version doesn't understand it.
+    unreadable: Option<Value>,
 }
 
 impl Store for Machine {
@@ -78,6 +80,7 @@ impl Store for Machine {
     fn keep_copy(&mut self, name: &str, shared: &Values) -> Result<(), Error> {
         assert!(shared.contains_key(name) && self.is_work(name));
         // As in the app.
+        if shared.get(name) == self.unreadable.as_ref() && self.unreadable.is_some() { return Ok(()); }
         let text = self.values[name].clone();
         let kept = |(other, value): (&String, &Value)| other != name && *value == text && shared.get(other).is_none_or(|theirs| *theirs == text);
         if !self.values.iter().any(kept) {
@@ -90,7 +93,7 @@ impl Store for Machine {
     fn apply(&mut self, changes: &Values, before: &Values, noted: &dyn Fn(&str) -> bool) -> Result<(), Error> {
         for (i, (key, value)) in changes.iter().enumerate() {
             if self.fails_after == Some(i) { return Err(Error("disk full".into())); }
-            if self.values.get(key) != before.get(key) || noted(key) { continue; }
+            if self.values.get(key) != before.get(key) || noted(key) || Some(value) == self.unreadable.as_ref() { continue; }
             if value.is_null() { self.values.remove(key); } else { self.values.insert(key.clone(), value.clone()); }
         }
         Ok(())
@@ -107,7 +110,7 @@ impl Store for Shared<'_> {
 
 impl Machine {
     fn new(folder: &Path, name: &str) -> Self {
-        Machine { folder: folder.join(name), values: Values::new(), changed: BTreeMap::new(), changed_then: BTreeMap::new(), files_have_times: true, clock_wrong_by: 0, during: None, changes_during: vec![], copies: vec![], broken: false, fails_after: None }
+        Machine { folder: folder.join(name), values: Values::new(), changed: BTreeMap::new(), changed_then: BTreeMap::new(), files_have_times: true, clock_wrong_by: 0, during: None, changes_during: vec![], copies: vec![], broken: false, fails_after: None, unreadable: None }
     }
     fn engine(&self) -> Sync {
         CLOCK.set((CLOCK.get().0, self.clock_wrong_by));
@@ -910,6 +913,89 @@ fn work_that_arrived_unnoticed_isnt_new() {
             for _ in 0..3 { b.sync(&remote).unwrap(); a.sync(&remote).unwrap(); }
             assert_eq!((a.get("themes/mine"), b.get("themes/mine")), (last.clone(), last.clone()), "{way} {noticed}");
             assert!(a.copies.is_empty() && b.copies.is_empty(), "{way} {noticed}");
+        }
+    }); });
+}
+
+/// The other way around: theirs is the latest, so your edit before that is gone, as always. No copy.
+#[test]
+fn an_edit_of_work_that_arrived_unnoticed_isnt_new_either() {
+    for way in ["known", "answer", "during"] {
+        for theirs in [json!("a2"), Value::Null] {
+            let folder = folder("arrived-edit");
+            let remote = server(&folder);
+            let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+            a.set("size", json!(1)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+            b.set("themes/mine", json!("b1"));
+            if way == "during" { b.changes_during.push(("themes/mine".into(), json!("b2"))); }
+            if way == "answer" { lose_answers(&folder, true); }
+            assert_eq!(b.sync(&remote).is_ok(), way != "answer");
+            if way == "answer" { lose_answers(&folder, false); }
+            if way != "during" { b.set("themes/mine", json!("b2")); b.notice(); }
+            a.sync(&remote).unwrap();
+            a.set("themes/mine", theirs.clone()); a.sync(&remote).unwrap();
+            for _ in 0..3 { b.sync(&remote).unwrap(); a.sync(&remote).unwrap(); }
+            assert_eq!((a.get("themes/mine"), &a.values), (theirs.clone(), &b.values), "{way} {theirs}");
+            assert!(a.copies.is_empty() && b.copies.is_empty(), "{way} {theirs}: {:?}", b.values);
+        }
+    }
+}
+
+/// Also if this computer goes on changing it, and can't put theirs in place at first.
+#[test]
+fn work_that_arrived_unnoticed_isnt_new_later_either() {
+    std::thread::scope(|scope| for first in ["during", "answer"] { for second in ["none", "during", "unreadable"] { scope.spawn(move || {
+        for (who, last) in [("b", Value::Null), ("b", json!("b9")), ("a", Value::Null)] {
+            let folder = folder(&format!("arrived-later-{first}-{second}"));
+            let remote = server(&folder);
+            let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+            a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+            b.set("themes/mine", json!("b1")); b.notice();
+            if first == "during" { b.changes_during.push(("themes/mine".into(), json!("b2"))); b.sync(&remote).unwrap(); }
+            if first == "answer" {
+                lose_answers(&folder, true); assert!(b.sync(&remote).is_err()); lose_answers(&folder, false);
+                b.set("themes/mine", json!("b2")); b.notice();
+            }
+            a.sync(&remote).unwrap();
+            assert_eq!(a.get("themes/mine"), "b1");
+            a.set("themes/mine", json!("a2")); a.sync(&remote).unwrap();
+            if second == "unreadable" { b.unreadable = Some(json!("a2")); }
+            if second == "during" { b.changes_during.push(("themes/mine".into(), json!("b3"))); }
+            if second != "none" { b.sync(&remote).unwrap(); }
+            let machine = if who == "a" { &mut a } else { &mut b };
+            machine.set("themes/mine", last.clone()); machine.notice();
+            for _ in 0..2 { a.sync(&remote).unwrap(); b.sync(&remote).unwrap(); }
+            assert_eq!((a.get("themes/mine"), b.get("themes/mine")), (last.clone(), last.clone()), "{first} {second} {who} {last}");
+            assert!(a.copies.is_empty() && b.copies.is_empty(), "{first} {second} {who} {last}: {:?}", b.values);
+        }
+    }); } });
+}
+
+/// Once this computer has seen the removal, it's another one, whatever was sent before.
+#[test]
+fn work_made_again_after_a_removal_is_new() {
+    std::thread::scope(|scope| for way in ["plain", "during", "answer", "apply"] { scope.spawn(move || {
+        for b_first in [false, true] {
+            let folder = folder(&format!("made-again-{way}"));
+            let remote = server(&folder);
+            let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+            a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+            b.set("themes/mine", json!("b1"));
+            if way == "during" { b.changes_during.push(("themes/mine".into(), json!("b2"))); }
+            if way == "answer" { lose_answers(&folder, true); }
+            assert_eq!(b.sync(&remote).is_ok(), way != "answer");
+            if way == "answer" { lose_answers(&folder, false); }
+            a.sync(&remote).unwrap();
+            a.set("themes/mine", Value::Null); a.set("zoom", json!(1)); a.sync(&remote).unwrap();
+            if way == "apply" { b.fails_after = Some(1); }
+            assert_eq!(b.sync(&remote).is_ok(), way != "apply");
+            b.fails_after = None;
+            assert_eq!(b.get("themes/mine"), Value::Null);
+            if b_first { b.set("themes/mine", json!("b7")); b.notice(); }
+            a.set("themes/mine", json!("a7")); a.sync(&remote).unwrap();
+            if !b_first { b.set("themes/mine", json!("b7")); b.notice(); }
+            for _ in 0..2 { b.sync(&remote).unwrap(); a.sync(&remote).unwrap(); }
+            assert_eq!((a.get("themes/mine"), a.get("themes/mine 2"), &a.values), (json!("a7"), json!("b7"), &b.values), "{way} {b_first}");
         }
     }); });
 }

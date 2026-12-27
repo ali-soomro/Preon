@@ -152,7 +152,7 @@ struct Memory {
     /// Which journal that was. A new one says nothing about that.
     journal: String,
     /// The time of the first change to each that may have been sent to `remote`, because the
-    /// answer can get lost.
+    /// answer can get lost. Forgotten once this machine has seen it removed.
     tried: Times,
     /// The time of the change behind each value you've seen, also for removed settings.
     times: Times,
@@ -277,7 +277,10 @@ impl Memory {
                     self.times.insert(key.clone(), time);
                 }
                 match value {
-                    Value::Null => drop(self.seen.remove(&key)),
+                    Value::Null => {
+                        self.seen.remove(&key);
+                        self.tried.remove(&key);
+                    }
                     value => drop(self.seen.insert(key, value)),
                 }
             }
@@ -663,8 +666,7 @@ impl Sync {
                 .filter(|key| {
                     let sent = mine.and_then(|mine| mine.get(*key)).filter(|sent| !sent.value.is_null());
                     // Not something from before this machine used another repository.
-                    let arrived = sent.filter(|sent| memory.tried.get(*key).is_some_and(|first| *first <= sent.time));
-                    arrived.is_none_or(|sent| memory.times.get(*key).is_some_and(|known| sent.time < *known))
+                    !sent.is_some_and(|sent| memory.tried.get(*key).is_some_and(|first| *first <= sent.time))
                 })
                 .cloned()
                 .collect();
@@ -688,7 +690,10 @@ impl Sync {
             });
             // What nobody else has ever had from you.
             let mut unshared = memory.pending.clone();
-            unshared.retain(|key, record| !memory.seen.contains_key(key) && mine.and_then(|mine| mine.get(key)) != Some(record));
+            unshared.retain(|key, record| {
+                let is_new = if store.is_work(key) { is_new.contains(key) } else { !memory.seen.contains_key(key) };
+                is_new && mine.and_then(|mine| mine.get(key)) != Some(record)
+            });
             if changes.is_empty() && base.is_ready() {
                 break (before, 0, unshared);
             }
@@ -765,6 +770,9 @@ impl Sync {
             let yours = now_changed.get(key) != changed.get(key) || self.is_noted(key);
             if now == wanted.get(key).filter(|value| !value.is_null()) && !yours && let Some(time) = latest_times.get(key) {
                 memory.times.insert(key.clone(), *time);
+                if now.is_none() {
+                    memory.tried.remove(key);
+                }
             }
             // You've changed it since, so it's still something that they've never had.
             let still_unshared = unshared.contains_key(key) && now != wanted.get(key).filter(|value| !value.is_null());
