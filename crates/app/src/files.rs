@@ -5,7 +5,8 @@ use std::{
     fs::{self, File},
     io::{self, Read, Seek, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, SystemTime},
 };
 
@@ -94,6 +95,14 @@ fn read_settled(mut file: File, mut meanwhile: impl FnMut()) -> io::Result<(Stri
     Err(io::Error::other("another program keeps changing it"))
 }
 
+/// A path that nothing has yet. The name of the file isn't in it, because that can be as long as
+/// names can get.
+fn unused_path(folder: &Path, ending: &str) -> PathBuf {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_nanos());
+    folder.join(format!(".{}-{}-{time}-{}.{ending}", crate::NAME, std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)))
+}
+
 /// Writes a new file next to the old one, then swaps it in. A crash at any point leaves
 /// either the complete old file or the complete new one.
 ///
@@ -103,13 +112,11 @@ pub fn write<'a>(path: &Path, expected: Option<Stamp>, parts: impl Iterator<Item
     // Save through a symlink instead of replacing it.
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let folder = target.parent().ok_or_else(|| io::Error::other("no folder to save in"))?;
-    let name = target.file_name().ok_or_else(|| io::Error::other("no file name"))?.to_string_lossy();
     let existing = fs::metadata(&target).ok();
     if existing.as_ref().is_some_and(|metadata| metadata.permissions().readonly()) {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only"));
     }
-    let unique = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_nanos());
-    let temporary = folder.join(format!(".{name}.{}-{unique}.tmp", std::process::id()));
+    let temporary = unused_path(folder, "tmp");
     let mut ours = None;
     let result = (|| {
         // Only you can read it until it's as private as the file it replaces.
@@ -152,8 +159,7 @@ pub fn write<'a>(path: &Path, expected: Option<Stamp>, parts: impl Iterator<Item
 /// Deletes a file, but only if it's still the expected version.
 pub fn remove(path: &Path, expected: Stamp) -> io::Result<()> {
     let folder = path.parent().ok_or_else(|| io::Error::other("no folder"))?;
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let aside = folder.join(format!(".{name}.{}.deleted", std::process::id()));
+    let aside = unused_path(folder, "deleted");
     // Move it out of the way first. Then nobody can change it between checking and deleting.
     fs::rename(path, &aside)?;
     if stamp(&aside) == Some(expected) {
@@ -369,6 +375,17 @@ mod tests {
         write(&path, stamp(&path), ["new"].into_iter()).unwrap();
         let after = fs::metadata(&path).unwrap();
         assert_eq!((access(&path), after.gid(), after.permissions().mode() & 0o777), (vec!["0: group:everyone inherited allow read".to_string()], other, 0o640));
+    }
+
+    #[test]
+    fn long_names_can_be_saved_and_deleted() {
+        let folder = folder("long");
+        let path = folder.join("a".repeat(255));
+        fs::write(&path, "old").unwrap();
+        write(&path, stamp(&path), ["new"].into_iter()).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        remove(&path, stamp(&path).unwrap()).unwrap();
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
     }
 
     #[test]
