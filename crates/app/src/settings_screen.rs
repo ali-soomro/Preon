@@ -331,6 +331,9 @@ impl Workspace {
                         // Several quick changes are sent together.
                         this.sync_soon(Duration::from_secs(2));
                     }
+                    if std::mem::take(&mut this.config_outdated) {
+                        last.clear();
+                    }
                     if this.sync.due.is_some_and(|due| due <= Instant::now()) {
                         this.sync_now(cx);
                     }

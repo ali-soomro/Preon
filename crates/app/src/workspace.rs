@@ -210,6 +210,8 @@ pub struct Workspace {
     pub(crate) window_screen: Option<String>,
     /// Goes up when the settings are applied, so that nothing older is applied later.
     pub(crate) config_version: u64,
+    /// What's applied may not be the latest, so `watch_config` has to read it again.
+    pub(crate) config_outdated: bool,
     /// The folder you chose to work in.
     pub(crate) folder: Option<PathBuf>,
     pub(crate) recent: Vec<PathBuf>,
@@ -320,6 +322,7 @@ impl Workspace {
             window_bounds: None,
             window_screen: screen_of(window, cx),
             config_version: 0,
+            config_outdated: false,
             folder: None,
             recent: vec![],
             folders: vec![],
@@ -2342,6 +2345,29 @@ mod tests {
             assert_eq!(w.text(), "food;");
             assert_eq!(w.cursor().utf16, 4);
         });
+    }
+
+    #[gpui::test]
+    fn a_late_shortcut_never_replaces_newer_settings(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "");
+        let file = std::env::temp_dir().join(format!("editor-late-{}", std::process::id()));
+        std::fs::write(&file, "").unwrap();
+        let saved = |keys: &str| Ok((String::new(), format!("[{{ \"keys\": \"{keys}\", \"command\": \"edit.undo\" }}]"), files::stamp(&file).unwrap()));
+        workspace.update(cx, |w, cx| {
+            w.shortcut_saved(&file, saved("f8"), w.config_version, cx);
+            assert!(!w.config_outdated);
+            let started = w.config_version;
+            // Meanwhile, something else was applied.
+            w.shortcut_saved(&file, saved("f9"), w.config_version, cx);
+            w.shortcut_saved(&file, saved("f7"), started, cx);
+            assert!(w.config_outdated);
+        });
+        let undo = |cx: &mut VisualTestContext, keys: &str| cx.update(|_, cx| {
+            let keys = gpui::Keystroke::parse(String::leak(keys.to_string())).unwrap();
+            cx.key_bindings().borrow().all_bindings_for_input(&[keys]).iter().any(|binding| binding.action().partial_eq(&Run(Command::Undo)))
+        });
+        assert_eq!(["f7", "f8", "f9"].map(|keys| undo(cx, keys)), [false, false, true]);
+        std::fs::remove_file(file).unwrap();
     }
 
     #[gpui::test]

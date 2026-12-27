@@ -460,6 +460,35 @@ fn a_slow_look_never_makes_a_change_older() {
     assert_eq!((a.get("theme"), b.get("theme")), (json!("a's"), json!("a's")));
 }
 
+#[test]
+fn setting_the_clock_back_hides_no_change() {
+    for noted in [true, false] {
+        let folder = folder("back-clock");
+        let remote = server(&folder);
+        let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+        b.sync(&remote).unwrap();
+        a.clock_wrong_by = 3_600_000;
+        a.set("size", json!(14)); a.notice(); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        a.clock_wrong_by = 0;
+        b.set("size", json!(20)); b.sync(&remote).unwrap();
+        let shared = std::cell::RefCell::new(a);
+        let calls = Cell::new(0);
+        let engine = shared.borrow().engine();
+        engine.run(&remote, &mut Shared(&shared), &|| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                let mut a = shared.borrow_mut();
+                for size in [16, 14] { if noted { a.change("size", json!(size)); } else { a.set("size", json!(size)); a.notice(); } }
+            }
+            true
+        }).unwrap();
+        let mut a = shared.into_inner();
+        assert_eq!(a.get("size"), json!(14), "{noted}");
+        a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        assert_eq!((a.get("size"), b.get("size")), (json!(14), json!(14)), "{noted}");
+    }
+}
+
 /// Without notes, as if you've edited the file yourself.
 #[test]
 fn a_value_that_couldnt_arrive_can_be_yours_later() {

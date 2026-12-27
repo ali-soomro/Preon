@@ -63,7 +63,9 @@ impl Time {
         let next = if now > self.millis {
             Time { millis: now, count: 0 }
         } else if self.count + 1 < Time::END {
-            Time { count: self.count + 1, ..self }
+            // After a time from a clock that was ahead. Others can also make a change after that,
+            // so the count says when this one was made.
+            Time { count: (self.count + 1).max(now), ..self }
         } else {
             Time { millis: self.millis + 1, count: 0 }
         };
@@ -144,9 +146,9 @@ struct Memory {
     /// Your changes that aren't known to have arrived, each with the time it was made. The time
     /// never changes again, so sending one twice does no harm.
     pending: Records,
-    /// The time in the journal of the last change to each setting that was looked at. If it's
-    /// another one now, you've changed it again, perhaps back to what it was.
-    handled: BTreeMap<String, u64>,
+    /// The last change to each setting that was looked at, as in the journal. If it's another one
+    /// now, you've changed it again, perhaps back to what it was.
+    handled: Times,
     /// The time of the change behind each value you've seen, also for removed settings.
     times: Times,
     /// Written by a version that didn't remember times yet, and not synced since.
@@ -160,7 +162,8 @@ type Times = BTreeMap<String, Time>;
 #[derive(Default)]
 struct Journal {
     values: Values,
-    times: BTreeMap<String, u64>,
+    /// The time of each, and how many there have been. A clock that's set back can't change that.
+    times: Times,
     /// When this machine last looked at its settings. A change found later was made after that.
     looked: u64,
 }
@@ -196,7 +199,7 @@ impl Drop for Change {
 
 impl Journal {
     fn write(&self, path: &Path) -> Result<(), Error> {
-        let text = json!({ "values": self.values, "times": self.times, "looked": self.looked }).to_string();
+        let text = json!({ "values": self.values, "times": times_to_json(&self.times), "looked": self.looked }).to_string();
         write_safely(path, &text).map_err(|problem| Error(format!("couldn't save the sync state: {problem}")))
     }
 
@@ -205,7 +208,7 @@ impl Journal {
         let value: Value = fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         Journal {
             values: value["values"].as_object().into_iter().flatten().map(|(key, value)| (key.clone(), value.clone())).collect(),
-            times: numbers_from_json(&value["times"]),
+            times: times_from_json(&value["times"]),
             looked: value["looked"].as_u64().unwrap_or(0),
         }
     }
@@ -228,7 +231,7 @@ impl Memory {
             arriving_times: times_from_json(&value["arriving_times"]),
             // Versions before this one called it `leaving`.
             pending: changes_from_json(&value["pending"]).or_else(|_| changes_from_json(&value["leaving"])).unwrap_or_default(),
-            handled: numbers_from_json(&value["handled"]),
+            handled: times_from_json(&value["handled"]),
             times: times_from_json(&value["times"]),
             old: value["old"].as_bool().unwrap_or(value.get("pending").is_none()),
             joined: value["joined"].as_bool().unwrap_or(false),
@@ -257,7 +260,7 @@ impl Memory {
             "machine": self.machine, "remote": self.remote, "joined": self.joined,
             "seen": self.seen, "arriving": self.arriving, "pending": changes_to_json(&self.pending),
             "arriving_times": times_to_json(&self.arriving_times), "times": times_to_json(&self.times),
-            "handled": self.handled, "old": self.old,
+            "handled": times_to_json(&self.handled), "old": self.old,
         });
         write_safely(path, &value.to_string()).map_err(|problem| Error(format!("couldn't save the sync state: {problem}")))
     }
@@ -265,10 +268,6 @@ impl Memory {
 
 fn times_to_json(times: &Times) -> Value {
     times.iter().map(|(key, time)| (key.clone(), json!([time.millis, time.count]))).collect::<Map<_, _>>().into()
-}
-
-fn numbers_from_json(value: &Value) -> BTreeMap<String, u64> {
-    value.as_object().into_iter().flatten().filter_map(|(key, number)| Some((key.clone(), number.as_u64()?))).collect()
 }
 
 fn times_from_json(value: &Value) -> Times {
@@ -379,7 +378,7 @@ impl Sync {
 
     /// The settings, what's missing, and when you last changed each, if that's known. Those that
     /// a sync has just `applied` weren't changed by you.
-    fn write_down(&self, _turn: &Lock, store: &mut dyn Store, applied: &Values) -> Result<(Values, Vec<String>, BTreeMap<String, u64>), Error> {
+    fn write_down(&self, _turn: &Lock, store: &mut dyn Store, applied: &Values) -> Result<(Values, Vec<String>, Times), Error> {
         let path = self.folder.join("changes.json");
         let mut journal = Journal::read(&path);
         let first = journal.looked == 0;
@@ -422,8 +421,8 @@ impl Sync {
                 }
             };
             if let Some(made) = made {
-                let last = journal.times.entry(key.clone()).or_default();
-                *last = (*last).max(made);
+                let count = journal.times.get(&key).map_or(0, |last| last.count + 1);
+                journal.times.insert(key.clone(), Time { millis: made, count });
             }
             changed |= differs || made.is_some();
             match value {
@@ -447,7 +446,7 @@ impl Sync {
     }
 
     /// Reads the settings, and adds what's different to the changes that have to be sent.
-    fn look(&self, memory: &mut Memory, store: &mut dyn Store) -> Result<(Values, BTreeMap<String, u64>), Error> {
+    fn look(&self, memory: &mut Memory, store: &mut dyn Store) -> Result<(Values, Times), Error> {
         let (local, missing, changed) = self.write_down(&self.journal_turn()?, store, &memory.arriving)?;
         memory.settle(&local);
         let mut keys: BTreeSet<String> = memory.pending.keys().cloned().collect();
@@ -473,8 +472,8 @@ impl Sync {
         Ok((local, changed))
     }
 
-    fn changed_at(&self, changed: &BTreeMap<String, u64>, key: &str) -> u64 {
-        changed.get(key).copied().unwrap_or_else(self.clock)
+    fn changed_at(&self, changed: &Times, key: &str) -> u64 {
+        changed.get(key).map_or_else(self.clock, |time| time.millis)
     }
 
     #[doc(hidden)]
