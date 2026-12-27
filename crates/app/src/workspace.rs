@@ -2624,7 +2624,7 @@ mod tests {
                 let edits = lsp::text_edits(&json!([part(0, second - 3), part(second, end)]));
                 w.opened(w.active, Then::Apply(edits, name.into()), cx);
                 assert_eq!(w.text(), after.unwrap_or(text), "{name:?}");
-                assert_eq!(name_at(&Document::new(text), text.chars().next().unwrap().len_utf8()), 0..name.len());
+                assert_eq!(name_at(&Document::new(text), text.chars().next().unwrap().len_utf8()), 0..second - 3);
                 let _ = window;
             });
         }
