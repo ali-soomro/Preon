@@ -611,6 +611,36 @@ def test_last(): assert 1 == 2
 /// Not a test by itself: the next one runs it in a process of its own.
 #[test]
 #[ignore]
+fn run_while_python_leaves_out_assertions() {
+    let file = write("optimized.py", "from apart import is_checked\ndef test_a(): assert False\ndef test_b(): assert 1 != 1\ndef test_c(): assert is_checked()\n");
+    fs::write(file.with_file_name("apart.py"), "def is_checked():\n    try: assert False\n    except AssertionError: return True\n").unwrap();
+    let status: Vec<_> = run(&file).0.iter().map(|result| result.status).collect();
+    assert_eq!(status, [Status::Failed, Status::Failed, Status::Passed]);
+    let (results, _) = run(&write("optimized-program.py", "assert False\n"));
+    assert_eq!(results[0].status, Status::Failed);
+}
+
+#[test]
+fn assertions_count_whatever_the_options() {
+    for level in ["1", "2"] {
+        let mut runs = std::process::Command::new(std::env::current_exe().unwrap());
+        runs.args(["--ignored", "--exact", "run_while_python_leaves_out_assertions"]).env("PYTHONOPTIMIZE", level);
+        assert!(runs.status().unwrap().success());
+    }
+    for (name, flags, code) in [
+        ("release.c", "-DNDEBUG\n", "#include <assert.h>\nvoid test_bad(void) { assert(0); }\nvoid test_flag(void) {\n#ifndef NDEBUG\n    assert(0);\n#endif\n}\n"),
+        ("release.cpp", "-std=c++17\n-DNDEBUG\n", "#include <cassert>\nvoid test_bad() { assert(0); }\nvoid test_flag() {\n#ifndef NDEBUG\n    assert(0);\n#endif\n}\n"),
+    ] {
+        let file = write(name, code);
+        fs::write(file.with_file_name("compile_flags.txt"), flags).unwrap();
+        let (results, _) = run(&file);
+        assert_eq!((get(&results, "test_bad").status, get(&results, "test_flag").status), (Status::Failed, Status::Passed), "{results:#?}");
+    }
+}
+
+/// Not a test by itself: the next one runs it in a process of its own.
+#[test]
+#[ignore]
 fn quit_during_a_run() {
     for (name, code) in [("quit-endless.py", "while True: pass\n"), ("quit-endless.cpp", "int main() { volatile int x = 0; while (true) x = 1; }\n")] {
         let (send, events) = channel();

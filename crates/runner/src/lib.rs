@@ -604,6 +604,8 @@ impl Job {
         command
             .current_dir(near.as_ref().unwrap_or(&self.file).parent().unwrap_or(Path::new("/")))
             .env("PATH", &self.tools.search_path)
+            // It would leave out assertions.
+            .env_remove("PYTHONOPTIMIZE")
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .env("PYTHONIOENCODING", "utf-8")
             .stdin(Stdio::null())

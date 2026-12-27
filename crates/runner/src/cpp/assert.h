@@ -1,7 +1,11 @@
 // Used while the editor runs your tests, in place of the system's <assert.h>.
 // It works the same, but also reports both sides of a failed comparison.
 #if !defined(__cplusplus) || __cplusplus < 202002L
+// Tests have to fail even if the project turns assertions off.
+#pragma push_macro("NDEBUG")
+#undef NDEBUG
 #include_next <assert.h>
+#pragma pop_macro("NDEBUG")
 #else
 #ifndef EDITOR_TEST_ASSERT_H
 #define EDITOR_TEST_ASSERT_H
