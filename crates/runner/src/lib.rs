@@ -278,11 +278,17 @@ fn tested_file(test: &Path) -> Option<PathBuf> {
 
 /// Finds a file and a line in it in what a tool printed.
 fn mentions(file: &Path) -> Option<Regex> {
-    // Apple's memory checker garbles anything that isn't plain ASCII, so allow any text there.
+    // Apple's tools garble anything that isn't plain ASCII, but it never becomes ASCII.
     let name = file.file_name()?.to_string_lossy().into_owned();
-    let parts: Vec<String> = name.split(|c: char| !c.is_ascii()).map(regex::escape).collect();
-    let name = parts.join(".*?");
-    Regex::new(&format!(r#"(?:^|[^\w.-]){name}(?::|", line )(\d+)"#)).ok()
+    let mut pattern = String::new();
+    for c in name.chars() {
+        if c.is_ascii() {
+            pattern += &regex::escape(&c.to_string());
+        } else if !pattern.ends_with("]+") {
+            pattern += r"[^\x00-\x7F]+";
+        }
+    }
+    Regex::new(&format!(r#"(?:^|[\s/"'(])({pattern})(?::|", line )(\d+)"#)).ok()
 }
 
 /// Where a test's code is: its file, and the first and last line inside it, from 1.
@@ -652,11 +658,14 @@ impl Job {
             let output = output.trim_end().to_string();
             return Ok(Some((TestResult { name, status: Status::Passed, millis, message: String::new(), sides: None, place: None, code: String::new(), output }, None)));
         }
-        let calls = self.calls(&errors, &program);
+        // Looking them up can be slow. Other problems come with their place, so then they only
+        // matter for tests that are too long to show completely.
+        let needed = errors.contains("ERROR: AddressSanitizer: ") || origin.is_some_and(|(_, (first, last))| last - first >= MOST);
+        let calls = if needed { self.calls(&errors, &program) } else { vec![] };
         let (message, place) = self.explain(&errors, &calls).or_else(|| self.explain(&output, &calls)).unwrap_or_else(|| (describe(status), None));
         let at = origin.and_then(|(file, (first, last))| {
             let place = mentions(file)?;
-            let mut lines = calls.iter().filter_map(|line| place.captures(line)?[1].parse().ok());
+            let mut lines = calls.iter().filter_map(|line| place.captures(line)?[2].parse().ok());
             // Not a helper in the same file.
             lines.find(|line| (first..=last).contains(&line))
         });
@@ -709,7 +718,8 @@ impl Job {
         let line_in = |text: &str| {
             let found = files.iter().filter_map(|(place, file)| {
                 let found = place.captures_iter(text).last()?;
-                Some((found.get(0)?.end(), file.clone(), found[1].parse().ok()?))
+                // The longest name, if one ends like the other.
+                Some(((found.get(0)?.end(), found[1].len()), file.clone(), found[2].parse().ok()?))
             });
             found.max_by_key(|(at, ..)| *at).map(|(_, file, line)| (file, line))
         };
@@ -976,6 +986,19 @@ mod tests {
         );
         assert_eq!(found.names, ["test_a", "test_b", "test_c", "a::b::c::test_d", "test_e", "test_last"]);
         assert_eq!(found.unusable, ["test_bool", "test_with"]);
+    }
+
+    #[test]
+    fn finds_files_in_what_was_printed() {
+        let line = |file: &str, text: &str| mentions(Path::new(file)).unwrap().captures(text).map(|found| found[2].to_string());
+        assert_eq!(line("sums.cpp", "f() (in run) (/x/tests/../sums.cpp:4)"), Some("4".into()));
+        assert_eq!(line("sums.cpp", "f() (in run) (/x/tests/test_sums.cpp:4)"), None);
+        // As it is, and garbled.
+        for text in ["(/x/tests/test_解法.cpp:5)", "(/x/tests/test_Ëß£Ê≥ï.cpp:5)"] {
+            assert_eq!((line("test_解法.cpp", text), line("解法.cpp", text)), (Some("5".into()), None), "{text}");
+        }
+        assert_eq!(line("解法.cpp", "/x/Ëß£Ê≥ï.cpp:7:3: runtime error"), Some("7".into()));
+        assert_eq!(line("a 漢 b.py", "  File \"/x/a 漢 b.py\", line 12, in f"), Some("12".into()));
     }
 
     #[test]

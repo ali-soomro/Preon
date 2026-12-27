@@ -723,19 +723,21 @@ mod tests {
     use editor_runner::{Event, Run, Tools};
     use std::{sync::{Mutex, mpsc::channel}, time::Duration};
 
+    /// With plenty of time, because this is about being right, and the computer may be slow and
+    /// busy. check.py checks that right answers are quick enough.
     fn run(file: PathBuf) -> Vec<TestResult> {
-        run_until(file, |_| false)
+        run_until(file, Duration::from_secs(90), |_| false)
     }
 
     /// Stops early once a result is `enough`.
-    fn run_until(file: PathBuf, enough: fn(&TestResult) -> bool) -> Vec<TestResult> {
+    fn run_until(file: PathBuf, limit: Duration, enough: fn(&TestResult) -> bool) -> Vec<TestResult> {
         let (send, events) = channel();
-        let tools = |_: &Path| Tools {
+        let tools = move |_: &Path| Tools {
             python: crate::languages::find("python3"),
             c: None,
             cpp: crate::languages::find("clang++"),
             search_path: crate::languages::search_path(),
-            limit: Duration::from_secs(10),
+            limit,
             both: true,
         };
         let _run = Run::start(file, tools, move |event| drop(send.send(event)));
@@ -826,7 +828,7 @@ mod tests {
         let read = |path: &Path| std::fs::read_to_string(path).unwrap();
         let waiting = Mutex::new(PROBLEMS.iter().flat_map(|problem| &problem.versions).collect::<Vec<_>>());
         std::thread::scope(|scope| {
-            for _ in 0..8 {
+            for _ in 0..std::thread::available_parallelism().map_or(4, usize::from) {
                 scope.spawn(|| loop {
                     let Some(version) = waiting.lock().unwrap().pop() else { return };
                     let name = &version.file;
@@ -844,7 +846,7 @@ mod tests {
                             assert!(version.is_solved_by(&run(place(version, "right", &read(&file)))), "{} was rejected", file.display());
                         }
                         for file in answers("wrong", stem) {
-                            let results = run_until(place(version, "wrong", &read(&file)), |result| result.status != Status::Passed);
+                            let results = run_until(place(version, "wrong", &read(&file)), Duration::from_secs(10), |result| result.status != Status::Passed);
                             assert!(results.last().is_some_and(|result| result.status != Status::Passed), "{} was accepted", file.display());
                         }
                     }

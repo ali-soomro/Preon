@@ -461,3 +461,14 @@ fn deep_recursion_is_fine_in_cpp_but_not_endless_recursion() {
     assert_eq!(results[0].status, Status::Passed, "{results:?}");
     assert!(results[1].message.contains("stack space") && results[1].millis < 3000., "{results:?}");
 }
+
+#[test]
+fn crashes_are_found_in_files_with_any_name() {
+    let main = write("解法.cpp", "int solve(int x) {\n    int* p = new int[1]{1};\n    return p[x];\n}\n");
+    let tests = main.parent().unwrap().join("tests");
+    fs::create_dir_all(&tests).unwrap();
+    let file = tests.join("test_解法.cpp");
+    fs::write(&file, "#include \"../解法.cpp\"\n#include <vector>\nvoid test_answer() {\n    solve(3);\n}\nvoid test_itself() {\n    std::vector<int> v = {1};\n    volatile int x = v.data()[1];\n}\n").unwrap();
+    let (results, _) = run(&file);
+    assert_eq!((results[0].place.clone(), results[1].place.clone()), (Some((main, 3)), Some((file, 8))), "{results:?}");
+}
