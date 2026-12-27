@@ -825,12 +825,17 @@ impl Workspace {
         tab.document.edit(smallest_edit(&tab.text(), text).into_iter().collect());
         let state = tab.document.begin_save();
         tab.document.mark_saved(state);
-        self.popup = None;
+        self.end_completion();
         self.changed(index);
     }
 
-    pub(crate) fn close_popups(&mut self) {
+    fn end_completion(&mut self) {
         self.popup = None;
+        self.list_wanted = None;
+    }
+
+    pub(crate) fn close_popups(&mut self) {
+        self.end_completion();
         self.hover = None;
         self.rename = None;
         self.goto = None;
@@ -1191,18 +1196,15 @@ impl Workspace {
                 // Otherwise it starts a new line, as if the list weren't there.
                 Newline if self.is_choosing() => return self.accept_completion(),
                 Indent => return self.accept_completion(),
-                Cancel => {
-                    self.list_wanted = None;
-                    return self.popup = None;
-                }
+                Cancel => return self.end_completion(),
                 _ => {}
             }
         }
         let had_hover = self.hover.take().is_some();
         // Deleting narrows or widens the list. Anything else closes it.
         let keep_popup = *command == DeleteLeft && self.popup.is_some();
-        if !keep_popup {
-            self.popup = None;
+        if *command != DeleteLeft {
+            self.end_completion();
         }
         self.marked = None;
         let page = ((f32::from(self.bounds.size.height) / look().line_height) as isize - 2).max(1);
@@ -1315,6 +1317,10 @@ impl Workspace {
         // Selecting everything shouldn't jump to the end of the file.
         self.tab_mut().reveal |= *command != SelectAll && *command != Copy;
         self.changed(self.active);
+        if *command == DeleteLeft && self.typed_word().is_empty() {
+            // Whatever comes next here is another word.
+            self.list_wanted = None;
+        }
         if keep_popup {
             self.filter_popup();
         }
@@ -1526,7 +1532,7 @@ impl Workspace {
                     Err(error) => return this.message = error,
                 };
                 let count = edits.len();
-                this.popup = None;
+                this.end_completion();
                 this.tab_mut().document.edit(edits);
                 this.changed(this.active);
                 if all {
@@ -1668,12 +1674,12 @@ impl Workspace {
         let last = text.chars().last().unwrap_or(' ');
         let word = last.is_alphanumeric() || last == '_';
         if word || self.is_after_member_sign() {
-            if word { self.filter_popup() } else { self.popup = None }
+            if word { self.filter_popup() } else { self.end_completion() }
             if self.tab().document.selections().len() == 1 {
                 self.ask(Ask::Completion);
             }
         } else {
-            self.popup = None;
+            self.end_completion();
         }
     }
 
@@ -1963,7 +1969,7 @@ impl Workspace {
                 let asked = self.list_wanted == Some((self.tab().id, self.typed_word().start));
                 // This may only bring the list up to date, so what you've picked stays.
                 let picked = self.popup.as_ref().filter(|popup| popup.moved).map(|popup| popup.item(popup.selected).clone());
-                let picked = picked.and_then(|picked| items.iter().position(|item| (&item.label, &item.text) == (&picked.label, &picked.text)));
+                let picked = picked.and_then(|picked| items.iter().position(|item| item.is_like(&picked)));
                 let (shown, moved) = (picked.into_iter().collect(), picked.is_some());
                 self.popup = Some(Popup { items, replaces, extra, shown, fits: vec![], selected: 0, begun: false, moved, asked });
                 self.filter_popup();
@@ -2025,7 +2031,7 @@ impl Workspace {
                 match (result, this.index_of(id)) {
                     (Ok(Some(edit)), Some(index)) if this.tabs[index].document.version() == version => {
                         this.tabs[index].document.edit(vec![edit]);
-                        this.popup = None;
+                        this.end_completion();
                         this.changed(index);
                     }
                     (Err(error), _) => this.message = format!("Couldn't format: {error}"),
@@ -2053,7 +2059,7 @@ impl Workspace {
             return false;
         }
         document.edit(edits);
-        self.popup = None;
+        self.end_completion();
         self.changed(index);
         true
     }
@@ -2077,7 +2083,7 @@ impl Workspace {
         let starts = popup.replaces.iter().flatten().map(|(start, _)| *start);
         let changes = popup.extra.iter().flatten().filter(|(after, _)| !after).map(|(_, edit)| edit.range.end);
         if !offers || starts.chain(changes).any(|at| at > word.end) {
-            self.list_wanted = None;
+            self.end_completion();
             return;
         }
         let picked = popup.moved.then(|| popup.shown[popup.selected]);
@@ -2102,6 +2108,7 @@ impl Workspace {
 
     fn accept_completion(&mut self) {
         let Some(popup) = self.popup.take() else { return };
+        self.end_completion();
         let index = popup.shown[popup.selected];
         let typed = self.typed_word();
         let document = &mut self.tabs[self.active].document;
@@ -2491,7 +2498,7 @@ impl EntityInputHandler for Workspace {
     }
 
     fn replace_and_mark_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, selected: Option<Range<usize>>, window: &mut Window, cx: &mut Context<Self>) {
-        self.popup = None;
+        self.end_completion();
         let ranges = self.input_ranges(range);
         // Where each one is once the ones before it are replaced.
         let mut starts = vec![];
@@ -2861,22 +2868,47 @@ mod tests {
                 assert_eq!(w.text(), "foo_bar", "{refreshed}");
             }
             // It ends with the word, with Escape, and when nothing is left of it.
-            for (keys, text) in [(&[" ", "fb"][..], "fb fb\n"), (&["escape", "a"], "fba\n"), (&["delete", "delete", "fb"], "fb\n")] {
-                w.tab_mut().document = Document::new("");
-                w.typed("fb");
-                w.run(&Run(Command::Complete), window, cx);
-                w.answered(Ask::Completion, json!([{ "label": "foo_bar" }]), window, cx);
-                for key in keys {
-                    match *key {
-                        "escape" => w.run(&Run(Command::Cancel), window, cx),
-                        "delete" => w.run(&Run(Command::DeleteLeft), window, cx),
-                        text => w.typed(text),
+            for (keys, text) in [
+                (&[" ", "fb"][..], "fb fb\n"),
+                (&["escape", "a"], "fba\n"),
+                (&["delete", "delete", "fb"], "fb\n"),
+                (&["take", "select", "fb"], "fb\n"),
+                (&["select", "fb"], "fb\n"),
+            ] {
+                for answered in [true, false] {
+                    w.tab_mut().document = Document::new("");
+                    w.typed("fb");
+                    w.run(&Run(Command::Complete), window, cx);
+                    if answered { w.answered(Ask::Completion, json!([{ "label": "foo_bar" }]), window, cx); }
+                    for key in keys {
+                        match *key {
+                            "escape" => w.run(&Run(Command::Cancel), window, cx),
+                            "delete" => w.run(&Run(Command::DeleteLeft), window, cx),
+                            "take" => w.run(&Run(Command::Indent), window, cx),
+                            "select" => w.run(&Run(Command::SelectAll), window, cx),
+                            text => w.typed(text),
+                        }
                     }
+                    w.answered(Ask::Completion, json!([{ "label": "foo_bar" }]), window, cx);
+                    w.run(&Run(Command::Newline), window, cx);
+                    assert_eq!(w.text(), text, "{keys:?} {answered}");
                 }
-                w.answered(Ask::Completion, json!([{ "label": "foo_bar" }]), window, cx);
-                w.run(&Run(Command::Newline), window, cx);
-                assert_eq!(w.text(), text, "{keys:?}");
             }
+            // Two can only differ in what they import.
+            let from = |module: &str, end: usize| {
+                let at = |c: usize| json!({ "line": 1, "character": c });
+                let import = json!([{ "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } }, "newText": format!("from {module} import Pattern\n") }]);
+                json!({ "label": "Pattern", "additionalTextEdits": import, "textEdit": { "range": { "start": at(0), "end": at(end) }, "newText": "Pattern" } })
+            };
+            w.tab_mut().document = Document::new("\n");
+            w.tab_mut().document.set_selections(vec![Selection::cursor(1)]);
+            w.typed("Pa");
+            w.answered(Ask::Completion, json!([from("re", 2), from("typing", 2)]), window, cx);
+            w.run(&Run(Command::Down), window, cx);
+            w.typed("t");
+            w.answered(Ask::Completion, json!([from("re", 3), from("typing", 3)]), window, cx);
+            w.run(&Run(Command::Newline), window, cx);
+            assert_eq!(w.text(), "from typing import Pattern\n\nPattern");
             // The next one that opens by itself isn't.
             w.tab_mut().document = Document::new("");
             w.typed("fb");
