@@ -33,6 +33,47 @@ use std::{
 /// Language servers get slow and use a lot of memory above this size.
 const MAX_SERVER_BYTES: usize = 20_000_000;
 
+/// The usual way to write the same letters (NFKC).
+#[cfg(target_os = "macos")]
+fn normal(text: &str) -> String {
+    use std::ffi::c_void;
+    #[repr(C)]
+    struct Part {
+        start: isize,
+        length: isize,
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFStringCreateMutable(allocator: *const c_void, most: isize) -> *mut c_void;
+        fn CFStringAppendCharacters(string: *mut c_void, units: *const u16, count: isize);
+        fn CFStringNormalize(string: *mut c_void, form: isize);
+        fn CFStringGetLength(string: *const c_void) -> isize;
+        fn CFStringGetCharacters(string: *const c_void, part: Part, units: *mut u16);
+        fn CFRelease(string: *const c_void);
+    }
+    const NFKC: isize = 3;
+    let units: Vec<u16> = text.encode_utf16().collect();
+    // SAFETY: the string is made and released here, and both buffers have the lengths given.
+    let units = unsafe {
+        let string = CFStringCreateMutable(std::ptr::null(), 0);
+        if string.is_null() {
+            return text.to_string();
+        }
+        CFStringAppendCharacters(string, units.as_ptr(), units.len() as isize);
+        CFStringNormalize(string, NFKC);
+        let mut units = vec![0; CFStringGetLength(string) as usize];
+        CFStringGetCharacters(string, Part { start: 0, length: units.len() as isize }, units.as_mut_ptr());
+        CFRelease(string);
+        units
+    };
+    String::from_utf16_lossy(&units)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn normal(text: &str) -> String {
+    text.to_string()
+}
+
 pub struct Tab {
     pub(crate) id: u64,
     pub(crate) path: Option<PathBuf>,
@@ -157,7 +198,7 @@ pub(crate) struct Popup {
     /// You moved in it. Otherwise it only offers something, and must not get in the way of
     /// starting a new line.
     moved: bool,
-    /// You asked for everything that fits, without typing anything first.
+    /// You asked for everything, without typing anything first.
     asked: bool,
 }
 
@@ -770,15 +811,14 @@ impl Workspace {
             Then::Apply(edits, name) => {
                 // The file may have changed since the language server read it.
                 let document = &self.tabs[index].document;
+                let python = self.tabs[index].path.as_ref().is_some_and(|path| path.extension().is_some_and(|it| it == "py" || it == "pyi"));
                 let there = |edit: &TextEdit| {
-                    let (start, end) = (document.offset(edit.range.start), document.offset(edit.range.end));
+                    let range = document.offset(edit.range.start)..document.offset(edit.range.end);
                     // The whole name, and not part of a longer one.
-                    let found = document.slice(start..end.max(start)).find(&name).map_or(start, |at| start + at);
-                    let word = document.word_at(found);
-                    let text = document.slice(word.clone());
+                    let text = document.slice(document.word_at(range.start));
                     // Python also takes other ways to write the same letters, such as an e with a
-                    // separate accent. The server knows those.
-                    text == name || (word == (start..end) && !word.is_empty() && !(text.is_ascii() && name.is_ascii()))
+                    // separate accent.
+                    document.word_at(range.start) == range && (text == name || python && normal(&text) == normal(&name))
                 };
                 if edits.iter().all(there) {
                     self.apply(index, edits);
@@ -1901,7 +1941,7 @@ impl Workspace {
         let after_member_sign = self.is_after_member_sign();
         let Some(popup) = &mut self.popup else { return };
         popup.begun |= !typed.is_empty();
-        let offers = popup.asked || !typed.is_empty() || (after_member_sign && !popup.begun);
+        let offers = !typed.is_empty() || (!popup.begun && (popup.asked || after_member_sign));
         // After deleting everything that was typed, there's nothing to complete. And after
         // deleting more than that, the list no longer knows what to replace.
         let starts = popup.replaces.iter().flatten().map(|(start, _)| *start);
@@ -2476,6 +2516,14 @@ mod tests {
             w.run(&Run(Command::Down), window, cx);
             delete(w, window, cx);
         }), "x.\n");
+        // Also of a list that you asked for before typing anything.
+        assert_eq!(enter_after(cx, "/a.py", "", "ValueError", |w, window, cx| {
+            w.list_wanted = true;
+            w.answered(Ask::Completion, json!([{ "label": "ValueError" }]), window, cx);
+            assert!(w.popup.is_some());
+            w.typed("v");
+            w.run(&Run(Command::DeleteLeft), window, cx);
+        }), "\n");
     }
 
     #[gpui::test]
@@ -2548,14 +2596,14 @@ mod tests {
             assert!(w.message().contains(".h changed meanwhile"), "{}", w.message());
         });
         // Two ways to write é, which are one name in Python. The last é is part of another.
-        for (name, text, after) in [("caf\u{e9}", "caf\u{e9}=1;cafe\u{301}", Some("x=1;x")), ("cafe\u{301}", "caf\u{e9}=1;cafe\u{301}", Some("x=1;x")), ("cafe", "cafe=1;cafe\u{301}", None), ("x", "x=1;xx\u{302}", None)] {
+        for (name, text, after) in [("foo", "foo=1; foo;", None), ("caf\u{e9}", "caf\u{e9}=1;cafe\u{301}", Some("x=1;x")), ("cafe\u{301}", "caf\u{e9}=1;cafe\u{301}", Some("x=1;x")), ("\u{fb01}x", "fix=1;\u{fb01}x", Some("x=1;x")), ("cafe", "cafe=1;cafe\u{301}", None), ("caf\u{e9}", "caf\u{e9}=1;prix", None), ("x", "x=1;xx\u{302}", None)] {
             let second = text.find(';').unwrap() + 1;
             let part = |from: usize, to: usize| {
                 let place = |at: usize| json!({ "line": 0, "character": text[..at].encode_utf16().count() });
                 json!({ "range": { "start": place(from), "end": place(to) }, "newText": "x" })
             };
             // For the names that don't match, as if it had only found part of the second one.
-            let end = if after.is_some() { text.len() } else { second + name.len() };
+            let end = if after.is_some() { text.len() } else { text.len().min(second + name.len()) };
             workspace.update_in(cx, |w, window, cx| {
                 w.tab_mut().document = Document::new(text);
                 w.tab_mut().path = Some(files[0].with_extension("py"));
