@@ -437,9 +437,13 @@ fn diagnostic(value: &Value) -> Option<Diagnostic> {
     })
 }
 
-pub fn text_edits(value: &Value) -> Vec<TextEdit> {
+/// `None` if one of them is malformed. They belong together, so the others can't be used either.
+pub fn text_edits(value: &Value) -> Option<Vec<TextEdit>> {
+    if value.is_null() {
+        return Some(vec![]);
+    }
     let edit = |value: &Value| Some(TextEdit { range: range(&value["range"])?, text: value["newText"].as_str()?.to_string() });
-    value.as_array().into_iter().flatten().filter_map(edit).collect()
+    value.as_array()?.iter().map(edit).collect()
 }
 
 pub fn completions(value: &Value) -> Vec<Completion> {
@@ -450,13 +454,17 @@ pub fn completions(value: &Value) -> Vec<Completion> {
         .filter_map(|item| {
             let label = item["label"].as_str()?.trim().to_string();
             let edit = &item["textEdit"];
+            let range = range(&edit["range"]).or_else(|| range(&edit["insert"]));
+            if !edit.is_null() && (range.is_none() || !edit["newText"].is_string()) {
+                return None;
+            }
             let text = edit["newText"].as_str().or(item["insertText"].as_str()).unwrap_or(&label).to_string();
             Some(Completion {
                 detail: item["detail"].as_str().unwrap_or("").to_string(),
                 filter: item["filterText"].as_str().unwrap_or(&label).to_string(),
                 sort: item["sortText"].as_str().unwrap_or(&label).to_string(),
-                range: range(&edit["range"]).or_else(|| range(&edit["insert"])),
-                extra: text_edits(&item["additionalTextEdits"]),
+                range,
+                extra: text_edits(&item["additionalTextEdits"])?,
                 text,
                 label,
             })
@@ -489,15 +497,16 @@ pub fn locations(value: &Value) -> Vec<Location> {
     }
 }
 
-/// Edits by file, for a rename. `None` if it also wants to create, move or delete files.
+/// Edits by file, for a rename. `None` if it also wants to create, move or delete files, or if
+/// part of it is malformed.
 pub fn workspace_edit(value: &Value) -> Option<HashMap<PathBuf, Vec<TextEdit>>> {
     let mut files: HashMap<PathBuf, Vec<TextEdit>> = HashMap::new();
     for (uri, edits) in value["changes"].as_object().into_iter().flatten() {
-        files.entry(path(uri)?).or_default().extend(text_edits(edits));
+        files.entry(path(uri)?).or_default().extend(text_edits(edits)?);
     }
     for change in value["documentChanges"].as_array().into_iter().flatten() {
         let uri = change["textDocument"]["uri"].as_str()?;
-        files.entry(path(uri)?).or_default().extend(text_edits(&change["edits"]));
+        files.entry(path(uri)?).or_default().extend(text_edits(&change["edits"])?);
     }
     Some(files)
 }
@@ -532,9 +541,21 @@ mod tests {
         for value in [json!(null), json!(3), json!([{}, 1, null]), json!({ "items": [{ "label": 4 }] })] {
             assert!(completions(&value).is_empty());
             assert!(locations(&value).is_empty());
-            assert!(text_edits(&value).is_empty());
+            assert!(text_edits(&value).is_none_or(|edits| edits.is_empty()));
             hover_text(&value);
         }
+        // Only a part of what belongs together could delete text without putting the new text in.
+        let range = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 3 } });
+        let (good, bad) = (json!({ "range": range, "newText": "" }), json!({ "range": range, "newText": 5 }));
+        for (edits, count) in [(json!(null), Some(0)), (json!([good]), Some(1)), (json!([good, bad]), None)] {
+            assert_eq!(text_edits(&edits).map(|edits| edits.len()), count);
+            let items = json!([{ "label": "a", "additionalTextEdits": edits }, { "label": "b" }]);
+            assert_eq!(completions(&items).len(), 1 + count.is_some() as usize);
+            for files in [json!({ "changes": { "file:///x": edits } }), json!({ "documentChanges": [{ "textDocument": { "uri": "file:///x" }, "edits": edits }] })] {
+                assert_eq!(workspace_edit(&files).is_some(), count.is_some());
+            }
+        }
+        assert!(completions(&json!([{ "label": "a", "textEdit": bad }, { "label": "a", "textEdit": { "newText": "a" } }])).is_empty());
         assert!(workspace_edit(&json!({ "documentChanges": [{ "kind": "delete", "uri": "file:///x" }] })).is_none());
     }
 }

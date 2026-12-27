@@ -35,6 +35,8 @@ use std::{
 /// Language servers get slow and use a lot of memory above this size.
 const MAX_SERVER_BYTES: usize = 20_000_000;
 
+const NONSENSE: &str = "The language server sent changes that don't make sense, so they were ignored";
+
 /// Closing the window, also by quitting with a key, ends this before the editor says it's quitting.
 struct KeepsNotes;
 
@@ -1941,9 +1943,12 @@ impl Workspace {
                 Some(found) => self.open_then(found.path, Then::GoTo(found.range.start, None), window, cx),
                 None => self.message = "No definition found".into(),
             },
-            Ask::Format => {
-                self.apply(self.active, lsp::text_edits(&value));
-            }
+            Ask::Format => match lsp::text_edits(&value) {
+                Some(edits) => {
+                    self.apply(self.active, edits);
+                }
+                None => self.message = NONSENSE.into(),
+            },
             Ask::Rename(name, asked) => {
                 let Some(files) = lsp::workspace_edit(&value).filter(|files| !files.is_empty()) else {
                     self.message = "That can't be renamed".into();
@@ -2010,7 +2015,7 @@ impl Workspace {
         let valid = edits.iter().all(|edit| edit.range.start <= edit.range.end)
             && edits.windows(2).all(|pair| pair[0].range.end <= pair[1].range.start);
         if !valid {
-            self.message = "The language server sent changes that don't make sense, so they were ignored".into();
+            self.message = NONSENSE.into();
             return false;
         }
         document.edit(edits);
@@ -2723,7 +2728,7 @@ mod tests {
                 w.tab_mut().document = Document::new(text);
                 w.tab_mut().path = Some(files[0].with_extension(if name == "cafe\u{301}" { "PY" } else { "py" }));
                 (w.tab_mut().disk, w.tab_mut().read) = (None, None);
-                let edits = lsp::text_edits(&json!([part(0, second - 3), part(second, end)]));
+                let edits = lsp::text_edits(&json!([part(0, second - 3), part(second, end)])).unwrap();
                 w.opened(w.active, Then::Apply(edits, name.into(), SystemTime::now()), cx);
                 assert_eq!(w.text(), after.unwrap_or(text), "{name:?}");
                 assert_eq!(name_at(&Document::new(text), text.chars().next().unwrap().len_utf8()), 0..second - 3);

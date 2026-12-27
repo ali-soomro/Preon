@@ -88,7 +88,7 @@ fn completion_hover_definition_rename_and_format() {
     s.apply(&files[&s.path]);
     assert!(s.text().contains("int size(Point p)") && s.text().contains("return size(q)"), "{}", s.text());
 
-    let edits = text_edits(&s.response(s.client.formatting(&s.path, 4, true)));
+    let edits = text_edits(&s.response(s.client.formatting(&s.path, 4, true))).unwrap();
     assert!(!edits.is_empty());
     s.apply(&edits);
     assert!(s.text().contains("struct Point {\n"), "{}", s.text());
