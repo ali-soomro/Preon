@@ -328,6 +328,12 @@ pub trait Store {
     /// would look like you had removed your settings.
     fn read(&mut self) -> Result<(Values, Vec<String>), Error>;
 
+    /// After an error from `read`: what can be understood, and the starts of the names of all the
+    /// rest. That way, a mistake doesn't keep your other changes from being written down.
+    fn read_partly(&mut self) -> (Values, Vec<String>) {
+        (Values::new(), vec![String::new()])
+    }
+
     /// When the file that holds this setting was last changed, if that's known.
     fn changed_at(&self, _name: &str) -> Option<SystemTime> {
         None
@@ -454,7 +460,8 @@ impl Sync {
         Lock::wait(&self.folder.join("changes.lock"))
     }
 
-    /// Those that a sync has just `applied` weren't changed by you.
+    /// Those that a sync has just `applied` weren't changed by you. Even if the settings can't be
+    /// read because of a mistake, everything that's clear is written down before that's reported.
     fn write_down(&self, _turn: &Lock, store: &mut dyn Store, applied: &Values) -> Result<Look, Error> {
         let path = self.folder.join("changes.json");
         let mut journal = Journal::read(&path);
@@ -470,21 +477,9 @@ impl Sync {
             found
         };
         let before = notes();
-        let (local, missing) = match store.read() {
-            Ok(found) => found,
-            Err(problem) => {
-                // Such as a mistake in one of the files. The notes have to outlive this program.
-                let notes = notes();
-                for (key, notes) in &notes {
-                    notes.iter().for_each(|(_, value, time)| journal.record(key, value, *time));
-                }
-                if !(notes.is_empty() && kept.is_empty()) && journal.write(&path).is_ok() {
-                    kept.iter().for_each(|file| drop(fs::remove_file(file)));
-                    let written = |note: &Note| notes.get(&note.key).and_then(|notes| notes.last()).is_some_and(|(id, ..)| note.id <= *id);
-                    NOTES.lock().unwrap().retain(|note| note.folder != self.folder || !note.made || !written(note));
-                }
-                return Err(problem);
-            }
+        let ((local, missing), problem) = match store.read() {
+            Ok(found) => (found, None),
+            Err(problem) => (store.read_partly(), Some(problem)),
         };
         // Reading can take long, and find what was only just changed.
         let read_at = (self.clock)();
@@ -498,7 +493,7 @@ impl Sync {
             let mine = notes.get(&key).map_or(&[][..], Vec::as_slice);
             let old = before.get(&key).map_or(0, Vec::len);
             if value.is_none() && is_missing(&key, &missing) {
-                // What you changed before the file went is over, so the file can come back.
+                // What you changed before that is over, so a file that's gone can come back.
                 if let Some((id, value, time)) = mine[..old.min(mine.len())].last() {
                     journal.record(&key, value, *time);
                     done.insert(key, *id);
@@ -538,16 +533,20 @@ impl Sync {
                 None => drop(journal.values.remove(&key)),
             }
         }
-        journal.looked = now;
-        let written = journal.write(&path);
-        // Otherwise there's nothing to lose.
-        if changed {
-            written?;
+        if problem.is_none() {
+            journal.looked = now;
+        }
+        if let Err(unwritten) = journal.write(&path) && changed {
+            // Otherwise there's nothing to lose.
+            return Err(problem.unwrap_or(unwritten));
         }
         // Those are in the journal now, and not before that has worked.
         kept.iter().for_each(|file| drop(fs::remove_file(file)));
         NOTES.lock().unwrap().retain(|note| note.folder != self.folder || !note.made || done.get(&note.key).is_none_or(|id| note.id > *id));
-        Ok(Look { local, missing, changed: journal.times, journal: journal.id })
+        match problem {
+            Some(problem) => Err(problem),
+            None => Ok(Look { local, missing, changed: journal.times, journal: journal.id }),
+        }
     }
 
     fn create_folder(&self) -> Result<(), Error> {

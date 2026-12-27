@@ -149,11 +149,21 @@ fn is_good_theme(name: &str, text: &str) -> bool {
     look::is_theme_name(short) && theme_key(short) == name && text.len() as u64 <= look::MAX_THEME && look::parse_theme(text).is_ok()
 }
 
-/// All themes, and when each was changed. For those that aren't there, that's when the folder
-/// was, because removing one changes it. `None` if there's no folder. `meanwhile` is for tests.
+/// All themes in the folder.
+#[derive(Default)]
 #[doc(hidden)]
-#[allow(clippy::type_complexity)]
-pub fn read_themes(meanwhile: &mut dyn FnMut()) -> Result<Option<(Values, BTreeMap<String, SystemTime>)>, Error> {
+pub struct Themes {
+    pub values: Values,
+    /// When each was changed. For those that aren't there, that's when the folder was, because
+    /// removing one changes it.
+    pub times: BTreeMap<String, SystemTime>,
+    /// These are there, but can't be used.
+    pub wrong: Vec<(String, Error)>,
+}
+
+/// `None` if there's no folder. `meanwhile` is for tests.
+#[doc(hidden)]
+pub fn read_themes(meanwhile: &mut dyn FnMut()) -> Result<Option<Themes>, Error> {
     let failed = |error: io::Error| Error(format!("couldn't read the themes folder: {error}"));
     let folder = || match std::fs::metadata(look::themes_folder()) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -162,55 +172,102 @@ pub fn read_themes(meanwhile: &mut dyn FnMut()) -> Result<Option<(Values, BTreeM
     // What's in it and its time have to belong together, so it's read again if it changes.
     for _ in 0..10 {
         let before = folder()?;
-        let (mut values, mut times) = (Values::new(), BTreeMap::new());
-        times.extend(before.as_ref().and_then(|folder| folder.modified().ok()).map(|time| (THEME.to_string(), time)));
+        let mut themes = Themes::default();
+        themes.times.extend(before.as_ref().and_then(|folder| folder.modified().ok()).map(|time| (THEME.to_string(), time)));
         for (name, path) in look::theme_files().map_err(failed)? {
             meanwhile();
-            if std::fs::metadata(&path).is_ok_and(|file| file.len() > look::MAX_THEME) {
-                return Err(mistake(&format!("themes/{name}.json"), "it's too big".into()));
-            }
-            // It can disappear between listing and reading.
-            let Some((text, time)) = read_with_time(&path)? else { continue };
-            times.extend(time.map(|time| (theme_key(&name), time)));
-            look::parse_theme(&text).map_err(|problem| mistake(&format!("themes/{name}.json"), problem))?;
-            if values.insert(theme_key(&name), Value::from(text)).is_some() {
-                return Err(mistake(&format!("themes/{name}.json"), "another theme's name differs only in capitals".into()));
+            let key = theme_key(&name);
+            match read_theme(&name, &path) {
+                // It can disappear between listing and reading.
+                Ok(None) => {}
+                Ok(Some((text, time))) => {
+                    themes.times.extend(time.map(|time| (key.clone(), time)));
+                    if themes.values.insert(key.clone(), Value::from(text)).is_some() {
+                        themes.wrong.push((key, mistake(&format!("themes/{name}.json"), "another theme's name differs only in capitals".into())));
+                    }
+                }
+                Err(problem) => themes.wrong.push((key, problem)),
             }
         }
+        themes.values.retain(|key, _| !themes.wrong.iter().any(|(wrong, _)| wrong == key));
         if folder()?.map(|folder| Stamp::of(&folder)) == before.as_ref().map(Stamp::of) {
-            return Ok(before.map(|_| (values, times)));
+            return Ok(before.map(|_| themes));
         }
     }
     Err(failed(io::Error::other("another program keeps changing it")))
 }
 
+fn read_theme(name: &str, path: &Path) -> Result<Option<(String, Option<SystemTime>)>, Error> {
+    let wrong = |problem| mistake(&format!("themes/{name}.json"), problem);
+    if std::fs::metadata(path).is_ok_and(|file| file.len() > look::MAX_THEME) {
+        return Err(wrong("it's too big".into()));
+    }
+    let found = read_with_time(path)?;
+    if let Some((text, _)) = &found {
+        look::parse_theme(text).map_err(wrong)?;
+    }
+    Ok(found)
+}
+
+impl SettingsFolder {
+    /// Everything that's clear, the starts of the names of all the rest, and the first problem.
+    fn look(&mut self) -> (Values, Vec<String>, Option<Error>) {
+        let (mut values, mut missing, mut problems) = (Values::new(), vec![], vec![]);
+        self.changed.clear();
+        let parse: [(_, _, _, fn(&str) -> Result<Values, Error>); 2] = [
+            (SETTING, look::settings_file(Layer::Everywhere), Shared::Settings, settings),
+            (KEYS, keymap::user_file(), Shared::Shortcuts, shortcuts),
+        ];
+        for (part, path, shared, parse) in parse {
+            let (text, time) = match read_with_time(&path) {
+                Ok(Some(found)) => found,
+                other => {
+                    problems.extend(other.err());
+                    missing.push(part.to_string());
+                    continue;
+                }
+            };
+            self.changed.extend(time.map(|time| (part.to_string(), time)));
+            match parse(&text) {
+                Ok(found) => values.extend(found),
+                Err(problem) => {
+                    problems.push(problem);
+                    let sorted = shared.sort(&text);
+                    values.extend(sorted.values);
+                    missing.extend(sorted.wrong);
+                    if !sorted.unclear.is_empty() {
+                        missing.push(part.to_string());
+                    }
+                }
+            }
+        }
+        match read_themes(&mut || ()) {
+            Ok(Some(themes)) => {
+                values.extend(themes.values);
+                self.changed.extend(themes.times);
+                for (name, problem) in themes.wrong {
+                    missing.push(name);
+                    problems.push(problem);
+                }
+            }
+            other => {
+                problems.extend(other.err());
+                missing.push(THEME.to_string());
+            }
+        }
+        (values, missing, problems.into_iter().next())
+    }
+}
+
 impl Store for SettingsFolder {
     fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
-        let (mut values, mut missing) = (Values::new(), vec![]);
-        self.changed.clear();
-        let mut changed = |name: &str, time: Option<SystemTime>| time.map(|time| self.changed.insert(name.to_string(), time));
-        match read_with_time(&look::settings_file(Layer::Everywhere))? {
-            Some((text, time)) => {
-                changed(SETTING, time);
-                values.extend(settings(&text)?);
-            }
-            None => missing.push(SETTING.to_string()),
-        }
-        match read_with_time(&keymap::user_file())? {
-            Some((text, time)) => {
-                changed(KEYS, time);
-                values.extend(shortcuts(&text)?);
-            }
-            None => missing.push(KEYS.to_string()),
-        }
-        match read_themes(&mut || ())? {
-            Some((themes, times)) => {
-                values.extend(themes);
-                self.changed.extend(times);
-            }
-            None => missing.push(THEME.to_string()),
-        }
-        Ok((values, missing))
+        let (values, missing, problem) = self.look();
+        problem.map_or(Ok((values, missing)), Err)
+    }
+
+    fn read_partly(&mut self) -> (Values, Vec<String>) {
+        let (values, missing, _) = self.look();
+        (values, missing)
     }
 
     fn changed_at(&self, name: &str) -> Option<SystemTime> {

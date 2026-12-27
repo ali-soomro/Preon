@@ -823,7 +823,7 @@ fn a_theme_removed_while_reading_has_the_right_time(_: &mut TestAppContext) {
     std::thread::sleep(Duration::from_millis(20));
     let before = std::time::SystemTime::now();
     let mut looks = 0;
-    let (values, times) = read_themes(&mut || {
+    let editor::synced::Themes { values, times, .. } = read_themes(&mut || {
         looks += 1;
         if looks == 1 { fs::remove_file(themes.join("Two.json")).unwrap(); }
     }).unwrap().unwrap();
@@ -832,6 +832,77 @@ fn a_theme_removed_while_reading_has_the_right_time(_: &mut TestAppContext) {
     // It never waits forever.
     let mut i = 0;
     assert!(read_themes(&mut || { i += 1; fs::write(themes.join(format!("more-{i}.txt")), "").unwrap(); }).is_err());
+    fs::remove_dir_all(&themes).unwrap();
+}
+
+/// Sync waits until a mistake is fixed, but what else you did in that file counts from when you did it.
+#[gpui::test]
+fn a_mistake_doesnt_make_other_changes_newer(_: &mut TestAppContext) {
+    use editor::synced::SettingsFolder;
+    use editor_sync::{Remote, Store, Sync, Values};
+    use serde_json::json;
+    struct Other(Values);
+    impl Store for Other {
+        fn read(&mut self) -> Result<(Values, Vec<String>), editor_sync::Error> { Ok((self.0.clone(), vec![])) }
+        fn apply(&mut self, changes: &Values, _: &Values, _: &dyn Fn(&str) -> bool) -> Result<(), editor_sync::Error> {
+            for (name, value) in changes { if value.is_null() { self.0.remove(name); } else { self.0.insert(name.clone(), value.clone()); } }
+            Ok(())
+        }
+    }
+    alone();
+    let themes = config().join("themes");
+    let key = |keys: &str, command: &str| format!("{{ \"keys\": \"{keys}\", \"command\": \"{command}\" }}");
+    let good = [
+        ("settings.json", "{ \"font_size\": 14, \"tab_size\": 4 }".to_string()),
+        ("keybindings.json", format!("[{}, {}]", key("cmd-7", "edit.undo"), key("cmd-8", "edit.undo"))),
+        ("themes/One.json", "{}".to_string()),
+        ("themes/Two.json", "{}".to_string()),
+    ];
+    let one = "{ \"colors\": { \"background\": \"#000001\" } }";
+    // In each, one good change and one mistake.
+    let mistakes = [
+        ("settings.json", "{ \"font_size\": 16, \"tab_size\": 0 }".to_string(), "settings/font_size", json!(20)),
+        ("keybindings.json", format!("[{}, {}]", key("cmd-7", "edit.redo"), key("cmd-8", "no such")), "keys/mac//cmd-7", json!("edit.copy")),
+        ("themes/Two.json", "{ oops".to_string(), "themes/one", json!("{ \"colors\": { \"background\": \"#000002\" } }")),
+    ];
+    for (i, (file, broken, name, theirs)) in mistakes.into_iter().enumerate() {
+        for theirs_later in [true, false] {
+            let _ = fs::remove_dir_all(&themes);
+            fs::create_dir_all(&themes).unwrap();
+            for (file, text) in &good { fs::write(config().join(file), text).unwrap(); }
+            let folder = folder(&format!("mistake-{i}-{theirs_later}"));
+            assert!(std::process::Command::new("git").current_dir(&folder).args(["init", "--quiet", "--bare", "server"]).status().unwrap().success());
+            let remote = Remote::new(folder.join("server").to_str().unwrap(), None, std::env::var_os("PATH").unwrap()).unwrap();
+            let (here, there) = (Sync::new(folder.join("here"), "here"), Sync::new(folder.join("there"), "there"));
+            let mut other = Other(Values::new());
+            here.run(&remote, &mut SettingsFolder::default(), &|| true).unwrap();
+            there.run(&remote, &mut other, &|| true).unwrap();
+            let pause = || std::thread::sleep(Duration::from_millis(30));
+            let mut change_there = || {
+                pause();
+                other.0.insert(name.into(), theirs.clone());
+                there.run(&remote, &mut other, &|| true).unwrap();
+                pause();
+            };
+            if !theirs_later { change_there(); }
+            if i == 2 { fs::write(themes.join("One.json"), one).unwrap(); }
+            fs::write(config().join(file), &broken).unwrap();
+            let problem = here.notice(&mut SettingsFolder::default()).unwrap_err();
+            assert!(problem.0.contains("paused until"), "{}", problem.0);
+            if theirs_later { change_there(); }
+            // Only the mistake is fixed.
+            let fixed = if i == 0 { broken.replace("0 }", "4 }") } else if i == 1 { broken.replace("no such", "edit.undo") } else { "{}".into() };
+            fs::write(config().join(file), &fixed).unwrap();
+            let mine = SettingsFolder::default().read().unwrap().0;
+            here.run(&remote, &mut SettingsFolder::default(), &|| true).unwrap();
+            let after = SettingsFolder::default().read().unwrap().0;
+            assert_ne!(mine[name], theirs);
+            assert_eq!(after[name], if theirs_later { theirs.clone() } else { mine[name].clone() }, "{file} {theirs_later}");
+            // And nothing was taken for removed.
+            assert_eq!(after.keys().collect::<Vec<_>>(), mine.keys().collect::<Vec<_>>());
+            assert_eq!(after.len(), 6);
+        }
+    }
     fs::remove_dir_all(&themes).unwrap();
 }
 
