@@ -262,11 +262,11 @@ enum Brace {
 
 /// Where text goes on after an #endif: like after the first part, but with the namespaces of both.
 fn join(end: &mut [Brace], other: &[Brace]) {
-    if end.len() == other.len() {
-        for pair in end.iter_mut().zip(other) {
-            if let (Brace::Space(names), Brace::Space(more)) = pair {
-                more.iter().for_each(|name| if !names.contains(name) { names.push(name.clone()) });
-            }
+    // One that only the first part opens may not be there.
+    let none = Brace::Space(vec![String::new()]);
+    for pair in end.iter_mut().zip(other.iter().chain(std::iter::repeat(&none))) {
+        if let (Brace::Space(names), Brace::Space(more)) = pair {
+            more.iter().for_each(|name| if !names.contains(name) { names.push(name.clone()) });
         }
     }
 }
@@ -373,6 +373,7 @@ fn c_tests(text: &str) -> CTests {
                 let part = |done: bool| match condition.trim().trim_matches(['(', ')']).trim() {
                     "0" | "false" if word.ends_with("if") => (false, done),
                     "1" | "true" if word.ends_with("if") => (!done, true),
+                    _ if word == "else" => (!done, true),
                     _ => (!done, done),
                 };
                 match word {
@@ -381,11 +382,17 @@ fn c_tests(text: &str) -> CTests {
                         ifs.push(If { on, done, start: (open.clone(), head.clone()), end: None });
                     }
                     "endif" => {
-                        if let Some(If { on, end: Some(mut end), .. }) = ifs.pop() {
-                            if on {
-                                join(&mut end.0, &open);
+                        if let Some(If { on, done, start, end }) = ifs.pop() {
+                            if let Some(mut end) = end {
+                                if on {
+                                    join(&mut end.0, &open);
+                                }
+                                (open, head) = end;
                             }
-                            (open, head) = end;
+                            // Perhaps none of its parts is compiled.
+                            if !done {
+                                join(&mut open, &start.0);
+                            }
                         }
                     }
                     _ if word.starts_with("el") => {
@@ -435,7 +442,7 @@ fn c_tests(text: &str) -> CTests {
                         test = Some((first, open.len(), text.len() - chars.clone().map(char::len_utf8).sum::<usize>()));
                     }
                 } else if C_MAIN.is_match(start) {
-                    let outside = open.iter().all(|brace| *brace == Brace::Space(vec![String::new()]));
+                    let outside = open.iter().all(|brace| matches!(brace, Brace::Space(names) if names.iter().any(String::is_empty)));
                     *if outside { &mut tests.main } else { &mut inner_main } = true;
                 } else if let Some(test) = C_TEST_LIKE.captures(start).filter(|_| reachable) {
                     tests.unusable.push(test[1].to_string());
@@ -1319,7 +1326,7 @@ mod tests {
 
     #[test]
     fn finds_main_in_c() {
-        for text in ["int main() {}", "main(argc, argv) {}", "extern \"C\" int main(void) {}", "auto main(int argc, char* argv[]) -> int {}", "int main() try {} catch (...) {}", "extern \"C\" { int main() {} }", "void f() { {\n}\nint main() {}"] {
+        for text in ["int main() {}", "main(argc, argv) {}", "extern \"C\" int main(void) {}", "auto main(int argc, char* argv[]) -> int {}", "int main() try {} catch (...) {}", "extern \"C\" { int main() {} }", "void f() { {\n}\nint main() {}", "#ifdef A\nnamespace a {\n#endif\nint main() {}\n#ifdef A\n}\n#endif"] {
             assert!(c_tests(text).main, "{text}");
         }
         for text in ["int main();", "int App::main() {}", "struct App { int main() {} };", "namespace a { int main() {} }", "int my_main() {}", "void f() { if (main()) {} }", "#if 0\nint main() {}\n#endif"] {
