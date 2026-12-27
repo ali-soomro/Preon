@@ -830,7 +830,7 @@ impl Workspace {
             Then::Apply(edits, name, asked) => {
                 // The file may have changed since the language server read it.
                 let document = &self.tabs[index].document;
-                let python = self.tabs[index].path.as_ref().is_some_and(|path| path.extension().is_some_and(|it| it == "py" || it == "pyi"));
+                let python = self.tabs[index].path.as_ref().and_then(|path| languages::for_path(path)).is_some_and(|language| language.name == "Python");
                 let there = |edit: &TextEdit| {
                     let range = document.offset(edit.range.start)..document.offset(edit.range.end);
                     // The whole name, and not part of a longer one.
@@ -2645,7 +2645,7 @@ mod tests {
             let end = if after.is_some() { text.len() } else { text.len().min(second + name.len()) };
             workspace.update_in(cx, |w, window, cx| {
                 w.tab_mut().document = Document::new(text);
-                w.tab_mut().path = Some(files[0].with_extension("py"));
+                w.tab_mut().path = Some(files[0].with_extension(if name == "cafe\u{301}" { "PY" } else { "py" }));
                 w.tab_mut().disk = None;
                 let edits = lsp::text_edits(&json!([part(0, second - 3), part(second, end)]));
                 w.opened(w.active, Then::Apply(edits, name.into(), SystemTime::now()), cx);
