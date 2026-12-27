@@ -115,12 +115,11 @@ impl Shared {
     /// this, nor do mistakes that were there already, so it also works while syncing is paused.
     pub fn changes(&self, before: &str, after: &str) -> Vec<(String, Value)> {
         let ((before, problems), (now, still)) = (self.values(before), self.values(after));
-        // With a new mistake, or one less, there's no telling. The next look at everything will.
-        if problems != still {
-            return vec![];
-        }
+        // With a new mistake, or one less, one that's only there before or after may be the one with
+        // the mistake, so there's no telling. The next look at everything will.
+        let clear = |name: &String| problems == still || before.contains_key(name) && now.contains_key(name);
         let names: BTreeSet<&String> = before.keys().chain(now.keys()).collect();
-        let changed = names.into_iter().filter(|name| before.get(*name) != now.get(*name));
+        let changed = names.into_iter().filter(|name| before.get(*name) != now.get(*name) && clear(name));
         changed.map(|name| (name.clone(), now.get(name).cloned().unwrap_or_default())).collect()
     }
 }
@@ -262,5 +261,40 @@ impl Store for SettingsFolder {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_save_changes() {
+        let changes = |shared: &Shared, before: &str, after: &str| {
+            let found = shared.changes(before, after).into_iter();
+            found.map(|(name, value)| format!("{}={value}", name.rsplit('/').next().unwrap())).collect::<Vec<_>>().join(" ")
+        };
+        let settings = |before: &str, after: &str| changes(&Shared::Settings, &format!("{{ {before} }}"), &format!("{{ {after} }}"));
+        let (size, tab, bad) = (r#""font_size": 14"#, r#""tab_size": 2"#, r#""oops": true"#);
+        assert_eq!(settings(size, r#""font_size": 16"#), "font_size=16");
+        assert_eq!(settings(size, &format!("{size}, {tab}")), "tab_size=2");
+        assert_eq!(settings(&format!("{size}, {tab}"), size), "tab_size=null");
+        assert_eq!(settings(size, size), "");
+        // A mistake that stays, comes or goes. What isn't in both can then be the mistake itself.
+        assert_eq!(settings(&format!("{bad}, {size}"), &format!("{bad}, {tab}")), "font_size=null tab_size=2");
+        assert_eq!(settings(size, &format!(r#"{bad}, "font_size": 16"#)), "font_size=16");
+        assert_eq!(settings(&format!(r#"{bad}, "font_size": 16"#), size), "font_size=14");
+        assert_eq!(settings(size, r#""font_size": 900"#), "");
+        assert_eq!(settings(r#""font_size": 900"#, size), "");
+        assert_eq!(settings(size, "nonsense"), "");
+        let keys = |entries: &str| format!("[{entries}]");
+        let (save, undo) = (r#"{ "keys": "f9", "command": "file.save" }"#, r#"{ "keys": "f9", "command": "edit.undo" }"#);
+        let none = r#"{ "keys": "f8", "command": "no.such" }"#;
+        assert_eq!(changes(&Shared::Shortcuts, &keys(save), &keys(&format!("{none}, {undo}"))), "f9=\"edit.undo\"");
+        assert_eq!(changes(&Shared::Shortcuts, &keys(&format!("{none}, {save}")), &keys(none)), "f9=null");
+        assert_eq!(changes(&Shared::Shortcuts, "", &keys(save)), "f9=\"file.save\"");
+        let theme = Shared::Theme("Sea".into());
+        assert_eq!(changes(&theme, "{}", "{ }"), "sea=\"{ }\"");
+        assert_eq!(changes(&theme, "{}", "{"), "");
     }
 }
