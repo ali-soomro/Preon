@@ -194,11 +194,43 @@ fn knows_what_is_in_a_string_or_comment() {
     for text in ["// a\nb", "s = \"\\\n\\\n\" b", "s = \"a\\\\\nn\" + ", "s = \"a\\\n\" + ", "// a \\\nb\nc", "# a \\\nb"] { assert!(!inside(text, Indent::Braces), "{text}"); }
     assert!(!inside("# a \\\nb", Indent::Python));
     // Something far above could be a string that's still open.
-    let long = "x = 1\n".repeat(6000);
+    let long = "x = 1\n".repeat(60_000);
+    assert_eq!(Document::new(&long).is_in_text(100_000, Indent::Python), Some(false));
+    assert_eq!(Document::new(&format!("{}{long}", "\"\"\"\n")).is_in_text(100_000, Indent::Python), Some(true));
     assert_eq!([100, long.len()].map(|at| Document::new(&long).is_in_text(at, Indent::Python)), [Some(false), None]);
     assert_eq!(Document::new("'a").is_in_text(2, Indent::Keep), None);
     assert!(inside("// é", Indent::Braces) && inside("/* a\n b", Indent::Braces) && !inside("/* a */ ", Indent::Braces) && !inside("a / b", Indent::Braces));
     assert!(inside("auto s = R\"(a\n", Indent::Braces) && !inside("int n = 1'0", Indent::Braces) && !inside("\"a", Indent::Keep));
+}
+
+#[test]
+fn indentation_far_down_a_file() {
+    let string = format!("s = \"\"\"\n{}  (\n        |\n\"\"\"", "x\n".repeat(6000));
+    assert!(typing(&string, ")", Indent::Python).ends_with("\n        )|\n\"\"\""));
+    // Whatever is a few thousand lines above.
+    let block = "def f():\n    \"\"\"One.\n\n    Two.\n    \"\"\"\n    return 1\n\n";
+    for lines in 0..7 {
+        let text = format!("{}{}def g():|", block.repeat(900), "\n".repeat(lines));
+        assert!(typing(&text, "⏎", Indent::Python).ends_with("def g():\n    |"), "{lines}");
+    }
+}
+
+#[test]
+fn enter_with_very_long_lines() {
+    // Going through the line again for each of these would take minutes.
+    let started = std::time::Instant::now();
+    let count = 100_000;
+    let mut document = Document::new(&"{\"n\": 1},".repeat(count));
+    document.set_selections((1..=count).map(|i| Selection::cursor(i * 9)).collect());
+    document.newline_as(Indent::Braces, "    ");
+    assert!(text(&document) == "{\"n\": 1},\n".repeat(count));
+    document.undo();
+    document.newline_as(Indent::Keep, "    ");
+    assert!(text(&document) == "{\"n\": 1},\n".repeat(count));
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    // Shorter ones are still read, and what's kept is the same as anywhere.
+    assert_eq!(typing("  f(1,| g {|}", "⏎", Indent::Braces), "  f(1,\n  | g {\n      |\n  }");
+    assert_eq!(typing("\t \u{a0}|x|", "⏎", Indent::Keep), "\t \u{a0}\n\t |x\n\t |");
 }
 
 #[test]
@@ -513,6 +545,9 @@ fn text_isnt_mistaken_for_code() {
     let raw = "auto s = R\"tag(\n    (\n        |\n)tag\";";
     assert_eq!(typing(raw, ")", Indent::Braces), raw.replace('|', ")|"));
     assert_eq!(typing("auto s = R\"(\n)x\n)\"; f() {|", "⏎", Indent::Braces), "auto s = R\"(\n)x\n)\"; f() {\n    |");
+    // The longest name there can be, and what only starts like a raw string.
+    assert_eq!(typing("f(R\"0123456789abcdef(\n)x\n)0123456789abcdef\", {|", "⏎", Indent::Braces), "f(R\"0123456789abcdef(\n)x\n)0123456789abcdef\", {\n    |");
+    assert_eq!(typing("R\"\" (x) {|", "⏎", Indent::Braces), "R\"\" (x) {\n    |");
     assert_eq!(typing("x = \"\"\"\n        |\n\"\"\"", "⏎", Indent::Python), "x = \"\"\"\n        \n        |\n\"\"\"");
     assert_eq!(typing("void f() {\n    use(0xFF'FFFF);\n    |", "}", Indent::Braces), "void f() {\n    use(0xFF'FFFF);\n}|");
     assert_eq!(typing("void f() {\n    use(L'(');\n    |", "}", Indent::Braces), "void f() {\n    use(L'(');\n}|");

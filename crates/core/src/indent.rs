@@ -1,6 +1,7 @@
 //! Indentation while you type.
 
 use crate::{Document, Edit, Kind, Motion, Selection};
+use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Indent {
@@ -11,9 +12,10 @@ pub enum Indent {
     Braces,
 }
 
-/// How many lines to look back for the start of a block.
-const MAX_LINES: usize = 5000;
-const MAX_BYTES: usize = 2_000_000;
+/// Further down a file than this, a new line only keeps the indentation. Reading everything above
+/// would take too long, and without that, it can't know what's in a string.
+const MAX_LINES: usize = 50_000;
+const MAX_BYTES: usize = 500_000;
 /// More cursors than this don't get brackets lined up.
 const MAX_CURSORS: usize = 100;
 /// More strings inside each other than this aren't followed to the next line.
@@ -290,7 +292,7 @@ fn can_have_values(before: &str) -> bool {
 
 /// The name in R"name(, from just after the quote.
 fn raw_name(rest: &str) -> Option<([u8; 16], usize)> {
-    let length = rest.find('(').filter(|length| *length <= 16)?;
+    let length = rest.bytes().take(17).take_while(|c| !b" )\\\"".contains(c)).position(|c| c == b'(')?;
     let mut name = [0; 16];
     name[..length].copy_from_slice(&rest.as_bytes()[..length]);
     Some((name, length))
@@ -306,15 +308,20 @@ impl Document {
         self.slice(self.line_start(line)..self.line_end(line))
     }
 
-    /// What each line starts within, from some way above `first` up to `last`, and the number
-    /// of the first of them. `None` if that's too much text to look through while typing.
-    fn withins(&self, first: usize, last: usize, language: Indent) -> Option<(usize, Vec<Within>)> {
-        let top = first.saturating_sub(MAX_LINES);
-        if language == Indent::Keep || self.line_end(last) - self.line_start(top) > MAX_BYTES {
+    /// The start of some text, up to the first character that isn't a space.
+    fn beginning(&self, range: Range<usize>) -> String {
+        let mut found = false;
+        self.text.byte_slice(range).chars().take_while(|c| !std::mem::replace(&mut found, !c.is_whitespace())).collect()
+    }
+
+    /// What each line up to `last` starts within. `None` if that's too much text to look through
+    /// while typing.
+    fn withins(&self, last: usize, language: Indent) -> Option<Vec<Within>> {
+        if language == Indent::Keep || last > MAX_LINES || self.line_end(last) > MAX_BYTES {
             return None;
         }
         let (mut now, mut found) = (Within::Code, vec![]);
-        for line in top..=last {
+        for line in 0..=last {
             found.push(now);
             let before = now;
             read(&self.line_text(line), language, &mut now);
@@ -329,7 +336,7 @@ impl Document {
                 };
             }
         }
-        Some((top, found))
+        Some(found)
     }
 
     /// Whether a value that goes on from this line in a string has an end. If not, the string just
@@ -353,7 +360,7 @@ impl Document {
     /// everything that's above.
     pub fn is_in_text(&self, at: usize, language: Indent) -> Option<bool> {
         let line = self.line_of(at);
-        let (_, found) = self.withins(line, line, language).filter(|(top, _)| *top == 0)?;
+        let found = self.withins(line, language)?;
         let mut within = found[found.len() - 1];
         let read = read(&self.slice(self.line_start(line)..at), language, &mut within);
         Some(read.in_comment || !read.in_value && (read.in_string || within != Within::Code))
@@ -364,25 +371,28 @@ impl Document {
         let mut edits = vec![];
         // How far each cursor ends up before the end of its new text.
         let mut back = vec![];
-        let lines = self.selections().iter().map(|selection| self.line_of(selection.range().start));
-        let (first, last) = (lines.clone().min().unwrap_or(0), lines.max().unwrap_or(0));
-        let withins = self.withins(first, last, language);
+        let last = self.line_of(self.selections()[self.selections().len() - 1].range().start);
+        // With many cursors in a long line, that line would be read again for each of them.
+        let before = |selection: &Selection| self.point(selection.range().start).1;
+        let much = self.selections().iter().map(before).sum::<usize>() > MAX_BYTES;
+        let withins = if much { None } else { self.withins(last, language) };
         for selection in self.selections() {
             let range = selection.range();
             let line = self.line_of(range.start);
             let start = self.line_start(line);
-            let head = self.slice(start..range.start);
+            let head = start..range.start;
+            let head = if withins.is_some() { self.slice(head) } else { self.beginning(head) };
             // A cursor can be inside a Windows line ending, past the end of the line.
-            let rest = self.slice(range.end..self.line_end(self.line_of(range.end)).max(range.end));
+            let rest = self.beginning(range.end..self.line_end(self.line_of(range.end)).max(range.end));
             let ending = self.line_ending(line);
             // Inside a long string or comment, it's text and not code.
-            let mut within = withins.as_ref().map_or(Within::Comment, |(top, found)| found[line - top]);
+            let mut within = withins.as_ref().map_or(Within::Comment, |found| found[line]);
             let starts_in_code = within == Within::Code;
             let Line { open, closed, last, .. } = read(&head, language, &mut within);
             // A line that closes brackets from above belongs to the line that opened them, unless
             // others from there are still open.
             let above = withins.as_ref().filter(|_| closed > 0 && within == Within::Code);
-            let base = above.and_then(|(top, found)| self.indent_of_opener(*top, &found[..=line - top], language, closed));
+            let base = above.and_then(|found| self.indent_of_opener(&found[..=line], language, closed));
             let base = base.filter(|(_, open)| *open == closed).map(|(indent, _)| indent);
             let base = base.unwrap_or_else(|| leading(&head).to_string());
             let base = base.as_str();
@@ -438,19 +448,19 @@ impl Document {
         if lines.windows(2).any(|pair| pair[0] == pair[1]) {
             return false;
         }
-        let Some((top, withins)) = self.withins(lines[0], lines[lines.len() - 1], language) else { return false };
+        let Some(withins) = self.withins(lines[lines.len() - 1], language) else { return false };
         let mut aligned = false;
         let mut edits = vec![];
         for (cursor, line) in cursors.iter().zip(lines) {
             let (at, start) = (cursor.head, self.line_start(line));
             let head = self.slice(start..at);
-            let above = &withins[..=line - top];
+            let above = &withins[..=line];
             let indent = if above.last() != Some(&Within::Code) {
                 None
             } else if closes {
-                if head.trim().is_empty() { self.indent_of_opener(top, above, language, 1).map(|(indent, _)| indent) } else { None }
+                if head.trim().is_empty() { self.indent_of_opener(above, language, 1).map(|(indent, _)| indent) } else { None }
             } else {
-                self.indent_of_block(top, above, &head)
+                self.indent_of_block(above, &head)
             };
             edits.push(match indent.filter(|indent| indent != leading(&head)) {
                 Some(indent) => {
@@ -468,12 +478,12 @@ impl Document {
     }
 
     /// The indentation of the line with the bracket that's still open, or with the first of
-    /// `count` of them, and how many are open in all from there. `withins` is what the lines from `top` start within, and the last of
-    /// them has the cursor.
-    fn indent_of_opener(&self, top: usize, withins: &[Within], language: Indent, count: i32) -> Option<(String, i32)> {
+    /// `count` of them, and how many are open in all from there. `withins` is what the lines start
+    /// within, and the last of them has the cursor.
+    fn indent_of_opener(&self, withins: &[Within], language: Indent, count: i32) -> Option<(String, i32)> {
         let mut open = 0;
         for (i, within) in withins[..withins.len() - 1].iter().enumerate().rev() {
-            let text = self.line_text(top + i);
+            let text = self.line_text(i);
             open += read(&text, language, &mut within.clone()).open;
             if open >= count {
                 return Some((leading(&text).to_string(), open));
@@ -483,7 +493,7 @@ impl Document {
     }
 
     /// The indentation of the `if`, `for` or `try` that an `else:` and the like belong to.
-    fn indent_of_block(&self, top: usize, withins: &[Within], head: &str) -> Option<String> {
+    fn indent_of_block(&self, withins: &[Within], head: &str) -> Option<String> {
         // What it can follow, and what has already ended a block so that it can't.
         let (starts, ends): (&[&str], &[&str]) = match first_word(head) {
             "else" => (&["if", "elif", "for", "while", "except"], &["else", "finally"]),
@@ -504,7 +514,7 @@ impl Document {
         // Whether another statement comes in between, so only blocks further out are left.
         let mut passed = false;
         for (i, _) in withins[..withins.len() - 1].iter().enumerate().rev().filter(|(_, within)| **within == Within::Code) {
-            let text = self.line_text(top + i);
+            let text = self.line_text(i);
             let (indent, word, code) = (leading(&text), first_word(&text), text.trim_start());
             // The end of brackets that go over several lines belongs to the line that opened them.
             if code.is_empty() || code.starts_with(['#', ')', ']', '}']) || indent.len() > width || passed && indent.len() == width {
