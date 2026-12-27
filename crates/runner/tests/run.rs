@@ -372,6 +372,18 @@ fn cpp_programs_are_run() {
         assert_eq!(status, [("program.cpp", Status::Passed, "ran"), ("test_a", Status::Skipped, "")], "{results:#?}");
         assert_eq!(note, "None of this file's tests can be called, so it was run as a program");
     }
+    // Only the compiler knows which part of an #if is there.
+    for (extension, more) in [("cpp", "namespace a {\n#ifndef HERE\nvoid test_d() {}\n#endif\n}\n#ifndef HERE\nnamespace b { void test_e() {} }\n#endif\n"), ("c", "")] {
+        let code = format!("#include <assert.h>\n#define HERE\n#ifdef HERE\nvoid test_a(void) {{\n#else\nvoid test_b(void) {{\n#endif\n    assert(1 == 1);\n}}\n#ifndef HERE\nvoid test_c(void) {{}}\n#endif\n{more}");
+        let (results, _) = run(&write(&format!("parts.{extension}"), &code));
+        let left_out: Vec<_> = results[1..].iter().map(|result| (result.name.as_str(), result.status)).collect();
+        assert_eq!((results[0].name.as_str(), results[0].status), ("test_a", Status::Passed), "{results:#?}");
+        assert_eq!(left_out, [("test_b", Status::Skipped), ("test_c", Status::Skipped), ("a::test_d", Status::Skipped), ("b::test_e", Status::Skipped)][..if more.is_empty() { 2 } else { 4 }]);
+    }
+    let (results, _) = run(&write("none.cpp", "#if defined(NO)\nvoid test_a() {}\n#endif\n"));
+    assert_eq!((results.len(), results[0].status), (1, Status::Skipped), "{results:#?}");
+    let (results, _) = run(&write("wrong.cpp", "void test_a() { nothing(); }\n"));
+    assert!(results[0].status == Status::Failed && results[0].message.contains("undeclared"), "{results:#?}");
     // With a test, main isn't needed.
     let (results, note) = run(&write("both.cpp", &format!("#include <cstdio>\nvoid test_a() {{}}\ntemplate <class T> void testSize() {{}}\n{main}")));
     assert_eq!((results.len(), results[0].name.as_str(), note.as_str()), (1, "test_a", ""), "{results:#?}");
@@ -610,8 +622,8 @@ void test_bits() { Flags flags{1, 1}; Once once; bool choose = true; assert(choo
     assert(flags.a == flags.b); assert(1 == flags.a); assert(0 < flags.a); assert(flags.a & flags.b); enum Kind { x, y } kind = y; volatile int v = 1; assert(y == kind && 1 == v); assert(0 > (1 <=> 2)); assert((1 <=> 2) < 0); }
 void test_bits_differ() { Flags flags{1, 0}; assert(flags.a == flags.b); }
 void test_word() { const char* a = "a"; assert(a == string("b")); }
-struct Loose { int x; bool operator<(const Loose& other) { return x < other.x; } bool operator!=(Loose& other) { return x != other.x; } bool operator==(int other) { return x == other; } };
-void test_not_const() { Once once; assert(once); assert(once, "text"); Loose a{1}, b{2}; assert(a < b); assert(a != b); assert(a == 1); assert(Loose{1} < b); }
+struct Loose { int x; bool operator<(const Loose& other) { return x < other.x; } bool operator!=(Loose& other) { return x != other.x; } bool operator==(int other) { return x == other; } bool operator&(Loose& other) { return x & other.x; } bool operator|(int other) { return x | other; } };
+void test_not_const() { Once once; assert(once); assert(once, "text"); Loose a{1}, b{2}; assert(a < b); assert(a != b); assert(a == 1); assert(Loose{1} < b); Loose c{3}; assert(a & c); assert(a | 0); assert(a | 0, "text"); }
 void test_not_const_differs() { Loose a{1}; assert(a == 2); }
 "#));
     assert_eq!(note, "", "{results:#?}");
