@@ -810,6 +810,27 @@ fn changing_back_counts_before_the_first_sync_of_a_new_version() {
     }); });
 }
 
+/// The file can already have the new value while the save is still finishing. You made that change
+/// before the save, not when a slow disk had written it.
+#[test]
+fn a_save_that_takes_long_counts_from_its_start() {
+    for finished in [true, false] {
+        let folder = folder("slow-save");
+        let remote = server(&folder);
+        let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+        a.set("size", json!(14)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        wait();
+        let note = a.engine().note("size", json!(16), UNIX_EPOCH + Duration::from_millis(CLOCK.get().0));
+        b.set("size", json!(20)); b.sync(&remote).unwrap();
+        a.set("size", json!(16));
+        a.sync(&remote).unwrap();
+        if finished { note.made(); } else { drop(note); }
+        for _ in 0..2 { a.sync(&remote).unwrap(); b.sync(&remote).unwrap(); }
+        assert_eq!((a.get("size"), b.get("size")), (json!(20), json!(20)), "{finished}");
+        assert_eq!((a.sync(&remote).unwrap(), b.sync(&remote).unwrap()), (Report::default(), Report::default()));
+    }
+}
+
 /// Whatever you did just before that. A file that's gone is made again, without restarting.
 #[test]
 fn a_file_deleted_right_after_a_change_comes_back() {

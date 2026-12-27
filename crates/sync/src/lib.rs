@@ -487,6 +487,11 @@ impl Sync {
             }
             found
         };
+        let saving = |key: &str, value: Option<&Value>| {
+            let notes = NOTES.lock().unwrap();
+            let same = |note: &&Note| note.folder == self.folder && !note.made && note.key == key && note.value == *value.unwrap_or(&Value::Null);
+            notes.iter().rev().find(same).map(|note| note.time)
+        };
         let before = notes();
         let ((local, unknown), problem) = match store.read() {
             Ok(found) => (found, None),
@@ -520,6 +525,9 @@ impl Sync {
                 // Also if the setting is what it was before, because then you've changed it back.
                 done.insert(key.clone(), *id);
                 Some(*time)
+            } else if let Some(time) = saving(&key, value).filter(|_| differs) {
+                // It's in the file, but the save hasn't said so yet. Its note stays until then.
+                Some(time)
             } else {
                 // Perhaps changed in the file, after the changes that have a note.
                 let last = mine[..old.min(mine.len())].last();
