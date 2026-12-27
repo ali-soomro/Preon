@@ -131,6 +131,11 @@ pub(crate) fn notice() {
     let _ = engine().notice(&mut SettingsFolder);
 }
 
+/// Changes to the settings that couldn't be written down yet are kept when the editor quits.
+pub(crate) fn keep_notes() {
+    engine().keep_notes();
+}
+
 /// Notes for what saving one of these files is about to change. It never waits.
 pub(crate) fn note_save(shared: &Shared, before: &str, after: &str) -> Vec<Change> {
     let now = SystemTime::now();
@@ -352,13 +357,6 @@ impl Workspace {
     /// Whether changes to the settings matter to a sync, also to the very first one.
     pub(crate) fn is_synced(&self) -> bool {
         self.sync.remote.is_some() || self.sync.running
-    }
-
-    /// Changes to the settings that couldn't be written down yet are kept when the editor quits.
-    pub(crate) fn keep_notes(&self) {
-        if self.is_synced() {
-            engine().keep_notes();
-        }
     }
 
     pub(crate) fn start_sync(&mut self) {
