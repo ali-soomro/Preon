@@ -388,6 +388,21 @@ fn cpp_programs_are_run() {
     assert_eq!(status, [("test_a", Status::Failed), ("test_b", Status::Passed), ("test_d", Status::Passed), ("test_e", Status::Skipped), ("b::test_d", Status::Skipped)], "{results:#?}");
     let (results, _) = run(&write("elif.cpp", "#if 0\n#elif defined(__clang__)\nvoid test_a() {}\n#else\nvoid test_b() {}\n#endif\n"));
     assert_eq!((results.len(), results[0].status, results[1].status), (2, Status::Passed, Status::Skipped), "{results:#?}");
+    // Whatever the file is called, and also through a link.
+    let code = "void test_a() {\n#ifdef __clang__\n    __builtin_abort();\n#endif\n}\n";
+    let file = write("caf\u{e9} \u{1f600} (1).cpp", code);
+    let link = file.with_file_name("link.cpp");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    for file in [file, link] {
+        let (results, _) = run(&file);
+        assert_eq!((results.len(), results[0].status), (1, Status::Failed), "{results:#?}");
+    }
+    // Both braces can be in macros.
+    let (results, _) = run(&write("balanced.cpp", "#define BEGIN {\n#define END }\nnamespace checks BEGIN\nvoid test_a() { __builtin_abort(); }\nEND\n"));
+    assert_eq!((results.len(), results[0].name.as_str(), results[0].status), (1, "checks::test_a", Status::Failed), "{results:#?}");
+    let (results, _) = run(&write("hidden.cpp", "#define BEGIN {\nvoid test_a()\nBEGIN\n    __builtin_abort();\n}\n"));
+    assert_eq!((results.len(), results[0].name.as_str(), results[0].status), (1, "test_a", Status::Failed), "{results:#?}");
     // That doesn't hide a mistake in the rest.
     for extension in ["c", "cpp"] {
         let (results, note) = run(&write(&format!("none.{extension}"), "#if defined(NO)\nvoid test_a(void) {}\n#endif\nint answer(void) { return missing_name; }\n"));

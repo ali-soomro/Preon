@@ -6,7 +6,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs,
     io::{self, Read},
-    os::unix::process::{CommandExt, ExitStatusExt},
+    os::unix::{ffi::OsStringExt, process::{CommandExt, ExitStatusExt}},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
@@ -446,11 +446,13 @@ fn c_tests(text: &str) -> CTests {
             c => head.push(c),
         }
     }
-    if uneven || !open.is_empty() {
-        tests.depends = true;
+    let uneven = uneven || !open.is_empty();
+    if uneven {
         tests.unclear.extend(members);
         tests.main |= inner_main;
     }
+    // Perhaps it only looks as if one can't be called.
+    tests.depends |= uneven || !tests.unusable.is_empty() || !tests.unclear.is_empty();
     tests
 }
 
@@ -573,6 +575,21 @@ fn tidy(path: PathBuf) -> PathBuf {
     fs::canonicalize(&path).unwrap_or(path)
 }
 
+/// A path in the compiler's output, with bytes such as \\303.
+fn unescaped(text: &str) -> PathBuf {
+    let (mut path, mut rest) = (vec![], text.as_bytes());
+    while let [first, more @ ..] = rest {
+        let (byte, more) = match (first, more) {
+            (b'\\', [a @ b'0'..=b'3', b @ b'0'..=b'7', c @ b'0'..=b'7', more @ ..]) => ((a - b'0') * 64 + (b - b'0') * 8 + c - b'0', more),
+            (b'\\', [next, more @ ..]) => (*next, more),
+            _ => (*first, more),
+        };
+        path.push(byte);
+        rest = more;
+    }
+    OsString::from_vec(path).into()
+}
+
 /// A folder that's deleted when the run ends.
 struct Scratch(PathBuf);
 
@@ -659,15 +676,14 @@ impl Job {
 
     fn run(&self) -> io::Result<String> {
         let missing = |what: &str| io::Error::new(io::ErrorKind::NotFound, format!("{what} isn't installed"));
-        let tests = has_tests(&self.file);
         match kind(&self.file) {
             None => Err(io::Error::other("Only Python, C and C++ files can be run so far")),
             Some(Kind::Python) => {
                 let python = self.tools.python.as_ref().ok_or_else(|| missing("Python"))?;
-                if tests { self.python_tests(python) } else { self.program(self.command(python).arg("-u").arg(&self.file)) }
+                if has_tests(&self.file) { self.python_tests(python) } else { self.program(self.command(python).arg("-u").arg(&self.file)) }
             }
-            Some(Kind::C) => self.compiled(self.tools.c.as_ref().ok_or_else(|| missing("A C compiler"))?, "c", tests),
-            Some(Kind::Cpp) => self.compiled(self.tools.cpp.as_ref().ok_or_else(|| missing("A C++ compiler"))?, "cpp", tests),
+            Some(Kind::C) => self.compiled(self.tools.c.as_ref().ok_or_else(|| missing("A C compiler"))?, "c"),
+            Some(Kind::Cpp) => self.compiled(self.tools.cpp.as_ref().ok_or_else(|| missing("A C++ compiler"))?, "cpp"),
         }
     }
 
@@ -980,7 +996,7 @@ impl Job {
         Some((assertion.to_string(), line.map(|line| (self.file.clone(), line))))
     }
 
-    fn compiled(&self, compiler: &Path, extension: &str, tests: bool) -> io::Result<String> {
+    fn compiled(&self, compiler: &Path, extension: &str) -> io::Result<String> {
         let (scratch, marker) = (self.scratch()?, marker());
         let (source, program) = (scratch.0.join(format!("run.{extension}")), scratch.0.join("run"));
         fs::write(scratch.0.join("assert.h"), include_str!("cpp/assert.h"))?;
@@ -994,7 +1010,8 @@ impl Job {
         files.extend(self.other.iter().filter(includes).cloned());
         let mut read: Vec<CTests> = files.iter().map(|file| c_tests(self.text(file))).collect();
         let mut left_out = vec![];
-        if read.iter().any(|tests| tests.depends) {
+        let nothing = read.iter().all(|tests| tests.names.is_empty() && !tests.main);
+        if nothing || read.iter().any(|tests| tests.depends) {
             fs::write(&source, format!("#include \"{path}\"\n"))?;
             let Some((worked, texts)) = self.preprocessed(compiler, extension, &scratch.0, &source, &files)? else { return Ok(String::new()) };
             // Otherwise compiling will say what's wrong.
@@ -1016,8 +1033,9 @@ impl Job {
             found.unclear.extend(more.unclear);
             found.main |= more.main;
         }
+        let tests = !found.is_empty() || !left_out.is_empty();
         // A program can have a function that only looks like a test.
-        let is_program = !tests || found.names.is_empty() && found.main;
+        let is_program = found.names.is_empty() && (found.main || !tests);
         let code = if !is_program && found.names.is_empty() {
             // Nothing to run, but it can still have a mistake in it.
             format!("#include \"{path}\"\nint main(void) {{ return 0; }}\n")
@@ -1088,6 +1106,7 @@ impl Job {
     fn preprocessed(&self, compiler: &Path, extension: &str, scratch: &Path, source: &Path, files: &[PathBuf]) -> io::Result<Option<(bool, Vec<String>)>> {
         static PLACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^# (\d+) "(.*)""#).unwrap());
         let mut lines: Vec<Vec<String>> = vec![vec![]; files.len()];
+        let files: Vec<PathBuf> = files.iter().map(|file| tidy(file.clone())).collect();
         // The file and the line that the next one belongs to.
         let mut at: Option<(usize, usize)> = None;
         let mut command = self.command(compiler);
@@ -1095,7 +1114,7 @@ impl Job {
         let ended = self.watch(&mut command, None, |text, kind| {
             if kind != Pipe::Output {
             } else if let Some(place) = PLACE.captures(&text) {
-                let file = files.iter().position(|file| *file == tidy(PathBuf::from(&place[2])));
+                let file = files.iter().position(|file| *file == tidy(unescaped(&place[2])));
                 at = file.zip(place[1].parse().ok());
             } else if let Some((file, line)) = &mut at {
                 let lines = &mut lines[*file];
