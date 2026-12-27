@@ -703,11 +703,23 @@
  "tests/test_copy_list_with_random_pointer.py": [
   "e4ac706575dfb054"
  ],
+ "tests/test_find_first_and_last_position_of_element_in_sorted_array.py": [
+  "fcb906ef828fdddb"
+ ],
+ "tests/test_find_minimum_in_rotated_sorted_array.py": [
+  "2f444c435ab393c4"
+ ],
+ "tests/test_find_peak_element.py": [
+  "9ba838c9e56f9126"
+ ],
  "tests/test_flatten_binary_tree_to_linked_list.cpp": [
   "7e299ae49b47cd0a"
  ],
  "tests/test_flatten_binary_tree_to_linked_list.py": [
   "36c2fa19374f7bf6"
+ ],
+ "tests/test_median_of_two_sorted_arrays.py": [
+  "303dfa851c82610a"
  ],
  "tests/test_remove_duplicates_from_sorted_array.py": [
   "c424727d19ab0127"
@@ -717,6 +729,12 @@
  ],
  "tests/test_remove_element.py": [
   "dafc3236101f24dd"
+ ],
+ "tests/test_search_a_2d_matrix.py": [
+  "2f559fef1242748b"
+ ],
+ "tests/test_search_insert_position.py": [
+  "16897696f7d31601"
  ],
  "tests/test_serialize_and_deserialize_binary_tree.cpp": [
   "3ca76410d138b764"

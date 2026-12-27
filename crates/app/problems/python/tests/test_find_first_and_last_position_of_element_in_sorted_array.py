@@ -5,37 +5,63 @@ from find_first_and_last_position_of_element_in_sorted_array import positions
 
 
 class Counted(list):
-    # A list that counts how often you look at its numbers.
-    looks = 0
+    # A list that counts how often you look at its numbers. Comparing them inside of it counts
+    # too, which is how sort, index and heapify do it.
+    def __init__(self, numbers):
+        class Number(int):
+            def __lt__(number, other):
+                self.looks += 1
+                return int.__lt__(number, other)
+
+            def __eq__(number, other):
+                self.looks += 1
+                return int.__eq__(number, other)
+
+            __hash__ = int.__hash__
+
+        self.looks = 0
+        list.__init__(self, map(Number, numbers))
 
     def __getitem__(self, i):
-        self.looks += len(range(*i.indices(len(self)))) if isinstance(i, slice) else 1
-        return list.__getitem__(self, i)
+        found = list.__getitem__(self, i)
+        self.looks += len(found) if isinstance(i, slice) else 1
+        return list(map(self.bare, found)) if isinstance(i, slice) else self.bare(found)
+
+    def bare(self, item):
+        # You can put anything else in, such as infinity.
+        return int(item) if isinstance(item, int) else item
 
     def __iter__(self):
         return (self[i] for i in range(len(self)))
 
-    def __contains__(self, number):
-        return any(number == other for other in self)
-
-    def index(self, number, *between):
-        self.looks += len(self)
-        return list.index(self, number, *between)
+    def __reversed__(self):
+        return iter(self[::-1])
 
     def __add__(self, other):
-        return list(iter(self)) + list(iter(other))
+        return self[:] + list(other)
 
     def __radd__(self, other):
-        return list(iter(other)) + list(iter(self))
+        return list(other) + self[:]
 
-    def __reversed__(self):
-        return iter(list(iter(self))[::-1])
+    def __mul__(self, times):
+        return self[:] * times
+
+    __rmul__ = __mul__
 
     def copy(self):
-        return list(iter(self))
+        return self[:]
 
-    def count(self, number):
-        return list(iter(self)).count(number)
+    def pop(self, i=-1):
+        self.looks += 1
+        return self.bare(list.pop(self, i))
+
+    def reverse(self):
+        self.looks += len(self)
+        list.reverse(self)
+
+    def sort(self, **how):
+        self.looks += len(self)
+        list.sort(self, **how)
 
 
 def plain(answer):
