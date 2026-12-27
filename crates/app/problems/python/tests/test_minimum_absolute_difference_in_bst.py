@@ -169,3 +169,18 @@ def test_random_24():
 
 def test_random_25():
     assert smallest_gap(tree(33, None, 94, None, 248)) == 61
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_between_neighbours, test_not_directly_connected, test_two_nodes,
+             test_a_bend, test_far_from_the_root, test_with_a_zero, test_right_and_then_left,
+             test_two_nodes_right, test_all_the_same_gap, test_last_two,
+             test_root_and_the_biggest_on_its_left, test_root_and_the_smallest_on_its_right,
+             test_random_1, test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+             test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+             test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+             test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+             test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

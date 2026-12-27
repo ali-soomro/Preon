@@ -169,3 +169,18 @@ def test_random_24():
 
 def test_random_25():
     assert is_symmetric(tree(3, 1, 1, 1, 3, 3)) == False
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_leaning_the_same_way, test_one_node, test_different_values,
+             test_one_side_only, test_copied_instead_of_mirrored, test_gaps_that_match,
+             test_both_lean_left, test_three_equal_nodes, test_right_side_only,
+             test_gaps_on_the_outside, test_same_values_other_shape, test_differs_far_down,
+             test_matches_far_down, test_random_1, test_random_2, test_random_3, test_random_4,
+             test_random_5, test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+             test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+             test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+             test_random_21, test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

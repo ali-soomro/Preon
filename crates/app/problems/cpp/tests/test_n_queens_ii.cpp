@@ -47,3 +47,11 @@ void test_one_after_the_other() {
     assert(count_queens(2) == 0);
     assert(count_queens(4) == 2);
 }
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_one, test_no_way, test_five, test_six, test_normal_board,
+                         test_two, test_seven, test_nine, test_one_after_the_other};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
+}

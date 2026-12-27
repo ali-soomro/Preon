@@ -8,7 +8,7 @@
 // A gap in a tree.
 #define null nullopt
 
-namespace test {
+namespace preon_test {
 
 void check_copy(const vector<int>& items, const vector<optional<int>>& links) {
     // links has the position that each node's random leads to.
@@ -33,152 +33,168 @@ void check_copy(const vector<int>& items, const vector<optional<int>>& links) {
     }
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
-    test::check_copy({7, 13, 11, 10, 1}, {null, 0, 4, 2, 0});
+    preon_test::check_copy({7, 13, 11, 10, 1}, {null, 0, 4, 2, 0});
 }
 
 void test_to_itself() {
-    test::check_copy({1}, {0});
+    preon_test::check_copy({1}, {0});
 }
 
 void test_both_to_the_same() {
-    test::check_copy({1, 2}, {1, 1});
+    preon_test::check_copy({1, 2}, {1, 1});
 }
 
 void test_equal_values() {
-    test::check_copy({3, 3, 3}, {null, 0, null});
+    preon_test::check_copy({3, 3, 3}, {null, 0, null});
 }
 
 void test_no_links() {
-    test::check_copy({1, 2, 3}, {null, null, null});
+    preon_test::check_copy({1, 2, 3}, {null, null, null});
 }
 
 void test_forwards() {
-    test::check_copy({1, 2, 3, 4}, {3, 2, 1, null});
+    preon_test::check_copy({1, 2, 3, 4}, {3, 2, 1, null});
 }
 
 void test_to_the_second_of_equals() {
-    test::check_copy({3, 3}, {1, null});
+    preon_test::check_copy({3, 3}, {1, null});
 }
 
 void test_one_node_without_a_link() {
-    test::check_copy({4}, {null});
+    preon_test::check_copy({4}, {null});
 }
 
 void test_everyone_to_the_first() {
-    test::check_copy({1, 2, 3, 4}, {0, 0, 0, 0});
+    preon_test::check_copy({1, 2, 3, 4}, {0, 0, 0, 0});
 }
 
 void test_everyone_to_the_last() {
-    test::check_copy({1, 2, 3, 4}, {3, 3, 3, 3});
+    preon_test::check_copy({1, 2, 3, 4}, {3, 3, 3, 3});
 }
 
 void test_everyone_to_itself() {
-    test::check_copy({1, 2, 3}, {0, 1, 2});
+    preon_test::check_copy({1, 2, 3}, {0, 1, 2});
 }
 
 void test_equal_values_crosswise() {
-    test::check_copy({5, 5, 5, 5}, {2, 3, 0, 1});
+    preon_test::check_copy({5, 5, 5, 5}, {2, 3, 0, 1});
 }
 
 void test_random_1() {
-    test::check_copy({9, 1, 3, 6, 3, 5}, {null, 1, 0, 1, 0, 4});
+    preon_test::check_copy({9, 1, 3, 6, 3, 5}, {null, 1, 0, 1, 0, 4});
 }
 
 void test_random_2() {
-    test::check_copy({9, 2, 3, 6, 2, 2}, {0, 1, null, 2, 0, 2});
+    preon_test::check_copy({9, 2, 3, 6, 2, 2}, {0, 1, null, 2, 0, 2});
 }
 
 void test_random_3() {
-    test::check_copy({9, 4, 2, 7, 2, 5, 7}, {3, 2, 1, 2, 4, 2, 2});
+    preon_test::check_copy({9, 4, 2, 7, 2, 5, 7}, {3, 2, 1, 2, 4, 2, 2});
 }
 
 void test_random_4() {
-    test::check_copy({6, 8, 3, 8, 8}, {null, 0, 4, 4, 0});
+    preon_test::check_copy({6, 8, 3, 8, 8}, {null, 0, 4, 4, 0});
 }
 
 void test_random_5() {
-    test::check_copy({9, 7, 1, 8, 9}, {3, 1, 3, 0, 4});
+    preon_test::check_copy({9, 7, 1, 8, 9}, {3, 1, 3, 0, 4});
 }
 
 void test_random_6() {
-    test::check_copy({5, 4, 5, 4}, {null, null, 0, 3});
+    preon_test::check_copy({5, 4, 5, 4}, {null, null, 0, 3});
 }
 
 void test_random_7() {
-    test::check_copy({7, 1, 9, 2, 1, 6, 2}, {2, 1, 3, 0, 6, 3, null});
+    preon_test::check_copy({7, 1, 9, 2, 1, 6, 2}, {2, 1, 3, 0, 6, 3, null});
 }
 
 void test_random_8() {
-    test::check_copy({6, 2, 9}, {0, 2, 2});
+    preon_test::check_copy({6, 2, 9}, {0, 2, 2});
 }
 
 void test_random_9() {
-    test::check_copy({3, 2, 4, 5, 5, 9, 2}, {5, 0, 3, 4, null, 4, 2});
+    preon_test::check_copy({3, 2, 4, 5, 5, 9, 2}, {5, 0, 3, 4, null, 4, 2});
 }
 
 void test_random_10() {
-    test::check_copy({2, 3, 5, 3, 1, 3}, {1, null, 0, 5, 3, 2});
+    preon_test::check_copy({2, 3, 5, 3, 1, 3}, {1, null, 0, 5, 3, 2});
 }
 
 void test_random_11() {
-    test::check_copy({6, 5, 9, 7, 9}, {3, 1, 4, 1, 4});
+    preon_test::check_copy({6, 5, 9, 7, 9}, {3, 1, 4, 1, 4});
 }
 
 void test_random_12() {
-    test::check_copy({5, 7, 9, 1}, {null, 0, 2, 1});
+    preon_test::check_copy({5, 7, 9, 1}, {null, 0, 2, 1});
 }
 
 void test_random_13() {
-    test::check_copy({1, 8, 2, 2}, {2, 0, null, 2});
+    preon_test::check_copy({1, 8, 2, 2}, {2, 0, null, 2});
 }
 
 void test_random_14() {
-    test::check_copy({8}, {0});
+    preon_test::check_copy({8}, {0});
 }
 
 void test_random_15() {
-    test::check_copy({2, 3, 1, 8, 4, 8}, {1, 3, 1, 5, 3, 3});
+    preon_test::check_copy({2, 3, 1, 8, 4, 8}, {1, 3, 1, 5, 3, 3});
 }
 
 void test_random_16() {
-    test::check_copy({8, 5, 3, 7, 3, 9}, {2, 3, null, 4, null, 0});
+    preon_test::check_copy({8, 5, 3, 7, 3, 9}, {2, 3, null, 4, null, 0});
 }
 
 void test_random_17() {
-    test::check_copy({9, 7, 8, 5, 4, 4, 9}, {2, 3, 6, 2, 5, 5, 4});
+    preon_test::check_copy({9, 7, 8, 5, 4, 4, 9}, {2, 3, 6, 2, 5, 5, 4});
 }
 
 void test_random_18() {
-    test::check_copy({1, 6}, {1, null});
+    preon_test::check_copy({1, 6}, {1, null});
 }
 
 void test_random_19() {
-    test::check_copy({6, 6, 2}, {1, 1, 0});
+    preon_test::check_copy({6, 6, 2}, {1, 1, 0});
 }
 
 void test_random_20() {
-    test::check_copy({2, 4, 1, 7, 5}, {null, null, 0, 1, 2});
+    preon_test::check_copy({2, 4, 1, 7, 5}, {null, null, 0, 1, 2});
 }
 
 void test_random_21() {
-    test::check_copy({4, 9, 6}, {0, 1, 2});
+    preon_test::check_copy({4, 9, 6}, {0, 1, 2});
 }
 
 void test_random_22() {
-    test::check_copy({2, 3, 1, 8, 5, 5, 3}, {2, 0, 1, 2, 3, null, 6});
+    preon_test::check_copy({2, 3, 1, 8, 5, 5, 3}, {2, 0, 1, 2, 3, null, 6});
 }
 
 void test_random_23() {
-    test::check_copy({7, 4, 3, 7, 6, 2, 1}, {null, 5, 6, 1, 1, 2, 6});
+    preon_test::check_copy({7, 4, 3, 7, 6, 2, 1}, {null, 5, 6, 1, 1, 2, 6});
 }
 
 void test_random_24() {
-    test::check_copy({7, 3, 5, 6, 2, 4, 4}, {3, 3, 5, 5, 6, 2, 6});
+    preon_test::check_copy({7, 3, 5, 6, 2, 4, 4}, {3, 3, 5, 5, 6, 2, 6});
 }
 
 void test_random_25() {
-    test::check_copy({4, 1, 3, 1, 9}, {0, 3, 4, 1, 1});
+    preon_test::check_copy({4, 1, 3, 1, 9}, {0, 3, 4, 1, 1});
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_to_itself, test_both_to_the_same, test_equal_values,
+                         test_no_links, test_forwards, test_to_the_second_of_equals,
+                         test_one_node_without_a_link, test_everyone_to_the_first,
+                         test_everyone_to_the_last, test_everyone_to_itself,
+                         test_equal_values_crosswise, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

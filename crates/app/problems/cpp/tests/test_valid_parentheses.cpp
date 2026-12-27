@@ -4,7 +4,7 @@
 #include "../valid_parentheses.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // repeated({1, 2}, 3) is {1, 2, 1, 2, 1, 2}.
 template <class T> T repeated(const T& items, int times) {
@@ -13,7 +13,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     assert(is_valid("()[]{}") == true);
@@ -40,7 +40,7 @@ void test_closed_too_early() {
 }
 
 void test_long_text() {
-    string text = test::repeated(string("("), 100'000) + test::repeated(string(")"), 100'000);
+    string text = preon_test::repeated(string("("), 100'000) + preon_test::repeated(string(")"), 100'000);
     assert(is_valid(text) == true);
 }
 
@@ -170,4 +170,19 @@ void test_random_24() {
 
 void test_random_25() {
     assert(is_valid("{[]}[]") == true);
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_nested, test_crossed, test_wrong_kind, test_never_closed,
+                         test_closed_too_early, test_only_a_closing_one, test_crossed_further_apart,
+                         test_one_left_open, test_one_too_many, test_only_an_opening_one,
+                         test_right_counts_wrong_order, test_two_nested_groups, test_random_1,
+                         test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+                         test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+                         test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+                         test_random_22, test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

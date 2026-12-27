@@ -90,3 +90,13 @@ def test_random_14():
 
 def test_random_15():
     assert ways(39) == 102334155
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_one_step, test_two_steps, test_five_steps, test_four_steps,
+             test_ten_steps, test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
+             test_random_6, test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+             test_random_12, test_random_13, test_random_14, test_random_15]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

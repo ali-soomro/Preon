@@ -289,3 +289,33 @@ def test_random_12():
     assert items.pick() == 5
     assert items.pick() == 5
     assert items.pick() == 5
+
+
+def test_two_at_once():
+    items = RandomSet()
+    assert items.add(4) == True
+    assert items.pick() == 4
+    assert items.pick() == 4
+    assert items.add(3) == True
+    assert items.remove(4) == True
+    other_items = RandomSet()
+    assert other_items.add(4) == True
+    assert other_items.add(5) == True
+    assert other_items.remove(3) == False
+    assert other_items.remove(5) == True
+    assert other_items.pick() == 4
+    assert other_items.pick() == 4
+    assert other_items.add(5) == True
+    assert other_items.remove(3) == False
+    assert other_items.remove(4) == True
+    assert other_items.remove(1) == False
+    assert other_items.pick() == 5
+    assert other_items.remove(4) == False
+    assert other_items.pick() == 5
+    assert other_items.remove(3) == False
+    assert items.pick() == 3
+    assert items.add(1) == True
+    assert items.remove(3) == True
+    assert items.remove(1) == True
+    assert items.add(5) == True
+    assert items.pick() == 5

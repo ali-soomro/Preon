@@ -73,7 +73,7 @@ A few rules hold it together:
 cargo test --release --workspace
 ```
 
-Every practice problem is checked too, in both languages: correct answers have to pass, and an empty one and hundreds of typical wrong ones have to fail. `python3 crates/app/problems/check.py` also checks that answers which are correct but too slow are turned down.
+Every practice problem is checked too. In both languages, correct answers have to pass and an empty one has to fail. So do typical wrong ones: hundreds in Python, and a few in C++ for mistakes that only show there. `python3 crates/app/problems/check.py` also checks that answers which are correct but too slow are turned down.
 
 The tests are defined once. `crates/app/problems/build.py` writes them out for both languages, and adds random ones whose results come from the reference answer. **The solutions are in `crates/app/problems`, so don't look there if you want to solve them yourself.**
 

@@ -4,7 +4,7 @@
 #include "../find_first_and_last_position_of_element_in_sorted_array.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 template <class T> T joined(T first, const T& second) {
     first.insert(first.end(), second.begin(), second.end());
@@ -18,7 +18,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {5, 7, 7, 8, 8, 10};
@@ -56,7 +56,7 @@ void test_too_big() {
 }
 
 void test_few_looks() {
-    vector<int> numbers = test::joined(test::joined({1}, test::repeated(vector<int>{7}, 999'998)), {9});
+    vector<int> numbers = preon_test::joined(preon_test::joined({1}, preon_test::repeated(vector<int>{7}, 999'998)), {9});
     for (int i = 0; i < 100'000; i++) {
         // The sevens start one place later every time.
         numbers[i] = 1;
@@ -217,4 +217,19 @@ void test_random_24() {
 void test_random_25() {
     vector<int> numbers = {4};
     assert(positions(numbers, 8) == vector<int>{-1, -1});
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_not_there, test_empty_list, test_only_once, test_all_equal,
+                         test_at_the_end, test_too_big, test_at_the_start, test_too_small,
+                         test_one_number, test_one_other_number, test_negative_numbers,
+                         test_biggest_number, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

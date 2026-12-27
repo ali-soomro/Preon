@@ -158,3 +158,18 @@ def test_random_24():
 
 def test_random_25():
     assert best_capital(5, 1, [9], [2]) == 1
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_one_leads_to_the_next, test_cant_start, test_fewer_projects_than_k,
+             test_the_best_of_those_you_can_do, test_none_allowed, test_an_old_one_later,
+             test_each_only_once, test_exactly_enough, test_one_too_little,
+             test_the_capital_isnt_used_up, test_stuck_halfway, test_needs_arent_in_order,
+             test_random_1, test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+             test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+             test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+             test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+             test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

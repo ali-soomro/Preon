@@ -4,7 +4,7 @@
 #include "../word_break.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 template <class T> T joined(T first, const T& second) {
     first.insert(first.end(), second.begin(), second.end());
@@ -18,7 +18,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<string> words = {"apple", "pen"};
@@ -52,7 +52,7 @@ void test_not_quite() {
 
 void test_long_text() {
     vector<string> words = {"a", "aa", "aaa", "aaaa"};
-    assert(can_split(test::joined(test::repeated(string("a"), 150), string("b")), words) == false);
+    assert(can_split(preon_test::joined(preon_test::repeated(string("a"), 150), string("b")), words) == false);
 }
 
 void test_the_shortest_isnt_best() {
@@ -88,6 +88,11 @@ void test_only_the_end_fits() {
 void test_pieces_overlap() {
     vector<string> words = {"ab", "bc"};
     assert(can_split("abc", words) == false);
+}
+
+void test_the_first_text_with_a_shorter_word() {
+    vector<string> words = {"leet", "cod"};
+    assert(can_split("leetcode", words) == false);
 }
 
 void test_same_word_again_and_again() {
@@ -218,4 +223,22 @@ void test_random_24() {
 void test_random_25() {
     vector<string> words = {"ccc", "c", "bca"};
     assert(can_split("bc", words) == false);
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_two_words, test_something_left_over,
+                         test_longest_first_is_wrong, test_first_choice_is_wrong, test_not_quite,
+                         test_the_shortest_isnt_best, test_rest_doesnt_join_up, test_one_word,
+                         test_word_is_longer_than_the_text, test_only_the_start_fits,
+                         test_only_the_end_fits, test_pieces_overlap,
+                         test_the_first_text_with_a_shorter_word, test_same_word_again_and_again,
+                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
+                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+                         test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

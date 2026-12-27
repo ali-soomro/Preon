@@ -169,3 +169,17 @@ def test_random_24():
 
 def test_random_25():
     assert same_tree(tree(4, 8, None, 2, None, None, 1, None, 5), tree(4, 1, 8, None, 5, None, 2)) == False
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_other_side, test_other_values, test_both_empty, test_one_empty,
+             test_differs_far_down, test_one_node_more, test_other_side_same_value, test_first_is_empty,
+             test_one_node, test_other_root, test_first_has_one_node_more, test_gaps_in_the_same_places,
+             test_same_order_other_shape, test_random_1, test_random_2, test_random_3, test_random_4,
+             test_random_5, test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+             test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+             test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+             test_random_21, test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

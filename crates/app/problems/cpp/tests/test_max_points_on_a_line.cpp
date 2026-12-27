@@ -203,3 +203,19 @@ void test_random_25() {
     vector<vector<int>> points = {{1, 1}, {3, 2}, {0, 2}, {3, 3}, {1, 2}, {2, 0}, {3, 0}, {0, 1}, {0, 3}};
     assert(most_on_a_line(points) == 3);
 }
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_all_on_one, test_one_point, test_two_points,
+                         test_straight_up, test_flat, test_side_by_side_lines, test_nearly_on_a_line,
+                         test_above_and_below, test_three_points_no_line, test_downhill,
+                         test_different_steps_on_one_line, test_negative_places,
+                         test_without_the_first_point, test_same_direction_backwards, test_random_1,
+                         test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+                         test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+                         test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+                         test_random_22, test_random_23, test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
+}

@@ -163,3 +163,16 @@ def test_random_24():
 
 def test_random_25():
     assert search([22, 30, 31, 38, -14], 22) == 0
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_not_there, test_one_number, test_not_moved, test_two_numbers,
+             test_one_number_not_there, test_the_smallest, test_the_biggest, test_between_the_ends,
+             test_random_1, test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+             test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+             test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+             test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+             test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

@@ -174,3 +174,17 @@ def test_random_24():
 
 def test_random_25():
     assert common_value([21, 27, 5, 29, 9, None, None, None, 8, None, None, 16, 20, 15, None, None, None, None, 11], 16, 8) == 8
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_one_is_the_answer, test_deeper_down, test_two_nodes,
+             test_different_depths, test_with_a_zero, test_second_is_above_the_first, test_in_a_row,
+             test_far_apart, test_not_a_search_tree, test_random_1, test_random_2, test_random_3,
+             test_random_4, test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+             test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+             test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+             test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+             test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()
