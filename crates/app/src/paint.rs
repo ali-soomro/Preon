@@ -438,6 +438,11 @@ impl Workspace {
                     .justify_between()
                     .px_2()
                     .when(row == popup.selected, |row| row.bg(rgb(look().theme.selected)))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.take_completion(row);
+                        cx.notify();
+                    }))
                     .child(item.label.chars().take(70).collect::<String>())
                     .child(div().text_color(rgb(look().theme.dim)).child(detail))
             });
@@ -458,6 +463,8 @@ impl Workspace {
             .min_w(px(220.))
             .font_family(look().font.clone())
             .text_size(px(12.))
+            // Or the click would go to the text behind it and close the box.
+            .when(self.rename.is_some() || self.popup.is_some(), |it| it.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .child(list);
         // Above the line if there isn't room below it.
         let below = caret.y + px(look().line_height);

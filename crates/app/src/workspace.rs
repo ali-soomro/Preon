@@ -2063,6 +2063,14 @@ impl Workspace {
         }
     }
 
+    /// Takes the one that was clicked.
+    pub(crate) fn take_completion(&mut self, row: usize) {
+        if let Some(popup) = self.popup.as_mut().filter(|popup| row < popup.shown.len()) {
+            popup.selected = row;
+            self.accept_completion();
+        }
+    }
+
     fn accept_completion(&mut self) {
         let Some(popup) = self.popup.take() else { return };
         let index = popup.shown[popup.selected];
@@ -3006,6 +3014,46 @@ mod tests {
             w.run(&Run(Command::Indent), window, cx);
             assert_eq!(w.text(), "abc\na   b   e   f");
         });
+    }
+
+    #[gpui::test]
+    fn clicks_in_a_box_stay_there(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, &"some text\n".repeat(50));
+        let click = |cx: &mut VisualTestContext, at: Point<Pixels>| {
+            cx.simulate_click(at, gpui::Modifiers::default());
+            cx.run_until_parked();
+        };
+        let near = |at: Point<Pixels>| gpui::point(at.x - gpui::px(4.), at.y + gpui::px(5.));
+        workspace.update_in(cx, |w, window, cx| {
+            w.run(&Run(Command::GotoLine), window, cx);
+            w.typed("7");
+        });
+        cx.run_until_parked();
+        let at = near(workspace.read_with(cx, |w, _| w.box_caret));
+        click(cx, at);
+        workspace.read_with(cx, |w, _| assert_eq!((w.goto_rows(), w.cursor().line), (vec!["Line 7".to_string()], 6)));
+        workspace.update_in(cx, |w, window, cx| {
+            w.run(&Run(Command::Cancel), window, cx);
+            w.rename = Some((Document::new("text"), w.cursor()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let at = near(workspace.read_with(cx, |w, _| w.box_caret));
+        click(cx, at + gpui::point(gpui::px(8.), gpui::px(0.)));
+        workspace.read_with(cx, |w, _| assert!(w.rename.is_some() && w.cursor() == Position { line: 0, utf16: 0 }));
+        // A click on a completion takes that one.
+        workspace.update_in(cx, |w, window, cx| {
+            w.rename = None;
+            w.typed("s");
+            w.answered(Ask::Completion, json!([{ "label": "sort" }, { "label": "sum" }]), window, cx);
+            assert_eq!(w.completions(), ["sort", "sum"]);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let at = workspace.read_with(cx, |w, _| w.caret + gpui::point(gpui::px(30.), gpui::px(look().line_height * 2.5)));
+        click(cx, at);
+        workspace.read_with(cx, |w, _| assert!(w.text().starts_with("sumsome text\n") && w.popup.is_none(), "{:?}", w.cursor()));
+        assert_eq!(workspace.read_with(cx, |w, _| w.cursor()), Position { line: 0, utf16: 3 });
     }
 
     #[test]

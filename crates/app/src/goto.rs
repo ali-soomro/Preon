@@ -377,6 +377,8 @@ impl Workspace {
             .bg(rgb(theme.panel))
             .border_1()
             .border_color(rgb(theme.selected))
+            // Or the click would go to the text behind it and close the box.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(render_box(&goto.input, true, &cx.entity()).overflow_hidden())
             .children(rows)
             .children(goto.rows.is_empty().then(|| div().px_2().py_1().child("Nothing matches")))
