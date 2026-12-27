@@ -55,8 +55,8 @@ void test_already_in_order() {
 void test_long_list() {
     for (long long step = 7'919; step < 7'949; step++) {
         vector<int> numbers;
-        for (int i = 0; i < 40'009; i++) numbers.push_back(i * step % 40'009);
-        assert(test::values(sort_list(test::linked(numbers))) == test::range(0, 40'009));
+        for (int i = 0; i < 39'989; i++) numbers.push_back(i * step % 39'989);
+        assert(test::values(sort_list(test::linked(numbers))) == test::range(0, 39'989));
     }
 }
 

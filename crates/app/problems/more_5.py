@@ -200,8 +200,8 @@ biggest_and_smallest_numbers: values(sort_list(linked(2_147_483_647, 0, -2_147_4
 long_list:
   for (long long step = 7'919; step < 7'949; step++) {
       vector<int> numbers;
-      for (int i = 0; i < 40'009; i++) numbers.push_back(i * step % 40'009);
-      assert(values(sort_list(linked(numbers))) == range(0, 40'009));
+      for (int i = 0; i < 39'989; i++) numbers.push_back(i * step % 39'989);
+      assert(values(sort_list(linked(numbers))) == range(0, 39'989));
   }
 """)
 

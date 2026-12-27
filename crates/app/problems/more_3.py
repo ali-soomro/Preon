@@ -816,8 +816,8 @@ once_instead_of_twice: sorted(find_all_words("abcdab", ["ab", "ab"])) == []
 in_a_longer_text: sorted(find_all_words("lingmindraboofooowingdingbarrwingmonkeypoundcake", ["fooo", "barr", "wing", "ding", "wing"])) == [13]
 """, cpp_tests="""
 long_text:
-  vector<string> words(50'000, "a");
-  assert(sorted(find_all_words(string(100'000, 'a'), words)) == range(0, 50'001));
+  vector<string> words(20'000, "a");
+  assert(sorted(find_all_words(string(200'000, 'a'), words)) == range(0, 180'001));
 """)
 
 def make(r):

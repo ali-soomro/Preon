@@ -52,10 +52,10 @@ def test_equal_chances():
 
 def test_quick():
     items = RandomSet()
-    for x in range(60_000):
+    for x in range(100_000):
         assert items.add(x) == True
         assert 0 <= items.pick() <= x
-    for x in reversed(range(60_000)):
+    for x in reversed(range(100_000)):
         assert items.remove(x) == True
 
 

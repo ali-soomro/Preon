@@ -56,8 +56,8 @@ void test_text_too_short() {
 }
 
 void test_long_text() {
-    vector<string> words(50'000, "a");
-    assert(test::sorted(find_all_words(string(100'000, 'a'), words)) == test::range(0, 50'001));
+    vector<string> words(20'000, "a");
+    assert(test::sorted(find_all_words(string(200'000, 'a'), words)) == test::range(0, 180'001));
 }
 
 void test_after_a_repeated_word() {

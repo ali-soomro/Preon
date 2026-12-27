@@ -13,9 +13,6 @@
   "ae719829adcbe3da",
   "5db512a1cd2496d5"
  ],
- "average_of_levels_in_binary_tree.cpp": [
-  "98f10218584d1534"
- ],
  "average_of_levels_in_binary_tree.py": [
   "55a8cb88d6f6e16f",
   "94bc2198b165a451"
@@ -77,22 +74,13 @@
   "afd5bab46f4fbc05",
   "4cdd1eeaf78319b9"
  ],
- "bitwise_and_of_numbers_range.cpp": [
-  "cbda5860485d13da"
- ],
  "bitwise_and_of_numbers_range.py": [
   "0ce25f49eb58f56d",
   "f8807d4642a4c243"
  ],
- "candy.cpp": [
-  "7fceff21b828c9d4"
- ],
  "candy.py": [
   "45c3da0eaa50a673",
   "66e8b636ee13a1ef"
- ],
- "climbing_stairs.cpp": [
-  "fc64babc4c23f521"
  ],
  "climbing_stairs.py": [
   "cd462dac0292c74a",
@@ -138,9 +126,6 @@
   "4ebf411718a20696",
   "601bb51738c01ab4"
  ],
- "contains_duplicate.cpp": [
-  "e01380408086af36"
- ],
  "contains_duplicate.py": [
   "07e32143b517a066",
   "354dd4e01adff5ca",
@@ -150,9 +135,6 @@
  "contains_duplicate_ii.py": [
   "2130b6562168377c",
   "c71218556e35d8c1"
- ],
- "convert_sorted_array_to_binary_search_tree.cpp": [
-  "a21e9ec86940b079"
  ],
  "convert_sorted_array_to_binary_search_tree.py": [
   "efc25252c1ed0ad2",
@@ -198,9 +180,6 @@
   "a27d6e10746dc6c3",
   "b30ea87e0d764c94"
  ],
- "factorial_trailing_zeroes.cpp": [
-  "01857b741bb28cac"
- ],
  "factorial_trailing_zeroes.py": [
   "c68240d4d56163d9",
   "ea58d7ae686db1fc"
@@ -210,9 +189,6 @@
   "0a7fa41b43051a26",
   "0b9aae1c9ab894b3",
   "8767a37428621ca5"
- ],
- "find_first_and_last_position_of_element_in_sorted_array.cpp": [
-  "1fe73a78f0ffce8f"
  ],
  "find_first_and_last_position_of_element_in_sorted_array.py": [
   "2f2b2885762ce054",
@@ -228,15 +204,9 @@
   "a184e1f454010662",
   "8a33cc959550b4f7"
  ],
- "find_minimum_in_rotated_sorted_array.cpp": [
-  "07a772f45a4ad740"
- ],
  "find_minimum_in_rotated_sorted_array.py": [
   "9b2fbfea4d3e2eb8",
   "ef61b087d4c34a3e"
- ],
- "find_peak_element.cpp": [
-  "5b79f1bd0fa3b5f2"
  ],
  "find_peak_element.py": [
   "b1ca4364a29b9a34",
@@ -245,9 +215,6 @@
  "find_the_index_of_the_first_occurrence_in_a_string.py": [
   "b6fec236bb4ee6d9",
   "32df083dcbc84d0f"
- ],
- "first_bad_version.cpp": [
-  "e52b612fd6276434"
  ],
  "first_bad_version.py": [
   "73c94fdb00498235",
@@ -282,9 +249,6 @@
  "h_index.py": [
   "57f0806135f7acbf",
   "adc1609c4d7f3380"
- ],
- "happy_number.cpp": [
-  "9e8246de9435e9fc"
  ],
  "happy_number.py": [
   "0ebbc3e1a740f163",
@@ -351,9 +315,6 @@
   "f42fef64312832d1",
   "c5b8f4886d604d49"
  ],
- "kth_largest_element_in_an_array.cpp": [
-  "68bbd15576ac96ac"
- ],
  "kth_largest_element_in_an_array.py": [
   "db999294a8edaa8d",
   "2d5d48ab2c99adce"
@@ -362,9 +323,6 @@
   "605b622bb31df246",
   "0cf3df09a5cf562f",
   "2c0afb5886ba901b"
- ],
- "largest_rectangle_in_histogram.cpp": [
-  "cb9775f544b7b9ca"
  ],
  "largest_rectangle_in_histogram.py": [
   "3f568622ae38a239",
@@ -390,15 +348,9 @@
   "25fd8000fd8f25a3",
   "3a2332d6722ab6e9"
  ],
- "longest_consecutive_sequence.cpp": [
-  "e1d3e4268b27b822"
- ],
  "longest_consecutive_sequence.py": [
   "364f21853571904c",
   "4e9ae73fd5003f99"
- ],
- "longest_increasing_subsequence.cpp": [
-  "9abdf7bc6805f20f"
  ],
  "longest_increasing_subsequence.py": [
   "fec60f481ebd1277",
@@ -412,9 +364,6 @@
   "4e1acc61bdafd33d",
   "63e7b552da23fd79",
   "614575577101a78b"
- ],
- "longest_substring_without_repeating_characters.cpp": [
-  "7ee3da52643d97f1"
  ],
  "longest_substring_without_repeating_characters.py": [
   "12a6345ef8bb57ca",
@@ -436,9 +385,6 @@
   "d37f38df6a104238",
   "ed0eb62a9b46ce62",
   "63ddee707b2e3b8b"
- ],
- "majority_element.cpp": [
-  "2200e5f80730eb64"
  ],
  "majority_element.py": [
   "9ed69ccb9f081bbb",
@@ -473,9 +419,6 @@
   "3c57dc254eee329f",
   "24d4a2250dfd9e20"
  ],
- "median_of_two_sorted_arrays.cpp": [
-  "b68b33aef2256fd8"
- ],
  "median_of_two_sorted_arrays.py": [
   "cd49c74ec8375093",
   "8e73c1e09f59cd59"
@@ -505,16 +448,10 @@
   "d6756a4726bfe4e1",
   "41aacd425502dd70"
  ],
- "min_stack.cpp": [
-  "e1957f4f4fc74788"
- ],
  "min_stack.py": [
   "47bef005ee2b48a1",
   "7f2cd9055a08a59d",
   "140570c08a33c85e"
- ],
- "minimum_absolute_difference_in_bst.cpp": [
-  "0227a09c7cbfbb1d"
  ],
  "minimum_absolute_difference_in_bst.py": [
   "741a36bee0401fe6",
@@ -551,9 +488,6 @@
   "cbc12b7b3b062356",
   "b126f8e1d3077c7a"
  ],
- "number_of_1_bits.cpp": [
-  "d996dc9a5ed114fa"
- ],
  "number_of_1_bits.py": [
   "082dbbe9729eba45",
   "a6e7a4b5529681c5"
@@ -562,9 +496,6 @@
   "28014775cfeeaf0f",
   "d174f4167e7de091",
   "d2c48c5945621f93"
- ],
- "palindrome_number.cpp": [
-  "122405fdda9373a6"
  ],
  "palindrome_number.py": [
   "cd90c16c6d7b7a75",
@@ -596,9 +527,6 @@
  "populating_next_right_pointers_in_each_node_ii.py": [
   "29e282a4588ca09f",
   "6b32e87794a9e282"
- ],
- "powx_n.cpp": [
-  "421b26ba0744c4cd"
  ],
  "powx_n.py": [
   "f85971ee10cd0d87",
@@ -668,9 +596,6 @@
   "2b4af0457273e930",
   "a4182856d68a04eb"
  ],
- "rotate_list.cpp": [
-  "e6818c1587b22b88"
- ],
  "rotate_list.py": [
   "a9fc05a6ec13edac",
   "b2e3dc42c5bccd67"
@@ -693,15 +618,9 @@
   "0c69295e38575961",
   "8eceb59a194af0aa"
  ],
- "search_insert_position.cpp": [
-  "51e67f4d54c791dc"
- ],
  "search_insert_position.py": [
   "bb8eb8653c91ba50",
   "4d98189d1d869bec"
- ],
- "serialize_and_deserialize_binary_tree.cpp": [
-  "328d2acfa60e4551"
  ],
  "serialize_and_deserialize_binary_tree.py": [
   "261b8643995b0c8f",
@@ -717,15 +636,9 @@
   "39501ef3ddb12af0",
   "5f532960d0b5adfe"
  ],
- "single_number.cpp": [
-  "532ecf881a3f0f0b"
- ],
  "single_number.py": [
   "1dfdf05aed43f5d6",
   "c8db691e0c0777ca"
- ],
- "single_number_ii.cpp": [
-  "fdba8215ac239aa0"
  ],
  "single_number_ii.py": [
   "782bed712152d96e",
@@ -739,9 +652,6 @@
   "cd9738d9272e0c4f",
   "11ecbcda5c9ec658",
   "e3a7f74655ccf46c"
- ],
- "sort_list.cpp": [
-  "a01cf26e509b66aa"
  ],
  "sort_list.py": [
   "2be235fef74be6f7",
@@ -769,9 +679,6 @@
   "77d9b9dce250f461",
   "73229b0d7db6d03f"
  ],
- "sum_root_to_leaf_numbers.cpp": [
-  "9011894995d8cdca"
- ],
  "sum_root_to_leaf_numbers.py": [
   "ec193350b34e3ed2",
   "d0002cd068b70e7c"
@@ -792,9 +699,6 @@
   "30705319c2401a65",
   "458e24aaa9647137",
   "7d5ccdd9a9aef612"
- ],
- "tests/test_average_of_levels_in_binary_tree.cpp": [
-  "1e5aa402584a674d"
  ],
  "text_justification.py": [
   "75f903066c603a0c",
@@ -822,16 +726,10 @@
   "eed04acf2f547f6b",
   "926e9a37c988aa1b"
  ],
- "two_sum.cpp": [
-  "cb0da92f3ade89f4"
- ],
  "two_sum.py": [
   "833e94218f6aef07",
   "7cd232040a305631",
   "8514e74e91628dbe"
- ],
- "two_sum_ii_input_array_is_sorted.cpp": [
-  "0cbd1e00851d830b"
  ],
  "two_sum_ii_input_array_is_sorted.py": [
   "20e80d771046bf74",
@@ -842,9 +740,6 @@
   "5931e3b155d952d4",
   "465669def4364cea",
   "ffdfa3e8007e2de5"
- ],
- "unique_paths_ii.cpp": [
-  "75bbdc6b74521a06"
  ],
  "unique_paths_ii.py": [
   "25616ac7e932d14e",
@@ -866,9 +761,6 @@
   "0373287fcc8e34f3",
   "cf0a1ab8ab0be9a3",
   "bc67074f72342e6c"
- ],
- "valid_sudoku.cpp": [
-  "79b8755bf3f8deca"
  ],
  "valid_sudoku.py": [
   "11e4eda1e3943793",

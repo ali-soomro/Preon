@@ -33,7 +33,7 @@ def test_one_number():
 
 
 def test_long_list():
-    assert nearby_duplicate(list(range(40_000)), 40_000) == False
+    assert nearby_duplicate(list(range(60_000)), 60_000) == False
 
 
 def test_exactly_k_apart():

@@ -243,10 +243,10 @@ equal_chances:
   assert all(1_600 < picked.count(x) < 2_400 for x in range(4)), "some are picked much more often"
 quick:
   items = RandomSet()
-  for x in range(60_000):
+  for x in range(100_000):
       assert items.add(x) == True
       assert 0 <= items.pick() <= x
-  for x in reversed(range(60_000)):
+  for x in reversed(range(100_000)):
       assert items.remove(x) == True
 """, """
 class RandomSet:
@@ -840,7 +840,7 @@ first_far_and_then_near: nearby_duplicate([4, 1, 2, 3, 4, 4], 1) == True
 one_too_far: nearby_duplicate([5, 6, 5], 1) == False
 zero_apart: nearby_duplicate([1, 1], 0) == False
 one_number: nearby_duplicate([1], 5) == False
-long_list: nearby_duplicate(list(range(40_000)), 40_000) == False
+long_list: nearby_duplicate(list(range(60_000)), 60_000) == False
 """, """
 last = {}
 for i, n in enumerate(numbers):

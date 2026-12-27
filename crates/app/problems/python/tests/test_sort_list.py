@@ -43,8 +43,9 @@ def test_already_in_order():
 
 
 def test_long_list():
-    numbers = [i * 7_919 % 40_009 for i in range(40_009)]
-    assert values(sort_list(linked(*numbers))) == list(range(40_009))
+    for step in (7_919, 7_927, 7_933):
+        numbers = [i * step % 39_989 for i in range(39_989)]
+        assert values(sort_list(linked(*numbers))) == list(range(39_989))
 
 
 def test_two_nodes():
