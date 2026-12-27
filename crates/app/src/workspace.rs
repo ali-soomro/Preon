@@ -1161,6 +1161,10 @@ impl Workspace {
         if self.find.focus.is_some() && self.run_in_find(*command, window, cx) {
             return;
         }
+        if *command == Cancel {
+            // Nor what's still on its way.
+            self.pending.retain(|_, pending| !matches!(pending.ask, Ask::Completion | Ask::Hover));
+        }
         if let Some(popup) = &mut self.popup {
             let count = popup.shown.len();
             match command {
@@ -1242,6 +1246,7 @@ impl Workspace {
             }
             Cancel => document.single_cursor(),
 
+            Complete if document.selections().len() > 1 => self.message = "Completing works with one cursor only".into(),
             Complete => {
                 self.list_wanted = true;
                 self.ask(Ask::Completion);
@@ -1926,6 +1931,9 @@ impl Workspace {
                 if matches!(pending.ask, Ask::Completion | Ask::Hover) && pending.cursor != self.cursor_of_main() {
                     return;
                 }
+                if matches!(pending.ask, Ask::Completion) && self.tab().document.selections().len() > 1 {
+                    return;
+                }
                 match result {
                     Ok(value) => self.answered(pending.ask, value, window, cx),
                     Err(_) if matches!(pending.ask, Ask::Completion) => {}
@@ -2117,6 +2125,10 @@ impl Workspace {
 
     fn accept_completion(&mut self) {
         let Some(popup) = self.popup.take() else { return };
+        // It was asked for at one place only.
+        if self.tab().document.selections().len() > 1 {
+            return;
+        }
         let index = popup.shown[popup.selected];
         let typed = self.typed_word();
         let document = &mut self.tabs[self.active].document;
@@ -2787,6 +2799,48 @@ mod tests {
                 w.run(&Run(Command::Newline), window, cx);
                 assert_eq!(w.text(), name);
             }
+        });
+    }
+
+    #[gpui::test]
+    fn escape_also_drops_a_list_on_its_way(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "fo");
+        workspace.update_in(cx, |w, window, cx| {
+            let key: ServerKey = ("C++", PathBuf::from("/"));
+            w.tab_mut().document.set_selections(vec![Selection::cursor(2)]);
+            for open in [false, true] {
+                w.servers.insert(key.clone(), Server { generation: 9, client: None });
+                for (id, ask) in [(1, Ask::Completion), (2, Ask::Hover)] {
+                    w.pending.insert((9, id), Pending { ask, tab: w.tab().id, edits: w.edits, cursor: w.cursor() });
+                }
+                if open {
+                    w.answered(Ask::Completion, list([0, 2], "foo"), window, cx);
+                }
+                w.run(&Run(Command::Cancel), window, cx);
+                w.server_event(key.clone(), 9, Event::Response { id: 1, result: Ok(list([0, 2], "foo")) }, window, cx);
+                w.server_event(key.clone(), 9, Event::Response { id: 2, result: Ok(json!({ "contents": "text" })) }, window, cx);
+                assert!(w.popup.is_none() && w.hover.is_none(), "{open}");
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn completing_needs_a_single_cursor(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "al\nal");
+        workspace.update_in(cx, |w, window, cx| {
+            let key: ServerKey = ("C++", PathBuf::from("/"));
+            w.servers.insert(key.clone(), Server { generation: 9, client: None });
+            let both = vec![Selection::cursor(2), Selection::cursor(5)];
+            w.tab_mut().document.set_selections(both.clone());
+            w.run(&Run(Command::Complete), window, cx);
+            assert!(w.message().contains("one cursor"), "{}", w.message());
+            // Nor if the others come while it's on its way, or while it's open.
+            w.pending.insert((9, 1), Pending { ask: Ask::Completion, tab: w.tab().id, edits: w.edits, cursor: w.cursor() });
+            w.server_event(key, 9, Event::Response { id: 1, result: Ok(list([0, 2], "alpha")) }, window, cx);
+            assert!(w.popup.is_none());
+            w.answered(Ask::Completion, list([0, 2], "alpha"), window, cx);
+            w.accept_completion();
+            assert_eq!((w.text().as_str(), w.tab().document.selections()), ("al\nal", &both[..]));
         });
     }
 
