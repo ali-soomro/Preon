@@ -80,7 +80,8 @@ fn list(root: &Path) -> Vec<PathBuf> {
 
 /// How well `query` fits, or `None` if its letters aren't all there in order. Higher is better.
 fn score(query: &str, text: &str) -> Option<i32> {
-    let text: Vec<char> = text.chars().collect();
+    // Names of any normal length. Longer ones would take too long.
+    let text: Vec<char> = text.chars().take(1000).collect();
     let name = text.iter().rposition(|c| *c == '/').map_or(0, |at| at + 1);
     let query: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect();
     let same = |a: char, b: char| a.to_lowercase().eq([b]);
@@ -99,7 +100,8 @@ fn score(query: &str, text: &str) -> Option<i32> {
         Some(total)
     };
     let best = if query.is_empty() { Some(0) } else {
-        (0..text.len()).filter(|start| same(text[*start], query[0])).filter_map(from).max()
+        // What isn't there from one place on isn't there from a later one either.
+        (0..text.len()).filter(|start| same(text[*start], query[0])).map_while(from).max()
     };
     // Of equally good ones, the shorter is closer to what was typed.
     best.map(|best| best * 100 - text.len() as i32)
@@ -387,6 +389,9 @@ mod tests {
         assert_eq!(best("tree", &["trees/invert.py", "misc/tree.py"]), "misc/tree.py");
         assert_eq!(best("ts", &["tests.py", "two_sum.py"]), "two_sum.py");
         assert_eq!(best("é漢", &["e.py", "É漢.py"]), "É漢.py");
+        let started = std::time::Instant::now();
+        for text in ["a".repeat(200_000), format!("{}b", "a".repeat(200_000))] { score("ab", &text); }
+        assert!(started.elapsed().as_secs() < 2);
         assert!(score("xyz", "two_sum.py").is_none() && score("", "a").is_some());
         assert_eq!(split_line("a.py:12"), ("a.py", Some(12)));
         assert_eq!(split_line("a.py:"), ("a.py", None));

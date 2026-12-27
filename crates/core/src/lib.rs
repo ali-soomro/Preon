@@ -362,13 +362,23 @@ impl Document {
         self.insert_each(|_, _| text.to_string(), kind);
     }
 
-    /// Pastes. If there is one line per cursor, each cursor gets its own line.
+    /// Pastes. If there is one line per cursor, each cursor gets its own line. Lines end like
+    /// the ones they're pasted into.
     pub fn paste(&mut self, text: &str) {
         let lines: Vec<&str> = text.lines().collect();
         if self.selections.len() > 1 && lines.len() == self.selections.len() {
             self.insert_each(|_, i| lines[i].to_string(), Kind::Other);
         } else {
-            self.insert_each(|_, _| text.to_string(), Kind::Other);
+            let unix = text.replace("\r\n", "\n");
+            let like = |document: &Self, i: usize| {
+                // Nothing to go by.
+                if document.line_count() == 1 {
+                    return text.to_string();
+                }
+                let ending = document.line_ending(document.line_of(document.selections[i].range().start));
+                if ending == "\n" { unix.clone() } else { unix.replace('\n', ending) }
+            };
+            self.insert_each(like, Kind::Other);
         }
     }
 
@@ -411,7 +421,11 @@ impl Document {
                 if !selection.is_empty() {
                     return selection.range();
                 }
-                let to = self.destination(selection.head, motion, &mut None);
+                let mut to = self.destination(selection.head, motion, &mut None);
+                // That moves right in the indentation, but this deletes only what's on the left.
+                if matches!(motion, Motion::LineStart) && to > selection.head {
+                    to = self.line_start(self.line_of(selection.head));
+                }
                 selection.head.min(to)..selection.head.max(to)
             })
             .collect();
@@ -425,6 +439,13 @@ impl Document {
             }
         }
         let edits = merged.into_iter().map(|range| Edit { range, text: String::new() }).collect();
+        self.edit_as(edits, Kind::Deleting);
+    }
+
+    /// Deletes what's selected, and nothing at cursors without a selection.
+    pub fn delete_selected(&mut self) {
+        let selected = self.selections.iter().filter(|selection| !selection.is_empty());
+        let edits = selected.map(|selection| Edit { range: selection.range(), text: String::new() }).collect();
         self.edit_as(edits, Kind::Deleting);
     }
 
