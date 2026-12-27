@@ -1,6 +1,6 @@
 //! Sets up a private repository on GitHub, using the sign-in of GitHub's own `gh` tool.
 
-use crate::{Error, Remote, error, git::tool};
+use crate::{Error, Remote, error, git::{outside_repositories, tool}};
 use serde_json::Value;
 use std::{ffi::OsString, path::{Path, PathBuf}, process::Command};
 
@@ -68,6 +68,7 @@ pub fn check_private(remote: &Remote) -> Result<(), Error> {
     }
     // Without gh, find out whether someone who isn't signed in can see it.
     let mut stranger = Command::new("git");
+    outside_repositories(&mut stranger);
     stranger
         .args(["-c", "credential.helper=", "ls-remote", "--quiet", "--", &format!("https://github.com/{full}.git"), "HEAD"])
         .env("PATH", &remote.search_path)

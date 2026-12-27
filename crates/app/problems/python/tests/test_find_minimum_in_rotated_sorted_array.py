@@ -5,37 +5,63 @@ from find_minimum_in_rotated_sorted_array import smallest
 
 
 class Counted(list):
-    # A list that counts how often you look at its numbers.
-    looks = 0
+    # A list that counts how often you look at its numbers. Comparing them inside of it counts
+    # too, which is how sort, index and heapify do it.
+    def __init__(self, numbers):
+        class Number(int):
+            def __lt__(number, other):
+                self.looks += 1
+                return int.__lt__(number, other)
+
+            def __eq__(number, other):
+                self.looks += 1
+                return int.__eq__(number, other)
+
+            __hash__ = int.__hash__
+
+        self.looks = 0
+        list.__init__(self, map(Number, numbers))
 
     def __getitem__(self, i):
-        self.looks += len(range(*i.indices(len(self)))) if isinstance(i, slice) else 1
-        return list.__getitem__(self, i)
+        found = list.__getitem__(self, i)
+        self.looks += len(found) if isinstance(i, slice) else 1
+        return list(map(self.bare, found)) if isinstance(i, slice) else self.bare(found)
+
+    def bare(self, item):
+        # You can put anything else in, such as infinity.
+        return int(item) if isinstance(item, int) else item
 
     def __iter__(self):
         return (self[i] for i in range(len(self)))
 
-    def __contains__(self, number):
-        return any(number == other for other in self)
-
-    def index(self, number, *between):
-        self.looks += len(self)
-        return list.index(self, number, *between)
+    def __reversed__(self):
+        return iter(self[::-1])
 
     def __add__(self, other):
-        return list(iter(self)) + list(iter(other))
+        return self[:] + list(other)
 
     def __radd__(self, other):
-        return list(iter(other)) + list(iter(self))
+        return list(other) + self[:]
 
-    def __reversed__(self):
-        return iter(list(iter(self))[::-1])
+    def __mul__(self, times):
+        return self[:] * times
+
+    __rmul__ = __mul__
 
     def copy(self):
-        return list(iter(self))
+        return self[:]
 
-    def count(self, number):
-        return list(iter(self)).count(number)
+    def pop(self, i=-1):
+        self.looks += 1
+        return self.bare(list.pop(self, i))
+
+    def reverse(self):
+        self.looks += len(self)
+        list.reverse(self)
+
+    def sort(self, **how):
+        self.looks += len(self)
+        list.sort(self, **how)
 
 
 def test_example():
@@ -190,3 +216,18 @@ def test_random_24():
 
 def test_random_25():
     assert smallest([39, 38]) == 38
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_moved_further, test_nothing_moved, test_one_number, test_two_numbers,
+             test_smallest_comes_last, test_smallest_comes_second, test_two_in_order,
+             test_three_numbers, test_smallest_in_the_middle, test_negative_numbers,
+             test_biggest_and_smallest_numbers, test_random_1, test_random_2, test_random_3,
+             test_random_4, test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+             test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+             test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+             test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+             test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

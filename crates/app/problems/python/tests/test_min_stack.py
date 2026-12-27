@@ -255,3 +255,36 @@ def test_random_12():
     assert stack.top() == 2
     stack.push(-2)
     stack.push(0)
+
+
+def test_two_at_once():
+    stack = MinStack()
+    stack.push(-6)
+    assert stack.top() == -6
+    stack.push(3)
+    assert stack.get_min() == -6
+    stack.push(-5)
+    assert stack.top() == -5
+    other_stack = MinStack()
+    other_stack.push(-7)
+    assert other_stack.get_min() == -7
+    other_stack.push(-2)
+    assert other_stack.top() == -2
+    assert other_stack.get_min() == -7
+    other_stack.push(-4)
+    other_stack.push(1)
+    assert other_stack.get_min() == -7
+    other_stack.push(6)
+    other_stack.push(4)
+    other_stack.push(3)
+    assert other_stack.get_min() == -7
+    assert other_stack.top() == 3
+    assert other_stack.get_min() == -7
+    stack.pop()
+    stack.pop()
+    assert stack.get_min() == -6
+    stack.push(-8)
+    assert stack.top() == -8
+    stack.push(1)
+    stack.pop()
+    assert stack.get_min() == -8

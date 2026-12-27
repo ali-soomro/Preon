@@ -272,3 +272,26 @@ void test_random_12() {
     finder.add(36);
     assert(finder.find_median() == 6.0);
 }
+
+void test_two_at_once() {
+    MedianFinder finder;
+    finder.add(1);
+    assert(finder.find_median() == 1.0);
+    finder.add(9);
+    MedianFinder other_finder;
+    other_finder.add(22);
+    assert(other_finder.find_median() == 22.0);
+    other_finder.add(4);
+    assert(other_finder.find_median() == 13.0);
+    other_finder.add(25);
+    assert(other_finder.find_median() == 22.0);
+    other_finder.add(18);
+    assert(other_finder.find_median() == 20.0);
+    other_finder.add(-2);
+    assert(other_finder.find_median() == 18.0);
+    assert(finder.find_median() == 5.0);
+    finder.add(-20);
+    assert(finder.find_median() == 1.0);
+    finder.add(8);
+    assert(finder.find_median() == 4.5);
+}

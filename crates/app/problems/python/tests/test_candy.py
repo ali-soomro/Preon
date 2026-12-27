@@ -166,3 +166,18 @@ def test_random_24():
 
 def test_random_25():
     assert fewest_sweets([6, 1]) == 3
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_equal_neighbours, test_one_child, test_falling, test_all_equal,
+             test_up_and_then_down, test_two_hills, test_both_sides_equally_long, test_two_children,
+             test_a_valley, test_longer_way_down, test_longer_way_up, test_equal_at_the_top,
+             test_equal_on_the_way_down, test_rising, test_random_1, test_random_2, test_random_3,
+             test_random_4, test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+             test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+             test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+             test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+             test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

@@ -5000,3 +5000,34 @@ def merge_all(lists):
         if not lists[i]: lists.pop(i)
     t.next = None
     return d.next
+
+### median_of_two_sorted_arrays B infinity at the end of both lists, and bisect
+def median(first, second):
+    if len(first) > len(second): first, second = second, first
+    count = len(first) + len(second)
+    first.append(float("inf")); second.append(float("inf"))
+    half = (count + 1) // 2
+    low, high = 0, min(half, len(first) - 1)
+    while low < high:
+        i = (low + high) // 2
+        if first[i] < second[half - i - 1]: low = i + 1
+        else: high = i
+    i, j = low, half - low
+    left = max([first[i - 1]] * (i > 0) + [second[j - 1]] * (j > 0))
+    return left if count % 2 else (left + min(first[i], second[j])) / 2
+
+### find_minimum_in_rotated_sorted_array B takes numbers off the end while they belong to the smaller part
+def smallest(numbers):
+    low, high = 0, len(numbers) - 1
+    while low < high:
+        middle = (low + high) // 2
+        if numbers[middle] > numbers[-1]: low = middle + 1
+        else:
+            high = middle
+            del numbers[middle + 1:]
+    return numbers.pop()
+
+### search_insert_position B bisect
+def insert_position(numbers, target):
+    from bisect import bisect_left
+    return bisect_left(numbers, target)

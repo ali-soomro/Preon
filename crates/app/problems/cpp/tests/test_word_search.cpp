@@ -213,3 +213,20 @@ void test_random_25() {
     vector<vector<char>> board = {{'A', 'B', 'B', 'B'}, {'B', 'B', 'A', 'A'}, {'B', 'A', 'A', 'B'}};
     assert(exists(board, "ACABAB") == false);
 }
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_turning, test_cell_only_once, test_one_letter,
+                         test_not_there, test_the_long_way_round, test_one_too_many,
+                         test_not_round_the_edge, test_back_after_a_wrong_turn, test_no_cell_twice,
+                         test_one_other_letter, test_word_is_longer_than_the_board, test_upwards,
+                         test_to_the_left, test_starts_in_the_last_corner, test_there_and_back,
+                         test_in_a_spiral, test_random_1, test_random_2, test_random_3, test_random_4,
+                         test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+                         test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+                         test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+                         test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+                         test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
+}

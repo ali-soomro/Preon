@@ -193,3 +193,18 @@ void test_random_25() {
     vector<int> prices = {3, 11, 2, 12, 13, 14, 17};
     assert(max_profit(prices) == 23);
 }
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_only_rising, test_only_falling, test_one_day,
+                         test_never_changes, test_up_and_down, test_flat_in_the_middle, test_two_days,
+                         test_two_falling_days, test_falls_and_then_rises, test_small_dips,
+                         test_free_shares, test_many_days, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
+}

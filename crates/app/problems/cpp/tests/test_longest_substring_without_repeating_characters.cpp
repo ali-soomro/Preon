@@ -4,7 +4,7 @@
 #include "../longest_substring_without_repeating_characters.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // repeated({1, 2}, 3) is {1, 2, 1, 2, 1, 2}.
 template <class T> T repeated(const T& items, int times) {
@@ -13,7 +13,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     assert(longest("abcabcbb") == 3);
@@ -41,7 +41,7 @@ void test_spaces_and_symbols() {
 
 void test_long_text() {
     string letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    assert(longest(test::repeated(letters, 5'000)) == 62);
+    assert(longest(preon_test::repeated(letters, 5'000)) == 62);
 }
 
 void test_part_can_stay() {
@@ -166,4 +166,19 @@ void test_random_24() {
 
 void test_random_25() {
     assert(longest("ecdcdfabeecc") == 6);
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_all_the_same, test_must_be_unbroken, test_empty,
+                         test_repeat_far_back, test_spaces_and_symbols, test_part_can_stay,
+                         test_one_character, test_no_repeats, test_longest_at_the_end,
+                         test_capitals_differ, test_digits, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

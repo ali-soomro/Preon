@@ -158,3 +158,18 @@ def test_random_24():
 
 def test_random_25():
     assert max_profit([18, 6, 10, 5, 13, 15, 3, 5, 6]) == 14
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_once_is_enough, test_only_falling, test_one_day,
+             test_the_best_two_of_three, test_better_to_wait_through_a_dip, test_twice_beats_once,
+             test_two_days, test_two_falling_days, test_never_changes, test_three_equal_rises,
+             test_one_rise_split_in_two, test_the_big_one_is_last, test_random_1, test_random_2,
+             test_random_3, test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+             test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+             test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+             test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+             test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

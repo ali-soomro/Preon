@@ -136,8 +136,7 @@ impl Workspace {
         let Some(screen) = &mut self.shortcuts else { return false };
         let count = screen.lines().len();
         match command {
-            Command::New | Command::Open | Command::Quit | Command::Keybindings | Command::KeybindingsFile => return false,
-            Command::Settings | Command::SettingsFile | Command::SyncNow => return false,
+            command if command.works_everywhere() => return false,
             Command::NextTab | Command::PreviousTab => self.activate(self.active, cx),
             Command::CloseTab => self.close_shortcuts(),
             Command::Cancel if screen.search.is_empty() => self.close_shortcuts(),

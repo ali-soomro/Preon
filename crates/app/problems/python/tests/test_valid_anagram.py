@@ -146,3 +146,17 @@ def test_random_24():
 
 def test_random_25():
     assert is_anagram('aacbaac', 'aaaaccd') == False
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_other_letters, test_different_counts, test_different_lengths,
+             test_same_text, test_one_letter_more, test_other_letters_with_the_same_sum, test_reversed,
+             test_one_letter_changed, test_second_is_shorter, test_random_1, test_random_2,
+             test_random_3, test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+             test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+             test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+             test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+             test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

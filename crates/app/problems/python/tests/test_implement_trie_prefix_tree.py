@@ -226,3 +226,26 @@ def test_random_12():
     trie.insert('b')
     assert trie.starts_with('bb') == True
     assert trie.starts_with('abaa') == False
+
+
+def test_two_at_once():
+    trie = Trie()
+    trie.insert('a')
+    assert trie.starts_with('a') == True
+    assert trie.search('a') == True
+    assert trie.starts_with('a') == True
+    other_trie = Trie()
+    other_trie.insert('ab')
+    other_trie.insert('ab')
+    assert other_trie.search('a') == False
+    other_trie.insert('bb')
+    assert other_trie.starts_with('ab') == True
+    other_trie.insert('ab')
+    other_trie.insert('bba')
+    assert other_trie.starts_with('bb') == True
+    trie.insert('aba')
+    assert trie.starts_with('a') == True
+    trie.insert('bbb')
+    assert trie.search('a') == True
+    trie.insert('bb')
+    trie.insert('bb')

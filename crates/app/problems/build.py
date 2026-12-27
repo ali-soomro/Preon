@@ -10,7 +10,7 @@ source_*.py has each problem's description, its Python answer and its first test
 or `name:` followed by lines that start with two spaces. more_*.py has the C++ answer, further tests, and what
 random tests are made of: see M below. Every test is written in both languages, by cpp.py.
 """
-import json, os, random, re, shutil, sys, textwrap
+import itertools, json, os, random, re, shutil, sys, textwrap
 import cpp
 
 ALL = {}
@@ -90,7 +90,7 @@ def P(slug, head, about, tests, solution, uses="", before="", helpers="", starte
     ALL[slug] = dict(slug=slug, head=head, about=about.strip("\n"), tests=tests.strip("\n"), solution=solution.strip("\n"), uses=uses,
                      before=before.strip("\n"), helpers=(helpers + wrap_helper).strip("\n"), starter=starter.strip("\n"), slow=slow.strip("\n"), wrap=wrap, wrong=[body.strip("\n") for body in wrong])
 
-def M(slug, answer, make=None, count=None, ask=None, tests="", cpp_tests="", helpers="", before="", starter="", slow="", name="", python="", note=""):
+def M(slug, answer, make=None, count=None, ask=None, tests="", cpp_tests="", helpers="", before="", starter="", slow="", name="", python="", note="", wrong=(), right=()):
     """The rest of a problem.
 
     answer     The whole C++ answer, including the function's first line. For a class, the whole class.
@@ -109,10 +109,13 @@ def M(slug, answer, make=None, count=None, ask=None, tests="", cpp_tests="", hel
     name       What random tests call an object of the class.
     python     Further Python helpers, for new tests.
     note       A sentence that only the C++ description needs.
+    wrong      C++ answers that the tests must reject. Most wrong answers are in Python, so these are for mistakes that
+               only show in C++.
+    right      C++ answers that the tests must accept.
     """
     assert slug not in MORE, slug
     MORE[slug] = dict(answer=answer.strip("\n"), make=make, count=count, ask=ask, tests=tests.strip("\n"), cpp_tests=cpp_tests.strip("\n"),
-                      helpers=helpers.strip("\n"), before=before.strip("\n"), starter=starter.strip("\n"), slow=slow.strip("\n"), name=name, python=python.strip("\n"), note=note)
+                      helpers=helpers.strip("\n"), before=before.strip("\n"), starter=starter.strip("\n"), slow=slow.strip("\n"), name=name, python=python.strip("\n"), note=note, wrong=[body.strip("\n") for body in wrong], right=[body.strip("\n") for body in right])
 
 # ---- What random tests are made of ----
 
@@ -251,6 +254,41 @@ def made(p):
     assert len(found) >= min(count, 5), (p["slug"], "only", len(found), "random tests")
     return found
 
+def sharing(own, empties):
+    """A class whose objects all share what they hold. Each new one can empty it."""
+    held = {}
+    class Sharing(own):
+        def __init__(self, *args):
+            self.__dict__ = held
+            if empties or not held: own.__init__(self, *args)
+    return Sharing
+
+def together(p, tests):
+    """A test that makes several calls. In C++, each test has a process of its own, so no other one notices an answer
+    that still remembers something from the call before."""
+    space = module(p, function(p, p["solution"]))
+    if p["head"].startswith("class "):
+        name = MORE[p["slug"]]["name"]
+        for one, other in itertools.permutations([code for test, code in tests if test.startswith("random_")], 2):
+            other = [re.sub(rf"^(assert )?{name}\b", rf"\1other_{name}", line) for line in other]
+            code = one[:len(one) // 2] + other + one[len(one) // 2:]
+            if not any(passes({**space, title(p): sharing(space[title(p)], empties)}, code) for empties in (True, False)):
+                return [("two_at_once", code)]
+    own = {name for name, _, _ in lines(MORE[p["slug"]]["cpp_tests"])}
+    # Not the long ones, because all of them together have as much time as one test.
+    long = re.compile(r"_000|\* \d{3}|range\((\d+, )?\d{3}|.{200}")
+    quick = [f"test_{name}" for name, code in tests if not long.search(" ".join(code)) and name not in own]
+    assert len(quick) >= 5, (p["slug"], "too few short tests")
+    # Backwards too, because what's left of a call only shows if the right one comes after it.
+    return [(AGAIN, [*named("tests = [", quick, "]"), "# " + REMEMBERS, "for test in tests + tests[::-1]:", "    test()"])]
+
+AGAIN = "every_call_starts_fresh"
+REMEMBERS = "All in one go. An answer that still remembers something from another call fails here."
+
+def named(before, names, after):
+    """A list of names in code, over several lines."""
+    return textwrap.wrap(before + ", ".join(names) + after, 100, subsequent_indent=" " * len(before))
+
 def argument(value, kind):
     if kind == "ListNode*": return f"linked({', '.join(map(repr, value))})" if value else "None"
     if kind == "TreeNode*": return f"tree({', '.join(map(repr, value))})" if value else "None"
@@ -345,6 +383,9 @@ def python_tests(p, info, tests):
 def cpp_tests(p, info, tests):
     more, answer = MORE[p["slug"]], module(p, function(p, p["solution"]))
     own = {name: ([code] if code else []) + below for name, code, below in lines(more["cpp_tests"])}
+    for again in [below for name, below in tests if name == AGAIN]:
+        own[AGAIN] = ["// " + REMEMBERS, *named("void (*tests[])() = {", re.findall(r"\btest_\w+", "\n".join(again)), "};"),
+                      "for (auto test : tests) test();", "for (int i = std::size(tests); i--;) tests[i]();"]
     generic = {"tree": ("TreeNode*", [("vector<optional<int>>", "items", False)]), "level_order": ("vector<optional<int>>", [("TreeNode*", "root", False)]),
                "find": ("TreeNode*", [("TreeNode*", "root", False), ("int", "value", False)]), "linked": ("ListNode*", [("vector<int>", "items", False)]),
                "values": ("vector<int>", [("ListNode*", "node", False)])}
@@ -369,18 +410,18 @@ def cpp_tests(p, info, tests):
         uses = {"linked": "list", "values": "list", "tree": "tree", "level_order": "tree", "find": "tree"}.get(name)
         if name in cpp.signatures(own_helpers) or (uses and uses != p["uses"]): continue
         if re.search(rf"(?<![\w.>]){name}\(", "\n".join([code, own_helpers, *chosen.values()])): chosen[name] = helper.strip("\n")
-    # In a namespace, so an answer can have functions with the same names.
+    # In a namespace that nobody would choose, so an answer can use any name.
     names = (set(chosen) | set(cpp.signatures(own_helpers))) - set(cpp.signatures(given(p)))
     calls = re.compile(rf"(?<![\w.>:])({'|'.join(sorted(names))})\(") if names else None
     def qualified(code):
         """The lines at the start are where helpers are defined, and the rest are calls."""
-        return "\n".join(calls.sub(r"test::\1(", line) if line.startswith(" ") else line for line in code.splitlines()) if calls else code
+        return "\n".join(calls.sub(r"preon_test::\1(", line) if line.startswith(" ") else line for line in code.splitlines()) if calls else code
     space = [qualified(helper) for helper in [*reversed(chosen.values()), own_helpers] if helper]
-    space = ["namespace test {\n\n" + "\n\n".join(space) + "\n\n}  // namespace test"] if space else []
+    space = ["namespace preon_test {\n\n" + "\n\n".join(space) + "\n\n}  // namespace preon_test"] if space else []
     code = qualified(code)
     # Helpers can also be values, such as a board that several tests start from.
     for name in re.findall(r"^const [^(\n]*?(\w+) = ", own_helpers, re.M):
-        code = re.sub(rf"(?<![\w.>:]){name}\b", f"test::{name}", code)
+        code = re.sub(rf"(?<![\w.>:]){name}\b", f"preon_test::{name}", code)
     about = "\n".join("// " + line.format(stem=info["stem"], extension="cpp") for line in ABOUT)
     includes = f'#include "../{info["stem"]}.cpp"\n#include <cassert>'
     everything = "\n".join(space + [code])
@@ -472,6 +513,7 @@ if __name__ == "__main__":
         p = ALL[slug]
         info = dict(questions[slug], url=f"https://leetcode.com/problems/{slug}", stem=stem(slug), about=p["about"])
         py, cc, tests = info["stem"] + ".py", info["stem"] + ".cpp", written(p) + made(p)
+        tests += together(p, tests)
         counts.append(len(tests))
         files["python", py] = python_file(p, info, start(p))
         files["python", "tests/test_" + py] = python_tests(p, info, tests)
@@ -486,6 +528,8 @@ if __name__ == "__main__":
         for folder, answers in (("wrong", wrong), ("right", right)):
             for i, answer in enumerate(answers, 1):
                 checks[folder, f"{info['stem']}_{i}.py"] = python_file(p, info, answer)
+            for i, answer in enumerate(MORE[slug][folder], 1):
+                checks[folder, f"{info['stem']}_{i}.cpp"] = cpp_file(p, info, answer)
     earlier = remember(here, files) if not only else {}
     for folder in ("python", "cpp", "solutions", "slow", "wrong", "right"):
         shutil.rmtree(os.path.join(out, folder), ignore_errors=True)

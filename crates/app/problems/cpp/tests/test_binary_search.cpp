@@ -4,7 +4,7 @@
 #include "../binary_search.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -13,7 +13,7 @@ vector<int> range(int start, int end, int step = 1) {
     return items;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {-1, 0, 3, 5, 9, 12};
@@ -41,7 +41,7 @@ void test_one_number() {
 }
 
 void test_few_looks() {
-    vector<int> numbers = test::range(0, 1'000'000);
+    vector<int> numbers = preon_test::range(0, 1'000'000);
     for (int i = 0; i < 100'000; i++) assert(search(numbers, i * 10) == i * 10);
 }
 
@@ -208,4 +208,18 @@ void test_random_24() {
 void test_random_25() {
     vector<int> numbers = {0, 4};
     assert(search(numbers, 4) == 1);
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_not_there, test_first, test_last, test_one_number,
+                         test_too_big, test_empty_list, test_too_small, test_two_numbers,
+                         test_between_two, test_every_one, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

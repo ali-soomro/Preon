@@ -10,5 +10,7 @@
 # Press Cmd+B to run the tests, which are in tests/test_remove_duplicates_from_sorted_array.py.
 
 
-def remove_duplicates(n):
-    s=set(n); n[:]=s; return len(s)
+def remove_duplicates(numbers):
+    kept = sorted(set(numbers)); removed = len(numbers) - len(kept)
+    numbers[:len(kept)] = kept
+    return -removed if removed else len(kept)

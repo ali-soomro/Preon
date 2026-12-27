@@ -4,7 +4,7 @@
 #include "../maximum_profit_in_job_scheduling.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -13,7 +13,7 @@ vector<int> range(int start, int end, int step = 1) {
     return items;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> starts = {1, 2, 3, 3};
@@ -51,7 +51,7 @@ void test_one_job() {
 }
 
 void test_many_jobs() {
-    vector<int> starts = test::range(0, 400), ends = test::range(2, 402), profits(400, 1);
+    vector<int> starts = preon_test::range(0, 400), ends = preon_test::range(2, 402), profits(400, 1);
     assert(best_profit(starts, ends, profits) == 200);
 }
 
@@ -277,4 +277,19 @@ void test_random_25() {
     vector<int> ends = {16, 13, 10, 5};
     vector<int> profits = {28, 33, 7, 15};
     assert(best_profit(starts, ends, profits) == 50);
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*tests[])() = {test_example, test_several_jobs, test_all_overlap, test_not_in_order,
+                         test_one_job, test_an_early_big_one, test_one_after_another,
+                         test_one_long_job_is_best, test_short_ones_are_best, test_same_times,
+                         test_the_middle_one_is_best, test_random_1, test_random_2, test_random_3,
+                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+                         test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+                         test_random_24, test_random_25};
+    for (auto test : tests) test();
+    for (int i = std::size(tests); i--;) tests[i]();
 }

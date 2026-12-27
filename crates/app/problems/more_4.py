@@ -389,9 +389,15 @@ void flatten(TreeNode* root) {
 }
 """, lambda r: (shape(r, ints(r, 0, 20, 2, 10)),), ask="after({args})", helpers="""
 vector<int> after(TreeNode* root) {
+    vector<TreeNode*> nodes;
+    if (root) nodes.push_back(root);
+    for (size_t i = 0; i < nodes.size(); i++) {
+        for (TreeNode* child : {nodes[i]->left, nodes[i]->right}) if (child) nodes.push_back(child);
+    }
     flatten(root);
     vector<int> found;
     for (TreeNode* node = root; node; node = node->right) {
+        assert(count(nodes.begin(), nodes.end(), node) && "part of the chain is a new node, not one of the tree's");
         assert(node->left == nullptr && "a node still has something on its left");
         found.push_back(node->val);
         assert(found.size() <= 100 && "the chain goes round in a loop");
@@ -404,7 +410,21 @@ completely_full: after(tree(1, 2, 5, 3, 4, 6, 7)) == [1, 2, 3, 4, 5, 6, 7]
 left_only_further_down: after(tree(1, None, 2, 3)) == [1, 2, 3]
 left_of_the_right_side: after(tree(1, 2, 3, None, None, 4, 5)) == [1, 2, 3, 4, 5]
 equal_values: after(tree(1, 1, 2, 1)) == [1, 1, 1, 2]
-""")
+""", wrong=["""
+void collect(TreeNode* node, vector<int>& found) {
+    if (!node) return;
+    found.push_back(node->val);
+    collect(node->left, found);
+    collect(node->right, found);
+}
+
+void flatten(TreeNode* root) {
+    vector<int> found;
+    collect(root, found);
+    if (root) root->left = root->right = nullptr;
+    for (int i = 1; i < found.size(); i++) root = root->right = new TreeNode(found[i]);
+}
+"""])
 
 def ways(items):
     """The sums from the root down to every node, and whether it's a leaf."""
@@ -477,7 +497,21 @@ below_the_root: best_path(tree(-20, 4, None, 5, 6)) == 15
 best_is_one_leaf: best_path(tree(-5, -6, 9, -7, -8, -9, -10)) == 9
 cant_use_three_branches: best_path(tree(10, 5, None, 4, 3)) == 19
 big_dip_isnt_worth_it: best_path(tree(-100, 30, 40)) == 40
-""")
+""", wrong=["""
+int best = INT_MIN;
+
+int down(TreeNode* node) {
+    if (!node) return 0;
+    int left = max(0, down(node->left)), right = max(0, down(node->right));
+    best = max(best, left + node->val + right);
+    return node->val + max(left, right);
+}
+
+int best_path(TreeNode* root) {
+    down(root);
+    return best;
+}
+"""])
 
 class Grown:
     """A search tree for InOrder(...) that looks like tree(...) in the test."""
