@@ -12,7 +12,7 @@
 # So the answer is "PAHN" + "APLSIIG" + "YIR".
 #
 # https://leetcode.com/problems/zigzag-conversion
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_zigzag_conversion.py.
 
 
 def zigzag(t,rows):
@@ -23,34 +23,3 @@ def zigzag(t,rows):
             o+=t[i]
             if r>0 and i+c-2*r<len(t): o+=t[i+c-2*r]
     return o
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert zigzag("PAYPALISHIRING", 3) == "PAHNAPLSIIGYIR"
-
-
-def test_four_rows():
-    assert zigzag("PAYPALISHIRING", 4) == "PINALSIGYAHRPI"
-
-
-def test_one_row():
-    assert zigzag("ABC", 1) == "ABC"
-
-
-def test_two_rows():
-    assert zigzag("ABCDE", 2) == "ACEBD"
-
-
-def test_more_rows_than_letters():
-    assert zigzag("AB", 5) == "AB"
-
-
-def test_just_turned_back():
-    assert zigzag("ABCDE", 4) == "ABCED"
-
-
-def test_one_letter():
-    assert zigzag("A", 2) == "A"

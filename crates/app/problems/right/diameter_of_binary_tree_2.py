@@ -4,7 +4,7 @@
 # it has. It doesn't need to go through the root.
 #
 # https://leetcode.com/problems/diameter-of-binary-tree
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_diameter_of_binary_tree.py.
 
 
 class TreeNode:
@@ -20,41 +20,3 @@ def diameter(root):
     if not root:
         return 0
     return max(h(root.left) + h(root.right), diameter(root.left), diameter(root.right))
-
-
-# ---- Tests ----
-
-
-def tree(*items):
-    """Builds a tree level by level, from left to right. None leaves a gap."""
-    nodes = [None if item is None else TreeNode(item) for item in items]
-    children = iter(nodes[1:])
-    for node in nodes:
-        if node:
-            node.left = next(children, None)
-            node.right = next(children, None)
-    return nodes[0] if nodes else None
-
-
-def test_example():
-    assert diameter(tree(1, 2, 3, 4, 5)) == 3
-
-
-def test_two_nodes():
-    assert diameter(tree(1, 2)) == 1
-
-
-def test_one_node():
-    assert diameter(tree(1)) == 0
-
-
-def test_not_through_the_root():
-    assert diameter(tree(1, 2, None, 3, 4, 5, None, None, 6, 7, None, None, 8)) == 6
-
-
-def test_in_a_row():
-    assert diameter(tree(1, 2, None, 3, None, 4)) == 3
-
-
-def test_deep_on_the_right():
-    assert diameter(tree(1, None, 2, None, 3, 4, 5, 6, None, None, 7, 8, None, None, 9)) == 6

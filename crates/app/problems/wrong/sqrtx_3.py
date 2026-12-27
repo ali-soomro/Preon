@@ -6,7 +6,7 @@
 # 8 -> 2, because 2 * 2 is 4 and 3 * 3 is already 9
 #
 # https://leetcode.com/problems/sqrtx
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_sqrtx.py.
 
 
 def whole_root(n):
@@ -16,34 +16,3 @@ def whole_root(n):
         if m*m<n: lo=m+1
         else: hi=m
     return lo
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert whole_root(8) == 2
-
-
-def test_exact():
-    assert whole_root(4) == 2
-
-
-def test_zero():
-    assert whole_root(0) == 0
-
-
-def test_one():
-    assert whole_root(1) == 1
-
-
-def test_just_below():
-    assert whole_root(2147395599) == 46339
-
-
-def test_just_there():
-    assert whole_root(2147395600) == 46340
-
-
-def test_very_big():
-    assert whole_root(10 ** 18 - 1) == 999_999_999

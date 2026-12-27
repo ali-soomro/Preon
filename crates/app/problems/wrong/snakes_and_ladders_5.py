@@ -11,7 +11,7 @@
 # square, or -1 if you can't get there.
 #
 # https://leetcode.com/problems/snakes-and-ladders
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_snakes_and_ladders.py.
 
 
 def fewest_rolls(b):
@@ -25,42 +25,3 @@ def fewest_rolls(b):
             if t in seen: continue
             seen.add(t); q.append((t,d+1))
     return -1
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert fewest_rolls([[-1, -1, -1, -1, -1, -1], [-1, -1, -1, -1, -1, -1], [-1, -1, -1, -1, -1, -1], [-1, 35, -1, -1, 13, -1], [-1, -1, -1, -1, -1, -1], [-1, 15, -1, -1, -1, -1]]) == 4
-
-
-def test_small_board():
-    assert fewest_rolls([[-1, -1], [-1, 3]]) == 1
-
-
-def test_no_snakes_or_ladders():
-    assert fewest_rolls([[-1] * 5 for _ in range(5)]) == 4
-
-
-def test_ladder_to_the_end():
-    assert fewest_rolls([[-1, -1, -1, -1], [-1, -1, -1, -1], [-1, -1, -1, -1], [-1, 16, -1, -1]]) == 1
-
-
-def test_always_back_to_the_start():
-    assert fewest_rolls([[1, -1, -1], [1, 1, 1], [-1, 1, 1]]) == -1
-
-
-def test_one_ladder_per_roll():
-    assert fewest_rolls([[-1, -1, -1, -1], [16, -1, -1, -1], [-1, -1, -1, -1], [-1, 9, -1, -1]]) == 2
-
-
-def test_second_row_goes_left():
-    assert fewest_rolls([[-1, -1, -1, -1], [-1, -1, -1, -1], [-1, -1, -1, 16], [-1, -1, -1, -1]]) == 1
-
-
-def test_odd_number_of_rows():
-    assert fewest_rolls([[-1, -1, -1], [-1, -1, -1], [-1, -1, 9]]) == 1
-
-
-def test_down_a_snake_is_quickest():
-    assert fewest_rolls([[-1] * 7, [-1] * 7, [17] + [-1] * 6, [-1] * 6 + [49], [-1] * 7, [-1] * 7, [-1, 25, -1, -1, -1, -1, -1]]) == 3

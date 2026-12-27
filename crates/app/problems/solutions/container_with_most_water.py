@@ -8,7 +8,7 @@
 # [1, 8, 6, 2, 5, 4, 8, 3, 7] -> 49: height 7, width 7
 #
 # https://leetcode.com/problems/container-with-most-water
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_container_with_most_water.py.
 
 
 def most_water(heights):
@@ -18,30 +18,3 @@ def most_water(heights):
         if heights[low] < heights[high]: low += 1
         else: high -= 1
     return best
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert most_water([1, 8, 6, 2, 5, 4, 8, 3, 7]) == 49
-
-
-def test_two_walls():
-    assert most_water([1, 1]) == 1
-
-
-def test_not_the_highest():
-    assert most_water([1, 2, 4, 3]) == 4
-
-
-def test_far_apart():
-    assert most_water([4, 3, 2, 1, 4]) == 16
-
-
-def test_long_row():
-    assert most_water([1] * 60_000) == 59_999
-
-
-def test_both_walls_inside():
-    assert most_water([1, 9, 8, 1]) == 8

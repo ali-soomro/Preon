@@ -1,0 +1,203 @@
+# Tests for find_peak_element.py. Press Cmd+B in either file to run them.
+# You can add your own at the end. They're kept when these change.
+
+from find_peak_element import find_peak
+
+
+def check(numbers):
+    i = find_peak(list(numbers))
+    assert isinstance(i, int) and 0 <= i < len(numbers), f"{i} isn't a position in the list"
+    near = numbers[max(0, i - 1):i] + numbers[i + 1:i + 2]
+    assert all(numbers[i] > other for other in near), f"the {numbers[i]} at position {i} isn't a peak"
+
+
+class Counted(list):
+    # A list that counts how often you look at its numbers.
+    looks = 0
+
+    def __getitem__(self, i):
+        self.looks += len(range(*i.indices(len(self)))) if isinstance(i, slice) else 1
+        return list.__getitem__(self, i)
+
+    def __iter__(self):
+        return (self[i] for i in range(len(self)))
+
+    def __contains__(self, number):
+        return any(number == other for other in self)
+
+    def index(self, number, *between):
+        self.looks += len(self)
+        return list.index(self, number, *between)
+
+    def __add__(self, other):
+        return list(iter(self)) + list(iter(other))
+
+    def __radd__(self, other):
+        return list(iter(other)) + list(iter(self))
+
+    def __reversed__(self):
+        return iter(list(iter(self))[::-1])
+
+    def copy(self):
+        return list(iter(self))
+
+    def count(self, number):
+        return list(iter(self)).count(number)
+
+
+def test_example():
+    check([1, 2, 3, 1])
+
+
+def test_two_peaks():
+    check([1, 2, 1, 3, 5, 6, 4])
+
+
+def test_one_number():
+    check([1])
+
+
+def test_rising():
+    check([1, 2, 3])
+
+
+def test_falling():
+    check([3, 2, 1])
+
+
+def test_two_numbers():
+    check([1, 2])
+
+
+def test_up_and_down():
+    check([5, 1, 5, 1, 5, 1])
+
+
+def test_few_looks():
+    numbers = Counted(list(range(70_000)) + list(range(30_000)))
+    assert find_peak(numbers) in (69_999, 99_999)
+    assert numbers.looks <= 100, f"you looked at the list {numbers.looks} times"
+
+
+def test_two_falling_numbers():
+    check([2, 1])
+
+
+def test_valley():
+    check([5, 1, 6])
+
+
+def test_only_the_last():
+    check([4, 5, 6, 7, 9])
+
+
+def test_smallest_possible_number():
+    check([-2_147_483_648])
+
+
+def test_smallest_numbers():
+    check([-2_147_483_648, -2_147_483_647, -2_147_483_648])
+
+
+def test_biggest_at_the_end():
+    check([1, 0, 2_147_483_647])
+
+
+def test_random_1():
+    check([1, 2, 12, -5, 16, 20, 5])
+
+
+def test_random_2():
+    check([-5, -8])
+
+
+def test_random_3():
+    check([20, -1, 15, 20, 14, 17, 10, 7, 19, 13])
+
+
+def test_random_4():
+    check([9, 16])
+
+
+def test_random_5():
+    check([-2, 15, -1])
+
+
+def test_random_6():
+    check([-8, 13, 4, 14, 2, 7, -1, 12])
+
+
+def test_random_7():
+    check([6, 12, 11, -7])
+
+
+def test_random_8():
+    check([10, 11, -7, 2, 19, 12, -3, 2, 7])
+
+
+def test_random_9():
+    check([11, 6])
+
+
+def test_random_10():
+    check([-4, 5, -5, 7, 5, 8, 15, 20, -5])
+
+
+def test_random_11():
+    check([-8, 18, 0, 11, 3, 15, 10])
+
+
+def test_random_12():
+    check([10, -6, 2])
+
+
+def test_random_13():
+    check([10, 4, -7, 20])
+
+
+def test_random_14():
+    check([3, 14, 19, 13, 20, 5, 14, 7])
+
+
+def test_random_15():
+    check([-6, -9])
+
+
+def test_random_16():
+    check([4, 18, 19])
+
+
+def test_random_17():
+    check([19, -8])
+
+
+def test_random_18():
+    check([0, -5, -2, -4, 0, 8, 5])
+
+
+def test_random_19():
+    check([4, 6, 17, 7, 8, 3])
+
+
+def test_random_20():
+    check([8, 13])
+
+
+def test_random_21():
+    check([-3, 12, -2, 11, 7, 8, 17, 19])
+
+
+def test_random_22():
+    check([-4, 0, 15, -1, 8, -4])
+
+
+def test_random_23():
+    check([13, 14, 8, -8, -6])
+
+
+def test_random_24():
+    check([14, 0, -2, 11, 15, -5, 14])
+
+
+def test_random_25():
+    check([-6, 1, -4, -2, 18, 19, -3, 20])

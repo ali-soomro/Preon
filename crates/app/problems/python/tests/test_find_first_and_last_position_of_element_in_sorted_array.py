@@ -1,0 +1,202 @@
+# Tests for find_first_and_last_position_of_element_in_sorted_array.py. Press Cmd+B in either file to run them.
+# You can add your own at the end. They're kept when these change.
+
+from find_first_and_last_position_of_element_in_sorted_array import positions
+
+
+class Counted(list):
+    # A list that counts how often you look at its numbers.
+    looks = 0
+
+    def __getitem__(self, i):
+        self.looks += len(range(*i.indices(len(self)))) if isinstance(i, slice) else 1
+        return list.__getitem__(self, i)
+
+    def __iter__(self):
+        return (self[i] for i in range(len(self)))
+
+    def __contains__(self, number):
+        return any(number == other for other in self)
+
+    def index(self, number, *between):
+        self.looks += len(self)
+        return list.index(self, number, *between)
+
+    def __add__(self, other):
+        return list(iter(self)) + list(iter(other))
+
+    def __radd__(self, other):
+        return list(iter(other)) + list(iter(self))
+
+    def __reversed__(self):
+        return iter(list(iter(self))[::-1])
+
+    def copy(self):
+        return list(iter(self))
+
+    def count(self, number):
+        return list(iter(self)).count(number)
+
+
+def plain(answer):
+    # Lists and tuples are equally fine.
+    return [plain(item) for item in answer] if isinstance(answer, (list, tuple)) else answer
+
+
+def test_example():
+    assert plain(positions([5, 7, 7, 8, 8, 10], 8)) == [3, 4]
+
+
+def test_not_there():
+    assert plain(positions([5, 7, 7, 8, 8, 10], 6)) == [-1, -1]
+
+
+def test_empty_list():
+    assert plain(positions([], 0)) == [-1, -1]
+
+
+def test_only_once():
+    assert plain(positions([1, 2, 3], 2)) == [1, 1]
+
+
+def test_all_equal():
+    assert plain(positions([2, 2, 2], 2)) == [0, 2]
+
+
+def test_at_the_end():
+    assert plain(positions([1, 4, 4], 4)) == [1, 2]
+
+
+def test_too_big():
+    assert plain(positions([1, 2], 9)) == [-1, -1]
+
+
+def test_few_looks():
+    numbers = Counted([1] + [7] * 99_998 + [9])
+    first, last = positions(numbers, 7)
+    assert (first, last) == (1, 99_998)
+    assert numbers.looks <= 200, f"you looked at the list {numbers.looks} times"
+
+
+def test_at_the_start():
+    assert plain(positions([3, 3, 4], 3)) == [0, 1]
+
+
+def test_too_small():
+    assert plain(positions([1, 2], 0)) == [-1, -1]
+
+
+def test_one_number():
+    assert plain(positions([5], 5)) == [0, 0]
+
+
+def test_one_other_number():
+    assert plain(positions([5], 4)) == [-1, -1]
+
+
+def test_negative_numbers():
+    assert plain(positions([-3, -3, -3, 0], -3)) == [0, 2]
+
+
+def test_biggest_number():
+    assert plain(positions([1, 2_147_483_647, 2_147_483_647], 2_147_483_647)) == [1, 2]
+
+
+def test_random_1():
+    assert plain(positions([1, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6], 5)) == [8, 9]
+
+
+def test_random_2():
+    assert plain(positions([1, 1, 3, 5, 5, 5, 6, 6], 8)) == [-1, -1]
+
+
+def test_random_3():
+    assert plain(positions([1, 1, 1, 1, 3, 4, 4, 4], 1)) == [0, 3]
+
+
+def test_random_4():
+    assert plain(positions([0, 0, 1, 1, 2, 2, 2, 3, 3, 5, 5, 6], 1)) == [2, 3]
+
+
+def test_random_5():
+    assert plain(positions([1, 4, 5, 6, 6], 1)) == [0, 0]
+
+
+def test_random_6():
+    assert plain(positions([3, 3, 5], 5)) == [2, 2]
+
+
+def test_random_7():
+    assert plain(positions([0, 1, 2, 2, 2, 5, 5, 5, 6, 6], 2)) == [2, 4]
+
+
+def test_random_8():
+    assert plain(positions([0, 1, 1, 2, 3, 3, 6], 0)) == [0, 0]
+
+
+def test_random_9():
+    assert plain(positions([0, 2, 5], 0)) == [0, 0]
+
+
+def test_random_10():
+    assert plain(positions([0, 2, 3, 4, 4, 4, 5, 6, 6], 6)) == [7, 8]
+
+
+def test_random_11():
+    assert plain(positions([1], 1)) == [0, 0]
+
+
+def test_random_12():
+    assert plain(positions([0, 2, 2, 3, 4, 6, 6, 6], 2)) == [1, 2]
+
+
+def test_random_13():
+    assert plain(positions([1, 1, 2, 2, 4, 4, 6], 1)) == [0, 1]
+
+
+def test_random_14():
+    assert plain(positions([3], 3)) == [0, 0]
+
+
+def test_random_15():
+    assert plain(positions([3, 5, 5], 5)) == [1, 2]
+
+
+def test_random_16():
+    assert plain(positions([0, 0, 0, 1, 2, 5, 6], 1)) == [3, 3]
+
+
+def test_random_17():
+    assert plain(positions([1, 1, 1, 5, 6, 6], 1)) == [0, 2]
+
+
+def test_random_18():
+    assert plain(positions([0, 1, 1, 3, 4], 3)) == [3, 3]
+
+
+def test_random_19():
+    assert plain(positions([3, 5, 6, 6], 6)) == [2, 3]
+
+
+def test_random_20():
+    assert plain(positions([0, 0, 3, 4, 4], 3)) == [2, 2]
+
+
+def test_random_21():
+    assert plain(positions([0, 1, 1, 1, 2, 3, 4, 4], 4)) == [6, 7]
+
+
+def test_random_22():
+    assert plain(positions([0, 0, 1, 2, 2, 2, 3, 3, 4, 4, 5, 6], 1)) == [2, 2]
+
+
+def test_random_23():
+    assert plain(positions([0, 0, 1, 2, 2, 2, 2, 3, 5, 5, 5, 6], 0)) == [0, 1]
+
+
+def test_random_24():
+    assert plain(positions([0, 1, 2, 2, 4, 4, 5, 5, 5, 6, 6, 6], 4)) == [4, 5]
+
+
+def test_random_25():
+    assert plain(positions([4], 8)) == [-1, -1]

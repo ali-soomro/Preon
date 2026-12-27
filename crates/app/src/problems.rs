@@ -11,16 +11,41 @@ use std::{
     sync::LazyLock,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Language {
+    Python,
+    Cpp,
+}
+
+const LANGUAGES: [Language; 2] = [Language::Python, Language::Cpp];
+
+impl Language {
+    fn name(self) -> &'static str {
+        if self == Language::Python { "Python" } else { "C++" }
+    }
+}
+
 struct Problem {
     title: String,
-    /// The name of its file, which also identifies it.
-    file: String,
     difficulty: String,
     url: String,
+    /// In the order of `LANGUAGES`.
+    versions: [Version; 2],
+}
+
+/// A problem in one language: the file for your answer, and the file with its tests.
+struct Version {
+    language: Language,
+    /// The name of its file, which also identifies it.
+    file: String,
     /// The file as it is before you start.
     start: &'static str,
-    /// Fingerprints of the descriptions and tests that it had in earlier versions.
+    tests: &'static str,
+    /// Fingerprints of the descriptions that it had in earlier versions, and of the tests from
+    /// when they were in the same file.
     earlier: Vec<String>,
+    /// Fingerprints of earlier versions of the tests.
+    earlier_tests: Vec<String>,
 }
 
 /// Lists can share problems. Then they share the file and the progress too.
@@ -37,23 +62,29 @@ fn text_of(value: &Value) -> String {
 }
 
 static PROBLEMS: LazyLock<Vec<Problem>> = LazyLock::new(|| {
-    let starts: &[(&str, &'static str)] = include!("../problems/files.rs");
+    let files: &[[&'static str; 4]] = include!("../problems/files.rs");
+    let earlier: Value = serde_json::from_str(include_str!("../problems/earlier.json")).expect("written by build.py");
+    let earlier = |file: &str| earlier[file].as_array().into_iter().flatten().map(text_of).collect();
     let items = DATA["problems"].as_array().into_iter().flatten();
     items
-        .zip(starts)
-        .map(|(item, (file, start))| Problem {
-            title: text_of(&item["title"]),
-            file: file.to_string(),
-            difficulty: text_of(&item["difficulty"]),
-            url: text_of(&item["url"]),
-            start,
-            earlier: item["earlier"].as_array().into_iter().flatten().map(text_of).collect(),
+        .zip(files)
+        .map(|(item, [python, python_tests, cpp, cpp_tests])| {
+            let version = |language: Language, extension: &str, start, tests| {
+                let file = format!("{}.{extension}", text_of(&item["file"]));
+                Version { language, start, tests, earlier: earlier(&file), earlier_tests: earlier(&format!("tests/test_{file}")), file }
+            };
+            Problem {
+                title: text_of(&item["title"]),
+                difficulty: text_of(&item["difficulty"]),
+                url: text_of(&item["url"]),
+                versions: [version(Language::Python, "py", python, python_tests), version(Language::Cpp, "cpp", cpp, cpp_tests)],
+            }
         })
         .collect()
 });
 
 static LISTS: LazyLock<Vec<List>> = LazyLock::new(|| {
-    let position = |file: &Value| PROBLEMS.iter().position(|problem| Some(problem.file.as_str()) == file.as_str());
+    let position = |file: &Value| PROBLEMS.iter().position(|problem| problem.versions[0].file.strip_suffix(".py") == file.as_str());
     let lists = DATA["lists"].as_array().into_iter().flatten();
     lists
         .map(|list| List {
@@ -63,7 +94,12 @@ static LISTS: LazyLock<Vec<List>> = LazyLock::new(|| {
         .collect()
 });
 
-const TESTS: &str = "# ---- Tests ----";
+/// For the language server: C++ problems start with the headers you're likely to need, so it
+/// shouldn't complain that you don't need all of them.
+const CLANGD: &str = "CompileFlags:\n  Add: [-std=c++20]\nDiagnostics:\n  UnusedIncludes: None\n";
+
+/// Tests used to be in the same file as the answer, below this.
+const OLD_TESTS: &str = "# ---- Tests ----";
 
 /// The same as in build.py (FNV-1a).
 fn fingerprint(text: &str) -> String {
@@ -73,7 +109,8 @@ fn fingerprint(text: &str) -> String {
 
 /// How long the description at the top is.
 fn description(text: &str) -> usize {
-    let lines = text.split_inclusive('\n').take_while(|line| line.starts_with('#'));
+    let mark = if text.starts_with("//") { "//" } else { "#" };
+    let lines = text.split_inclusive('\n').take_while(|line| line.starts_with(mark));
     text[..lines.map(str::len).sum()].trim_end_matches('\n').len()
 }
 
@@ -87,6 +124,7 @@ enum Progress {
 pub(crate) struct ProblemsScreen {
     /// The list that's shown, by its position in `LISTS`.
     list: usize,
+    language: Language,
     pub(crate) search: Document,
     progress: Vec<Progress>,
     /// Whether there's an answer to start over from.
@@ -102,19 +140,40 @@ pub fn practice_folder() -> PathBuf {
     })
 }
 
-/// Whether an open file is this one. Open files have their real path, without links.
-fn is_same(open: &Path, path: &Path) -> bool {
-    open.file_name() == path.file_name() && std::fs::canonicalize(path).is_ok_and(|path| path == open)
+/// The path without links. This also works for a file that was deleted, but is still open.
+fn real(path: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(path).or_else(|error| {
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else { return Err(error) };
+        Ok(real(folder)?.join(name))
+    })
 }
 
-/// Remembers which list you were in.
-fn list_file() -> PathBuf {
-    data_folder().join("problem-list.json")
+/// Whether an open file is this one. Open files have their real path.
+fn is_same(open: &Path, path: &Path) -> bool {
+    open.file_name() == path.file_name() && real(path).is_ok_and(|path| path == open)
+}
+
+/// What you last chose here, such as a list or a language.
+fn last(what: &str) -> Option<String> {
+    let text = std::fs::read_to_string(data_folder().join(format!("problem-{what}.json"))).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn remember(what: &str, choice: &str) {
+    let path = data_folder().join(format!("problem-{what}.json"));
+    let choice = serde_json::to_string(choice).unwrap();
+    // If this fails, it just opens with the first one next time.
+    let _ = std::fs::create_dir_all(data_folder()).and_then(|()| files::write(&path, files::stamp(&path), std::iter::once(choice.as_str())).map(drop));
 }
 
 fn last_list() -> usize {
-    let name = std::fs::read_to_string(list_file()).ok().and_then(|text| serde_json::from_str::<String>(&text).ok());
+    let name = last("list");
     LISTS.iter().position(|list| Some(&list.name) == name.as_ref()).unwrap_or(0)
+}
+
+fn last_language() -> Language {
+    let name = last("language");
+    LANGUAGES.into_iter().find(|language| Some(language.name()) == name.as_deref()).unwrap_or(Language::Python)
 }
 
 fn progress_file() -> PathBuf {
@@ -146,9 +205,29 @@ fn mark_solved(file: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+/// The version whose answer or tests are in this file.
+fn version_of(file: &Path) -> Option<&'static Version> {
+    PROBLEMS.iter().flat_map(|problem| &problem.versions).find(|version| is_same(file, &version.path()) || is_same(file, &version.tests_path()))
+}
+
+/// Tests that you left in the answer's file count too.
+pub(crate) fn has_tests_for_a_problem(file: &Path) -> bool {
+    version_of(file).is_some_and(|version| is_same(file, &version.tests_path()))
+}
+
 impl Problem {
+    fn version(&self, language: Language) -> &Version {
+        &self.versions[language as usize]
+    }
+}
+
+impl Version {
     fn path(&self) -> PathBuf {
         practice_folder().join(&self.file)
+    }
+
+    fn tests_path(&self) -> PathBuf {
+        practice_folder().join("tests").join(format!("test_{}", self.file))
     }
 
     fn progress(&self, solved: &Map<String, Value>) -> Progress {
@@ -162,9 +241,10 @@ impl Problem {
         std::fs::read_to_string(self.path()).is_ok_and(|text| self.renewed(&text) != self.start)
     }
 
-    /// What has to change to give a file that you've started the latest description and tests.
-    /// Only sections that are exactly what the editor once wrote are replaced, so your code,
-    /// your own tests and anything you changed stay as they are.
+    /// What has to change to give a file that you've started the latest description, and to take
+    /// out the tests that used to be in it. Only sections that are exactly what the editor once
+    /// wrote are replaced, so your code, your own tests and anything you changed stay as they are.
+    /// Tests that stay in the file still run, next to the ones in their own file.
     fn renewal(&self, text: &str) -> Vec<Edit> {
         let known = |section: &str| self.earlier.contains(&fingerprint(section));
         let mut edits = vec![];
@@ -172,17 +252,19 @@ impl Problem {
         if known(&text[..top]) {
             edits.push(Edit { range: 0..top, text: self.start[..description(self.start)].into() });
         }
-        if let (Some(at), Some(new)) = (text.find(TESTS), self.start.find(TESTS)) {
-            let (section, new) = (&text[at..], self.start[new..].trim_end());
-            // Your own tests can follow after two empty lines.
-            let ends = section.match_indices("\n\n\n").map(|(end, _)| end).chain([section.trim_end().len()]);
-            // The latest tests can begin with all the earlier ones.
-            let end = ends.filter(|end| known(&section[..*end])).max();
-            // If what follows has one of the latest tests, it isn't all yours: one was changed.
-            let names = |text: &str| text.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| word.starts_with("test_")).map(str::to_string).collect::<HashSet<_>>();
-            let end = end.filter(|end| names(&section[*end..]).is_disjoint(&names(new)));
-            if let Some(end) = end.filter(|_| !section.starts_with(new)) {
-                edits.push(Edit { range: at..at + end, text: new.into() });
+        if let Some(at) = text.find(OLD_TESTS) {
+            let (answer, tests) = text.split_at(at);
+            // The answer may use something that's defined there. A comment can't, but a # inside a
+            // line may be part of a text, so everything after it counts.
+            let words = |line: &str| line.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| !word.is_empty()).map(str::to_string).collect::<Vec<_>>();
+            let code = |text: &str| text.lines().filter(|line| !line.trim_start().starts_with('#')).map(str::to_string).collect::<Vec<_>>();
+            let needed: HashSet<String> = code(answer).iter().flat_map(|line| words(line)).collect();
+            let used = code(tests).iter().filter(|line| !line.starts_with([' ', '\t'])).any(|line| {
+                let defined = line.strip_prefix("def ").or_else(|| line.strip_prefix("class ")).map(|line| words(line).into_iter().take(1).collect());
+                defined.unwrap_or_else(|| words(line)).iter().any(|name| needed.contains(name))
+            });
+            if known(tests.trim_end()) && !used {
+                edits.push(Edit { range: answer.trim_end().len()..text.len(), text: "\n".into() });
             }
         }
         edits
@@ -196,9 +278,21 @@ impl Problem {
         text
     }
 
+    /// The tests file with the latest tests, and with yours below them.
+    fn renewed_tests(&self, text: &str) -> String {
+        let latest = self.tests.trim_end();
+        if text.trim().is_empty() {
+            self.tests.to_string()
+        } else if let Some(end) = known_part(text, &self.earlier_tests, self.tests).filter(|_| !text.starts_with(latest)) {
+            format!("{latest}{}", &text[end..])
+        } else {
+            text.to_string()
+        }
+    }
+
     /// Where you start writing.
     fn beginning(&self) -> Then {
-        match self.start.lines().position(|line| line.trim() == "pass") {
+        match self.start.lines().position(|line| line.trim() == "pass" || (line.len() > 3 && line.trim().is_empty())) {
             Some(line) => Then::GoTo(Position { line, utf16: 0 }, Some(Motion::LineEnd)),
             None => Then::Show,
         }
@@ -208,8 +302,8 @@ impl Problem {
     fn keep(&self, answer: &str) -> std::io::Result<PathBuf> {
         let folder = practice_folder().join("old answers");
         std::fs::create_dir_all(&folder)?;
-        let name = self.file.trim_end_matches(".py");
-        let path = (1..).map(|i| folder.join(format!("{name}_{i}.py"))).find(|path| !path.exists()).unwrap();
+        let (name, extension) = self.file.rsplit_once('.').unwrap();
+        let path = (1..).map(|i| folder.join(format!("{name}_{i}.{extension}"))).find(|path| !path.exists()).unwrap();
         files::write(&path, None, std::iter::once(answer))?;
         Ok(path)
     }
@@ -217,24 +311,43 @@ impl Problem {
     /// Whether the tests it came with are all still there, exactly as they were. Adding your
     /// own at the end is fine.
     fn has_its_tests(&self, text: &str) -> bool {
-        let tests = self.start.split_once(TESTS).map_or(self.start, |(_, tests)| tests);
-        text.replace("\r\n", "\n").contains(tests.trim())
+        text.replace("\r\n", "\n").contains(self.tests.trim())
     }
 
     /// Whether these results mean it's solved: all the tests it came with have passed, so
     /// removing one that fails doesn't count.
     fn is_solved_by(&self, results: &[TestResult]) -> bool {
         let passed: HashSet<&str> = results.iter().filter(|result| result.status == Status::Passed).map(|result| result.name.as_str()).collect();
-        let mut tests = self.start.lines().filter_map(|line| line.strip_prefix("def test_")?.split_once('(')).map(|(name, _)| format!("test_{name}"));
-        results.iter().all(|result| result.status == Status::Passed) && tests.all(|name| passed.contains(name.as_str()))
+        let mut tests = test_names(self.tests);
+        results.iter().all(|result| result.status == Status::Passed) && tests.all(|name| passed.contains(name))
     }
+}
+
+fn test_names(text: &str) -> impl Iterator<Item = &str> {
+    let tests = text.lines().filter_map(|line| line.strip_prefix("def ").or_else(|| line.strip_prefix("void ")));
+    tests.filter_map(|line| line.split_once('(')).map(|(name, _)| name).filter(|name| name.starts_with("test_"))
+}
+
+/// How much of the text is exactly what the editor once wrote. Your own tests can follow after
+/// an empty line.
+fn known_part(text: &str, earlier: &[String], latest: &str) -> Option<usize> {
+    let ends = text.match_indices("\n\n").map(|(end, _)| end).chain([text.trim_end().len()]);
+    // The latest tests can begin with all the earlier ones.
+    let end = ends.filter(|end| earlier.contains(&fingerprint(&text[..*end]))).max()?;
+    // If what follows has one of the latest tests, it isn't all yours: one was changed.
+    // Nor if it's still inside the last test.
+    if text[end..].lines().find(|line| !line.trim().is_empty()).is_some_and(|line| line.starts_with([' ', '\t'])) {
+        return None;
+    }
+    let words = |text: &str| text.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| word.starts_with("test_")).map(str::to_string).collect::<HashSet<_>>();
+    words(&text[end..]).is_disjoint(&words(latest)).then_some(end)
 }
 
 impl ProblemsScreen {
     fn refresh(&mut self) {
         let solved = solved().unwrap_or_default();
-        self.progress = PROBLEMS.iter().map(|problem| problem.progress(&solved)).collect();
-        self.written = PROBLEMS.iter().map(Problem::is_written).collect();
+        self.progress = PROBLEMS.iter().map(|problem| problem.version(self.language).progress(&solved)).collect();
+        self.written = PROBLEMS.iter().map(|problem| problem.version(self.language).is_written()).collect();
     }
 
     /// The problems in this list that match the search, with their topics.
@@ -256,9 +369,13 @@ impl ProblemsScreen {
         self.list = list;
         self.selected = 0;
         self.scroll.scroll_to_item(0);
-        let (path, name) = (list_file(), serde_json::to_string(&LISTS[list].name).unwrap());
-        // If this fails, it just opens with the first list next time.
-        let _ = std::fs::create_dir_all(data_folder()).and_then(|()| files::write(&path, files::stamp(&path), std::iter::once(name.as_str())).map(drop));
+        remember("list", &LISTS[list].name);
+    }
+
+    fn show_language(&mut self, language: Language) {
+        self.language = language;
+        remember("language", language.name());
+        self.refresh();
     }
 }
 
@@ -268,6 +385,7 @@ impl Workspace {
         self.find.focus = None;
         let screen = self.problems_screen.get_or_insert_with(|| ProblemsScreen {
             list: last_list(),
+            language: last_language(),
             search: Document::new(""),
             progress: vec![],
             written: vec![],
@@ -297,7 +415,7 @@ impl Workspace {
                 screen.scroll.scroll_to_item(screen.selected);
             }
             Command::Indent => screen.show_list((screen.list + 1) % LISTS.len()),
-            Command::Outdent => screen.show_list((screen.list + LISTS.len() - 1) % LISTS.len()),
+            Command::Outdent => screen.show_language(LANGUAGES[(screen.language as usize + 1) % LANGUAGES.len()]),
             Command::Newline => {
                 if let Some((index, _)) = shown.get(screen.selected.min(shown.len().saturating_sub(1))) {
                     self.open_problem(*index, window, cx);
@@ -314,27 +432,27 @@ impl Workspace {
     }
 
     fn open_problem(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let problem = &PROBLEMS[index];
-        let path = problem.path();
+        let language = self.problems_screen.as_ref().map_or_else(last_language, |screen| screen.language);
+        let version = PROBLEMS[index].version(language);
+        let path = version.path();
         let mut then = Then::Show;
-        // Never over an answer you've already started.
-        if !path.exists() {
-            let created = std::fs::create_dir_all(practice_folder())
-                .and_then(|()| files::write(&path, None, std::iter::once(problem.start)));
-            if let Err(error) = created {
-                self.message = format!("Couldn't create {}: {error}", path.display());
-                return;
-            }
-            then = problem.beginning();
-        } else if !self.tabs.iter().any(|tab| tab.path.as_deref().is_some_and(|open| is_same(open, &path))) {
-            // If this fails, the older tests still work.
-            let found = files::stamp(&path);
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                let new = problem.renewed(&text);
-                if new != text {
-                    let _ = files::write(&path, found, std::iter::once(new.as_str()));
-                }
-            }
+        let clangd = practice_folder().join(".clangd");
+        if language == Language::Cpp && !clangd.exists() {
+            // Only a few warnings more if it fails.
+            let _ = std::fs::create_dir_all(practice_folder()).and_then(|()| files::write(&clangd, None, std::iter::once(CLANGD)).map(drop));
+        }
+        let prepared = if path.exists() {
+            self.renew_problem(version, cx)
+        } else {
+            // Never over an answer you've already started.
+            then = version.beginning();
+            std::fs::create_dir_all(practice_folder())
+                .and_then(|()| files::write(&path, None, std::iter::once(version.start)))
+                .and_then(|_| self.renew_problem(version, cx))
+        };
+        if let Err(error) = prepared {
+            self.message = format!("Couldn't prepare {}: {error}", version.file);
+            return;
         }
         if self.folder.is_none() {
             self.folder = Some(practice_folder());
@@ -342,9 +460,61 @@ impl Workspace {
         self.open_then(path, then, window, cx);
     }
 
+    /// Gives a problem the latest description and tests. What's open in a tab is changed there,
+    /// so that nothing you're writing is lost.
+    fn renew_problem(&mut self, version: &Version, cx: &mut Context<Self>) -> std::io::Result<()> {
+        let missing = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+        let (path, tests_path) = (version.path(), version.tests_path());
+        let tab = |this: &Self, path: &Path| this.tabs.iter().position(|tab| tab.path.as_deref().is_some_and(|open| is_same(open, path)));
+        let (main, tests) = (tab(self, &path), tab(self, &tests_path));
+        let (found, found_tests) = (files::stamp(&path), files::stamp(&tests_path));
+
+        let text = match main {
+            Some(index) => self.tabs[index].document.snapshot().to_string(),
+            None => std::fs::read_to_string(&path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) })?,
+        };
+        let new = version.renewed(&text);
+        // You can delete them to get the original ones back, even while they're open.
+        let deleted = found_tests.is_none() && tests.is_some_and(|index| self.tabs[index].disk.is_some() && !self.tabs[index].document.is_modified());
+        let old_tests = match tests {
+            _ if deleted => String::new(),
+            Some(index) => self.tabs[index].document.snapshot().to_string(),
+            None => std::fs::read_to_string(&tests_path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) })?,
+        };
+        let new_tests = version.renewed_tests(&old_tests);
+
+        std::fs::create_dir_all(tests_path.parent().unwrap())?;
+        // The new tests first, before the old ones go.
+        if new_tests != old_tests {
+            match tests {
+                Some(index) if (self.tabs[index].disk != found_tests && !deleted) || self.tabs[index].saving.is_some() => {
+                    return Err(std::io::Error::other("its tests have changes that aren't saved yet. Save them first"));
+                }
+                _ => {}
+            }
+            let disk = files::write(&tests_path, found_tests, std::iter::once(new_tests.as_str()))?;
+            if let Some(index) = tests {
+                self.show_new_contents(index, &new_tests, disk);
+            }
+        }
+        if new != text {
+            match main {
+                Some(index) => {
+                    let edits = version.renewal(&text);
+                    self.tabs[index].document.edit(edits);
+                    self.changed(index);
+                }
+                None => drop(files::write(&path, found, std::iter::once(new.as_str()))?),
+            }
+        }
+        cx.notify();
+        Ok(())
+    }
+
     /// Puts a problem back as it was, after keeping a copy of your answer. It stays ticked off.
     pub fn start_over(&mut self, title: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(problem) = PROBLEMS.iter().find(|problem| problem.title == title) else { return };
+        let problem = problem.version(self.problems_screen.as_ref().map_or_else(last_language, |screen| screen.language));
         let path = std::fs::canonicalize(problem.path()).unwrap_or(problem.path());
         let open = self.tabs.iter().position(|tab| tab.path.as_ref() == Some(&path));
         if self.tabs.iter().any(|tab| tab.saving.as_ref() == Some(&path)) {
@@ -380,34 +550,28 @@ impl Workspace {
         self.message = format!("Your old answer is kept in {}", kept.display());
     }
 
-    /// Gives the problem that's in front its latest tests, before they run.
-    pub(crate) fn renew_tests(&mut self) {
-        let Some(path) = self.tab().path.clone() else { return };
-        let Some(problem) = PROBLEMS.iter().find(|problem| is_same(&path, &problem.path())) else { return };
-        let edits = problem.renewal(&self.tab().document.snapshot().to_string());
-        if !edits.is_empty() {
-            let index = self.active;
-            self.tab_mut().document.edit(edits);
-            self.changed(index);
-        }
+    /// Gives the problem in this file its latest tests, before they run. Returns the file they're in.
+    pub(crate) fn prepare_tests(&mut self, file: &Path, cx: &mut Context<Self>) -> std::io::Result<Option<PathBuf>> {
+        let Some(version) = version_of(file) else { return Ok(None) };
+        self.renew_problem(version, cx)?;
+        real(&version.tests_path()).map(Some)
     }
 
     /// Ticks off a problem once its tests pass.
     pub(crate) fn check_solved(&mut self, file: &Path, results: &[TestResult]) {
-        let folder = std::fs::canonicalize(practice_folder()).unwrap_or(practice_folder());
-        let problem = PROBLEMS.iter().find(|problem| folder.join(&problem.file) == file);
-        let Some(problem) = problem.filter(|problem| problem.is_solved_by(results)) else { return };
-        if !std::fs::read_to_string(file).is_ok_and(|text| problem.has_its_tests(&text)) {
-            self.message = "All passed, but its own tests were changed, so it isn't ticked off".into();
+        let found = PROBLEMS.iter().find_map(|problem| Some((problem, problem.versions.iter().find(|version| is_same(file, &version.tests_path()))?)));
+        let Some((problem, version)) = found.filter(|(_, version)| version.is_solved_by(results)) else { return };
+        if !std::fs::read_to_string(file).is_ok_and(|text| version.has_its_tests(&text)) {
+            self.message = format!("All passed, but the tests were changed, so it isn't ticked off. Delete tests/test_{} to get them back.", version.file);
             return;
         }
-        match mark_solved(&problem.file) {
+        match mark_solved(&version.file) {
             Ok(true) => {
                 // The list you're in, unless this problem is only in another one.
                 let has = |list: &&List| list.problems.iter().any(|(index, _)| std::ptr::eq(&PROBLEMS[*index], problem));
                 let list = Some(&LISTS[last_list()]).filter(has).or_else(|| LISTS.iter().find(has)).unwrap_or(&LISTS[0]);
-                let count = solved().map_or(0, |all| list.problems.iter().filter(|(index, _)| all.contains_key(&PROBLEMS[*index].file)).count());
-                self.message = format!("{} solved! That's {count} of {} in {}.", problem.title, list.problems.len(), list.name);
+                let count = solved().map_or(0, |all| list.problems.iter().filter(|(index, _)| all.contains_key(&PROBLEMS[*index].version(version.language).file)).count());
+                self.message = format!("{} solved in {}! That's {count} of {} in {}.", problem.title, version.language.name(), list.problems.len(), list.name);
             }
             Ok(false) => {}
             Err(error) => self.message = format!("Couldn't save your progress: {error}"),
@@ -432,92 +596,123 @@ impl Workspace {
         rows.collect()
     }
 
-    pub(crate) fn render_problems(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub(crate) fn render_problems(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let screen = self.problems_screen.as_ref().filter(|_| self.front == Some(Page::Problems))?;
         let theme = &look().theme;
-        let (count, total) = (screen.solved_count(screen.list), LISTS[screen.list].problems.len());
-        let lists = LISTS.iter().enumerate().map(|(i, list)| {
-            button(list.name.clone(), i == screen.list).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+        let choose = |label: &str, on: bool, act: Box<dyn Fn(&mut ProblemsScreen)>, cx: &mut Context<Self>| {
+            segment(label.to_string(), on).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 if let Some(screen) = &mut this.problems_screen {
-                    screen.show_list(i);
+                    act(screen);
                 }
                 cx.notify();
             }))
-        });
-        let top = div()
+        };
+        let lists: Vec<_> = LISTS.iter().enumerate().map(|(i, list)| choose(&list.name, i == screen.list, Box::new(move |screen| screen.show_list(i)), cx)).collect();
+        let languages = LANGUAGES.map(|language| choose(language.name(), language == screen.language, Box::new(move |screen| screen.show_language(language)), cx));
+        let (count, total) = (screen.solved_count(screen.list), LISTS[screen.list].problems.len());
+        let title = div()
             .flex()
-            .gap_4()
             .items_center()
-            .px_4()
-            .pt_3()
-            .pb_2()
-            .child(div().flex().gap_1().text_size(px(15.)).children(lists))
-            .child(render_box(&screen.search, true, &cx.entity()).flex_1().min_w_0().overflow_hidden().bg(rgb(theme.panel)))
-            .child(div().text_color(rgb(theme.passed)).child(format!("{count} of {total} solved")));
-        let bar = div().mx_4().mb_2().h(px(4.)).bg(rgb(theme.panel)).child(
-            div().h(px(4.)).w(gpui::relative(count as f32 / total as f32)).bg(rgb(theme.passed)),
+            .justify_between()
+            .child(heading("Problems"))
+            .child(segments().children(languages));
+        let bar = div().flex_1().h(px(4.)).rounded(px(2.)).bg(rgb(theme.panel)).child(
+            div().h(px(4.)).rounded(px(2.)).w(gpui::relative(count as f32 / total as f32)).bg(rgb(theme.passed)),
         );
+        let progress = div().flex().items_center().gap_3().child(bar).child(div().flex_none().child(format!("{count} of {total} solved")));
+        let tools = div()
+            .flex()
+            .gap_3()
+            .items_center()
+            .child(segments().children(lists))
+            .child(search_box(&screen.search, "Search by name, topic or difficulty", true, &cx.entity()));
+
         let shown = screen.shown();
         let selected = screen.selected.min(shown.len().saturating_sub(1));
         let empty = shown.is_empty();
         let cell = |width: f32| div().w(px(width)).flex_none().overflow_hidden().whitespace_nowrap();
+        // The titles need the space most.
+        let width = window.viewport_size().width;
+        let (with_topic, narrow) = (width > px(760.), width <= px(560.));
         let rows: Vec<_> = shown
             .into_iter()
             .enumerate()
             .map(|(row, (index, topic))| {
                 let problem = &PROBLEMS[index];
-                let (mark, tint) = match screen.progress[index] {
-                    Progress::New => ("○", theme.dim),
-                    Progress::Started => ("●", theme.accent),
-                    Progress::Solved => ("✓", theme.passed),
+                let circle = div().size(px(16.)).flex_none().rounded_full().flex().items_center().justify_center();
+                let mark = match screen.progress[index] {
+                    Progress::New => circle.border_1().border_color(rgb(theme.dim)),
+                    Progress::Started => circle.border_1().border_color(rgb(theme.accent)).child(div().size(px(8.)).rounded_full().bg(rgb(theme.accent))),
+                    Progress::Solved => circle.bg(rgb(theme.passed)).text_size(px(10.)).text_color(rgb(theme.background)).child("✓"),
                 };
                 let level = match problem.difficulty.as_str() {
                     "Easy" => theme.passed,
                     "Medium" => theme.accent,
                     _ => theme.failed,
                 };
-                div()
+                // Only where you're looking, so the list stays calm. They keep their place.
+                let actions = div()
                     .flex()
-                    .gap_4()
+                    .flex_none()
+                    .gap_1()
+                    .when(screen.written[index], |it| {
+                        it.child(link("Start over").on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.start_over(&PROBLEMS[index].title, window, cx);
+                            cx.notify();
+                        })))
+                    })
+                    .child(link("LeetCode ↗").on_mouse_down(MouseButton::Left, cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.open_url(&PROBLEMS[index].url);
+                    })));
+                let line = div()
+                    .flex()
+                    .gap_3()
                     .items_center()
-                    .px_4()
-                    .py_1()
-                    .when(row == selected, |it| it.bg(rgb(theme.selected)))
+                    .h(px(36.))
+                    .child(mark)
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(14.)).text_color(rgb(theme.text)).child(problem.title.clone()));
+                let rest = |it: gpui::Div| it.when(with_topic, |it| it.child(cell(150.).child(topic))).child(cell(52.).text_color(rgb(level)).child(problem.difficulty.clone()));
+                let whole = div()
+                    .group("problem")
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .px_3()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .map(|it| if row == selected { it.bg(rgb(theme.selected)) } else { it.hover(|it| it.bg(rgb(theme.panel))) })
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
                         if let Some(screen) = &mut this.problems_screen {
                             screen.selected = row;
                         }
                         this.open_problem(index, window, cx);
                         cx.notify();
-                    }))
-                    .child(cell(16.).text_color(rgb(tint)).child(mark))
-                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_color(rgb(theme.text)).child(problem.title.clone()))
-                    .child(cell(190.).child(topic))
-                    .child(cell(60.).text_color(rgb(level)).child(problem.difficulty.clone()))
-                    .when(screen.written[index], |it| {
-                        it.child(button("Start over", false).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.start_over(&PROBLEMS[index].title, window, cx);
-                            cx.notify();
-                        })))
-                    })
-                    .child(button("LeetCode ↗", false).on_mouse_down(MouseButton::Left, cx.listener(move |_, _, _, cx| {
-                        cx.stop_propagation();
-                        cx.open_url(&PROBLEMS[index].url);
-                    })))
+                    }));
+                if narrow {
+                    // Below the selected one, because there's no room beside it.
+                    whole.child(rest(line)).when(row == selected, |it| it.child(actions.pl(px(20.)).pb_2()))
+                } else {
+                    let actions = actions.justify_end().w(px(172.));
+                    let actions = actions.when(row != selected, |it| it.invisible().group_hover("problem", |it| it.visible()));
+                    whole.child(rest(line.child(actions)))
+                }
             })
             .collect();
+        let folder = practice_folder();
+        let folder = match std::env::var_os("HOME").and_then(|home| folder.strip_prefix(home).ok().map(Path::to_path_buf)) {
+            Some(inside) => format!("~/{}", inside.display()),
+            None => folder.display().to_string(),
+        };
         Some(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(top)
-                .child(bar)
-                .child(div().id("problems").flex_1().min_h_0().overflow_y_scroll().track_scroll(&screen.scroll).children(rows))
-                .when(empty, |it| it.child(div().px_4().py_4().child("No problems match")))
-                .child(div().px_4().py_2().child(format!("Tab switches lists. Your answers are in {}", practice_folder().display()))),
+            page()
+                .child(column().pt_6().pb_3().gap_4().child(title).child(progress).child(tools))
+                .child(
+                    div().id("problems").flex_1().min_h_0().overflow_y_scroll().track_scroll(&screen.scroll).children(rows.into_iter().map(|row| column().child(row))),
+                )
+                .when(empty, |it| it.child(column().flex_1().px_3().child("No problems match")))
+                .child(column().py_3().text_size(px(12.)).child(format!("↩ opens   ⇥ switches list   ⇧⇥ switches language   Your answers are in {folder}"))),
         )
     }
 }
@@ -528,19 +723,22 @@ mod tests {
     use editor_runner::{Event, Run, Tools};
     use std::{sync::{Mutex, mpsc::channel}, time::Duration};
 
+    /// With plenty of time, because this is about being right, and the computer may be slow and
+    /// busy. check.py checks that right answers are quick enough.
     fn run(file: PathBuf) -> Vec<TestResult> {
-        run_until(file, |_| false)
+        run_until(file, Duration::from_secs(90), |_| false)
     }
 
     /// Stops early once a result is `enough`.
-    fn run_until(file: PathBuf, enough: fn(&TestResult) -> bool) -> Vec<TestResult> {
+    fn run_until(file: PathBuf, limit: Duration, enough: fn(&TestResult) -> bool) -> Vec<TestResult> {
         let (send, events) = channel();
-        let tools = |_: &Path| Tools {
+        let tools = move |_: &Path| Tools {
             python: crate::languages::find("python3"),
             c: None,
-            cpp: None,
+            cpp: crate::languages::find("clang++"),
             search_path: crate::languages::search_path(),
-            limit: Duration::from_secs(10),
+            limit,
+            both: true,
         };
         let _run = Run::start(file, tools, move |event| drop(send.send(event)));
         let mut results = vec![];
@@ -557,32 +755,58 @@ mod tests {
 
     #[test]
     fn newer_tests_leave_your_answer_alone() {
-        let new = "# Sum\n#\n# Add them quickly.\n\n\ndef add(a, b):\n    pass\n\n\n# ---- Tests ----\n\n\ndef test_a():\n    assert add(1, 2) == 3\n\n\ndef test_b():\n    assert add(0, 0) == 0\n";
-        let old = "# Sum\n#\n# Add them.\n\n\ndef add(a, b):\n    pass\n\n\n# ---- Tests ----\n\n\ndef test_a():\n    assert add(1, 2) == 3\n";
-        let tests = |text: &str| text[text.find(TESTS).unwrap()..].trim_end().to_string();
-        let problem = Problem {
-            title: "Sum".into(), file: "sum.py".into(), difficulty: "Easy".into(), url: String::new(), start: Box::leak(new.to_string().into_boxed_str()),
-            earlier: vec![fingerprint("# Sum\n#\n# Add them."), fingerprint(&tests(old))],
+        let start = "# Sum\n#\n# Add them quickly.\n\n\ndef add(a, b):\n    pass\n";
+        let tests = "# Tests\n\nfrom sum import add\n\n\ndef test_a():\n    assert add(1, 2) == 3\n\n\ndef test_b():\n    assert add(0, 0) == 0\n";
+        let old_tests = "# ---- Tests ----\n\n\ndef test_a():\n    assert add(1, 2) == 3";
+        // From when tests were in the same file.
+        let old = format!("# Sum\n#\n# Add them.\n\n\ndef add(a, b):\n    pass\n\n\n{old_tests}\n");
+        let earlier_tests = "# Tests\n\nfrom sum import add\n\n\ndef test_a():\n    assert add(1, 2) == 3";
+        let version = Version {
+            language: Language::Python, file: "sum.py".into(), start, tests,
+            earlier: vec![fingerprint("# Sum\n#\n# Add them."), fingerprint(old_tests)], earlier_tests: vec![fingerprint(earlier_tests)],
         };
-        assert_eq!(problem.renewed(old), new);
-        assert_eq!(problem.renewed(new), new);
-        let mine = |text: &str| text.replace("    pass", "    # my note\n    return a + b");
-        assert_eq!(problem.renewed(&mine(old)), mine(new));
-        // Tests of your own stay at the end.
-        let own = "\n\ndef test_mine():\n    assert add(5, 5) == 10\n";
-        assert_eq!(problem.renewed(&(mine(old) + own)), mine(new) + own);
-        assert_eq!(problem.renewed(&(mine(new) + own)), mine(new) + own);
-        // Tests that you've changed are left alone, and so is a description.
-        let changed = mine(old).replace("== 3", "== 4").replace("Add them.", "Mine.");
-        assert_eq!(problem.renewed(&changed), changed);
-        assert_eq!(problem.renewed(""), "");
-        // Also if the changed one is among those that were added later.
-        let changed = mine(new).replace("== 0", "== 9").replace("def test_b", "def  test_b");
-        assert_eq!(problem.renewed(&changed), changed);
+        assert_eq!(version.renewed(&old), start);
+        let renewed = |text: &str| version.renewed(text);
+        assert_eq!(renewed(start), start);
+        assert_eq!(renewed(""), "");
+        let mine = |text: &str| text.replace("    pass", "    # my note about test_a\n    return a + b");
+        assert_eq!(renewed(&mine(&old)), mine(start));
+        // With anything of yours among the old tests, or if the answer needs them, they stay.
+        let own = "def test_mine():\n    assert add(5, 5) == 10";
+        for kept in [
+            format!("{}\n\n{own}\n", mine(&old)),
+            format!("{}\n    print('more')\n", mine(&old)),
+            mine(&old).replace("== 3", "== 4"),
+            mine(&old).replace("return a + b", "return test_a()"),
+            mine(&old).replace("return a + b", "return '#', test_a()"),
+        ] {
+            assert_eq!(renewed(&kept), kept.replace("Add them.", "Add them quickly."));
+        }
+        // Also if it's a value instead of a function.
+        let old_tests = "# ---- Tests ----\n\n\nGOOD = [\n    1,\n]\n\n\ndef test_a():\n    assert add(*GOOD, 2) == 3";
+        let valued = Version { earlier: vec![fingerprint(old_tests)], earlier_tests: vec![], ..version };
+        let old = |answer: &str| format!("def add(a, b):\n    {answer}\n\n\n{old_tests}\n");
+        assert_eq!(valued.renewed(&old("return a + b")), "def add(a, b):\n    return a + b\n");
+        assert_eq!(valued.renewed(&old("return a + b * len(GOOD)")), old("return a + b * len(GOOD)"));
+        let version = Version { earlier: vec![fingerprint("# Sum\n#\n# Add them.")], earlier_tests: vec![fingerprint(earlier_tests)], ..valued };
+        // A description that you've changed stays too.
+        let changed = mine(start).replace("Add them quickly.", "Mine.");
+        assert_eq!(version.renewed(&changed), changed);
+        // Your tests stay below the latest ones.
+        let with_own = format!("{tests}\n\n{own}\n");
+        assert_eq!(version.renewed_tests(""), tests);
+        assert_eq!(version.renewed_tests(tests), tests);
+        assert_eq!(version.renewed_tests(&with_own), with_own);
+        assert_eq!(version.renewed_tests(earlier_tests), tests.trim_end());
+        assert_eq!(version.renewed_tests(&format!("{earlier_tests}\n\n\n{own}\n")), with_own);
+        // Tests that you've changed are left alone.
+        for changed in [tests.replace("== 0", "== 9").replace("def test_b", "def  test_b"), format!("{earlier_tests}\n\n    print('more')\n")] {
+            assert_eq!(version.renewed_tests(&changed), changed);
+        }
     }
 
     /// Every problem's tests accept correct answers, reject an empty one completely, and
-    /// reject the wrong ones that people often give.
+    /// reject the wrong ones that people often give. In both languages.
     #[test]
     fn every_problem_has_working_tests() {
         assert_eq!((PROBLEMS.len(), LISTS.iter().map(|list| list.problems.len()).collect::<Vec<_>>()), (177, vec![75, 150]));
@@ -593,33 +817,55 @@ mod tests {
             names.filter(|name| name.trim_end_matches(".py").rsplit_once('_').is_some_and(|(of, _)| of == stem)).map(|name| own.join(kind).join(name)).collect::<Vec<_>>()
         };
         let folder = std::env::temp_dir().join(format!("editor-problems-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let waiting = Mutex::new(PROBLEMS.iter().collect::<Vec<_>>());
+        let place = |version: &Version, kind: &str, answer: &str| {
+            let folder = folder.join(kind);
+            std::fs::create_dir_all(folder.join("tests")).unwrap();
+            std::fs::write(folder.join(&version.file), answer).unwrap();
+            let tests = folder.join("tests").join(format!("test_{}", version.file));
+            std::fs::write(&tests, version.tests).unwrap();
+            tests
+        };
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+        let waiting = Mutex::new(PROBLEMS.iter().flat_map(|problem| &problem.versions).collect::<Vec<_>>());
         std::thread::scope(|scope| {
-            for _ in 0..8 {
+            for _ in 0..std::thread::available_parallelism().map_or(4, usize::from) {
                 scope.spawn(|| loop {
-                    let Some(problem) = waiting.lock().unwrap().pop() else { return };
-                    let results = run(own.join("solutions").join(&problem.file));
-                    assert!(results.len() >= 4 && problem.is_solved_by(&results), "{}: {results:#?}", problem.title);
-                    let empty = folder.join(&problem.file);
-                    std::fs::write(&empty, problem.start).unwrap();
-                    let failed = run(empty);
-                    assert_eq!(failed.len(), results.len(), "{}", problem.title);
-                    assert!(failed.iter().all(|result| result.status == Status::Failed), "{}: {failed:#?}", problem.title);
-                    let stem = problem.file.trim_end_matches(".py");
-                    for file in answers("right", stem) {
-                        assert!(problem.is_solved_by(&run(file.clone())), "{} was rejected", file.display());
+                    let Some(version) = waiting.lock().unwrap().pop() else { return };
+                    let name = &version.file;
+                    let results = run(place(version, "solution", &read(&own.join("solutions").join(name))));
+                    assert!(results.len() >= 10 && version.is_solved_by(&results), "{name}: {results:#?}");
+                    assert_eq!(results.len(), test_names(version.tests).count(), "{name}");
+                    let failed = run(place(version, "empty", version.start));
+                    assert_eq!(failed.len(), results.len(), "{name}");
+                    assert!(failed.iter().all(|result| result.status == Status::Failed), "{name}: {failed:#?}");
+                    assert!(matches!(version.beginning(), Then::GoTo(..)), "{name}: there's a place to start");
+                    assert!(!version.start.contains("def test_") && !version.start.contains("void test_"), "{name}");
+                    if version.language == Language::Python {
+                        let stem = name.trim_end_matches(".py");
+                        for file in answers("right", stem) {
+                            assert!(version.is_solved_by(&run(place(version, "right", &read(&file)))), "{} was rejected", file.display());
+                        }
+                        for file in answers("wrong", stem) {
+                            let results = run_until(place(version, "wrong", &read(&file)), Duration::from_secs(10), |result| result.status != Status::Passed);
+                            assert!(results.last().is_some_and(|result| result.status != Status::Passed), "{} was accepted", file.display());
+                        }
                     }
-                    for file in answers("wrong", stem) {
-                        let results = run_until(file.clone(), |result| result.status != Status::Passed);
-                        assert!(results.last().is_some_and(|result| result.status != Status::Passed), "{} was accepted", file.display());
-                    }
-                    assert!(problem.has_its_tests(&(problem.start.to_string() + "\ndef test_mine():\n    pass\n")));
-                    assert!(!problem.has_its_tests(&problem.start.replacen("    assert ", "    print(", 1)) || !problem.start.contains("    assert "));
+                    assert!(version.has_its_tests(&(version.tests.to_string() + "\ndef test_mine():\n    pass\n")));
+                    assert!(!version.has_its_tests(&version.tests.replacen("test_", "test_my_", 2)), "{name}");
                     // Removing the hard test doesn't make it solved.
-                    assert!(!problem.is_solved_by(&results[1..]), "{}", problem.title);
+                    assert!(!version.is_solved_by(&results[1..]), "{name}");
                 });
             }
         });
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The same tests are there in both languages.
+    #[test]
+    fn both_languages_have_the_same_tests() {
+        for problem in PROBLEMS.iter() {
+            let [python, cpp] = &problem.versions;
+            assert_eq!(test_names(python.tests).collect::<Vec<_>>(), test_names(cpp.tests).collect::<Vec<_>>(), "{}", problem.title);
+        }
     }
 }

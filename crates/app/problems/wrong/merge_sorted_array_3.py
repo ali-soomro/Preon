@@ -7,7 +7,7 @@
 # [1, 2, 3, 0, 0, 0] and [2, 5, 6] becomes [1, 2, 2, 3, 5, 6]
 #
 # https://leetcode.com/problems/merge-sorted-array
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_merge_sorted_array.py.
 
 
 def merge(a,m,b,n):
@@ -16,32 +16,3 @@ def merge(a,m,b,n):
         if a[m-1]>b[n-1]: a[k]=a[m-1]; m-=1
         else: a[k]=b[n-1]; n-=1
         k-=1
-
-
-# ---- Tests ----
-
-
-def after(first, m, second, n):
-    merge(first, m, second, n)
-    return first
-
-
-def test_example():
-    assert after([1, 2, 3, 0, 0, 0], 3, [2, 5, 6], 3) == [1, 2, 2, 3, 5, 6]
-
-
-def test_only_room():
-    assert after([0], 0, [1], 1) == [1]
-
-
-def test_second_is_smaller():
-    assert after([4, 5, 6, 0, 0, 0], 3, [1, 2, 3], 3) == [1, 2, 3, 4, 5, 6]
-
-
-def test_real_zeros():
-    assert after([-3, 0, 9, 0, 0], 3, [-4, 0], 2) == [-4, -3, 0, 0, 9]
-
-
-def test_second_is_empty():
-    assert after([2, 0], 1, [1], 1) == [1, 2]
-    assert after([1], 1, [], 0) == [1]

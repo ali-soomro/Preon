@@ -1,0 +1,171 @@
+# Tests for convert_sorted_array_to_binary_search_tree.py. Press Cmd+B in either file to run them.
+# You can add your own at the end. They're kept when these change.
+
+from convert_sorted_array_to_binary_search_tree import TreeNode, build_tree
+
+
+def tree(*items):
+    """Builds a tree level by level, from left to right. None leaves a gap."""
+    nodes = [None if item is None else TreeNode(item) for item in items]
+    children = iter(nodes[1:])
+    for node in nodes:
+        if node:
+            node.left = next(children, None)
+            node.right = next(children, None)
+    return nodes[0] if nodes else None
+
+
+def check(numbers):
+    found = []
+
+    def height(node):
+        if node is None:
+            return 0
+        left = height(node.left)
+        found.append(node.val)
+        right = height(node.right)
+        assert abs(left - right) <= 1, f"the two sides of {node.val} are {left} and {right} high"
+        return max(left, right) + 1
+
+    height(build_tree(list(numbers)))
+    assert found == numbers, "going through the tree from left to right doesn't give the numbers"
+
+
+def test_example():
+    check([-10, -3, 0, 5, 9])
+
+
+def test_two_numbers():
+    check([1, 3])
+
+
+def test_one_number():
+    check([1])
+
+
+def test_seven_numbers():
+    check([1, 2, 3, 4, 5, 6, 7])
+
+
+def test_a_thousand_numbers():
+    check(list(range(1000)))
+
+
+def test_three_numbers():
+    check([1, 2, 3])
+
+
+def test_four_numbers():
+    check([1, 2, 3, 4])
+
+
+def test_six_numbers():
+    check([-3, -2, -1, 1, 2, 3])
+
+
+def test_eight_numbers():
+    check([1, 2, 3, 4, 5, 6, 7, 8])
+
+
+def test_biggest_and_smallest_numbers():
+    check([-2_147_483_648, 0, 2_147_483_647])
+
+
+def test_random_1():
+    check([-22, -21, -14, -11, 4, 17, 31, 38])
+
+
+def test_random_2():
+    check([-36, -34, -29, -25, -21, -17, 0, 3, 4, 16, 21, 23, 25])
+
+
+def test_random_3():
+    check([-40])
+
+
+def test_random_4():
+    check([-30, -29, -19, 0, 5, 15, 22, 25, 27, 36])
+
+
+def test_random_5():
+    check([-37, -34, -30, -25, -24, -16, -13, -11, -10, 16, 27, 31, 32, 38])
+
+
+def test_random_6():
+    check([-37, -35, -24, -7, 8, 10, 15, 17, 18, 25, 28, 33])
+
+
+def test_random_7():
+    check([-38, -34, -30, -27, -19, -17, -2, -1, 4, 6, 22, 35, 37, 38])
+
+
+def test_random_8():
+    check([-37, -31, -14, 3, 8, 10, 13, 33, 37, 38])
+
+
+def test_random_9():
+    check([-26, -21, -18, -3, -1, 6, 9, 11, 17, 18, 25, 30, 38, 40])
+
+
+def test_random_10():
+    check([-33])
+
+
+def test_random_11():
+    check([10])
+
+
+def test_random_12():
+    check([-31, -30, -28, -25, -21, -18, -11, -9, -7, -6, -3, 1])
+
+
+def test_random_13():
+    check([-39, -33, -31, -18, -17, -13, 0, 2, 10, 20, 37])
+
+
+def test_random_14():
+    check([-20, 1])
+
+
+def test_random_15():
+    check([-37, -29, -27, -26, -21, -14, -3, -1, 3, 5, 6, 7, 38, 39])
+
+
+def test_random_16():
+    check([-30, -26, -20, -6, 6, 20, 30, 31, 33, 35])
+
+
+def test_random_17():
+    check([-38, -32, -31, 18, 37, 38, 39])
+
+
+def test_random_18():
+    check([-27, -25, -22, -21, -15, -1, 5, 6, 8, 10, 13, 14, 25, 33, 39])
+
+
+def test_random_19():
+    check([-21, -14, -6])
+
+
+def test_random_20():
+    check([-37, -34, -30, -29, -12, -9, -6, 10, 15, 26, 30, 31, 33])
+
+
+def test_random_21():
+    check([-24, -15, -11, 14, 28, 32, 33])
+
+
+def test_random_22():
+    check([-39, -13, -11, 7, 9, 10, 16, 36])
+
+
+def test_random_23():
+    check([-19, 13, 22])
+
+
+def test_random_24():
+    check([-35, -25, -12, -10, 1, 14, 19, 23, 35, 36, 38])
+
+
+def test_random_25():
+    check([-39, -38, -36, -33, -21, -20, -14, 2, 3, 10, 14, 15, 22, 24, 31])

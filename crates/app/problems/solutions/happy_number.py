@@ -7,45 +7,10 @@
 # 19 -> True: 1 + 81 = 82, 64 + 4 = 68, 36 + 64 = 100, 1
 #
 # https://leetcode.com/problems/happy-number
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_happy_number.py.
 
 
 def is_happy(number):
     seen = set()
     while number not in seen: seen.add(number); number = sum(int(d) ** 2 for d in str(number))
     return number == 1
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert is_happy(19) == True
-
-
-def test_in_circles():
-    assert is_happy(2) == False
-
-
-def test_already_one():
-    assert is_happy(1) == True
-
-
-def test_seven():
-    assert is_happy(7) == True
-
-
-def test_four():
-    assert is_happy(4) == False
-
-
-def test_with_zeros():
-    assert is_happy(100) == True
-
-
-def test_longer():
-    assert is_happy(1_111_111) == True
-
-
-def test_three():
-    assert is_happy(3) == False

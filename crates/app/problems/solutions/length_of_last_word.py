@@ -6,39 +6,8 @@
 # "Hello World" -> 5
 #
 # https://leetcode.com/problems/length-of-last-word
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_length_of_last_word.py.
 
 
 def last_word_length(text):
     return len(text.split()[-1])
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert last_word_length("Hello World") == 5
-
-
-def test_spaces_at_the_end():
-    assert last_word_length("   fly me   to   the moon  ") == 4
-
-
-def test_several_words():
-    assert last_word_length("luffy is still joyboy") == 6
-
-
-def test_one_letter():
-    assert last_word_length("a") == 1
-
-
-def test_one_letter_and_a_space():
-    assert last_word_length("a ") == 1
-
-
-def test_space_first():
-    assert last_word_length("  word") == 4
-
-
-def test_shorter_than_the_first():
-    assert last_word_length("another day") == 3

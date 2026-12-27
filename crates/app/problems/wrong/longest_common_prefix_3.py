@@ -6,53 +6,10 @@
 # ["flower", "flow", "flight"] -> "fl"
 #
 # https://leetcode.com/problems/longest-common-prefix
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_longest_common_prefix.py.
 
 
 def common_prefix(w):
     a,b=w[0],w[-1]; i=0
     while i<min(len(a),len(b)) and a[i]==b[i]: i+=1
     return a[:i]
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert common_prefix(["flower", "flow", "flight"]) == "fl"
-
-
-def test_nothing_shared():
-    assert common_prefix(["dog", "racecar", "car"]) == ""
-
-
-def test_one_word():
-    assert common_prefix(["alone"]) == "alone"
-
-
-def test_first_is_shortest():
-    assert common_prefix(["a", "ab"]) == "a"
-
-
-def test_second_is_shortest():
-    assert common_prefix(["interview", "inter", "internet"]) == "inter"
-
-
-def test_an_empty_word():
-    assert common_prefix(["", "b"]) == ""
-
-
-def test_only_the_start_counts():
-    assert common_prefix(["cir", "car"]) == "c"
-
-
-def test_last_one_differs():
-    assert common_prefix(["same", "same", "some"]) == "s"
-
-
-def test_the_middle_one_differs():
-    assert common_prefix(["ab", "x", "abc"]) == ""
-
-
-def test_the_middle_length_differs():
-    assert common_prefix(["abc", "a", "bb"]) == ""

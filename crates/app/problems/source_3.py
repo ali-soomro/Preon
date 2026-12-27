@@ -243,10 +243,10 @@ equal_chances:
   assert all(1_600 < picked.count(x) < 2_400 for x in range(4)), "some are picked much more often"
 quick:
   items = RandomSet()
-  for x in range(60_000):
+  for x in range(100_000):
       assert items.add(x) == True
       assert 0 <= items.pick() <= x
-  for x in reversed(range(60_000)):
+  for x in reversed(range(100_000)):
       assert items.remove(x) == True
 """, """
 class RandomSet:
@@ -840,7 +840,7 @@ first_far_and_then_near: nearby_duplicate([4, 1, 2, 3, 4, 4], 1) == True
 one_too_far: nearby_duplicate([5, 6, 5], 1) == False
 zero_apart: nearby_duplicate([1, 1], 0) == False
 one_number: nearby_duplicate([1], 5) == False
-long_list: nearby_duplicate(list(range(40_000)), 40_000) == False
+long_list: nearby_duplicate(list(range(60_000)), 60_000) == False
 """, """
 last = {}
 for i, n in enumerate(numbers):
@@ -885,7 +885,7 @@ return best
 """, wrong=["if not numbers: return 0\nnumbers = sorted(numbers); best = run = 1\nfor a, b in zip(numbers, numbers[1:]):\n    run = run + 1 if b == a + 1 else 1\n    best = max(best, run)\nreturn best"])
 
 P("summary-ranges", "describe(numbers)", """
-The numbers are in order and all different. Describe them as briefly as you can: write "2->5" for numbers that follow each other, from the first to the last, and just "7" for one on its own. Return the texts in order.
+The numbers are in order and all different. Describe them as briefly as you can: write "2->5" for numbers that follow each other, from the first to the last, and just "7" for one on its own. Return the texts in order. The numbers can be as small and as big as fits in 32 bits.
 [0, 1, 2, 4, 5, 7] -> ["0->2", "4->5", "7"]
 """, """
 example: describe([0, 1, 2, 4, 5, 7]) == ["0->2", "4->5", "7"]
@@ -904,7 +904,7 @@ return answer
 """, wrong=["answer, start = [], 0\nfor i in range(1, len(numbers)):\n    if numbers[i] != numbers[i - 1] + 1:\n        answer.append(str(numbers[start]) if start == i - 1 else f'{numbers[start]}->{numbers[i - 1]}'); start = i\nreturn answer"])
 
 P("minimum-number-of-arrows-to-burst-balloons", "fewest_arrows(balloons)", """
-Each balloon covers the wall from its first number to its second, both included. An arrow shot straight up at any point bursts every balloon that covers that point. Return the smallest number of arrows that bursts them all.
+Each balloon covers the wall from its first number to its second, both included. An arrow shot straight up at any point bursts every balloon that covers that point. Return the smallest number of arrows that bursts them all. The numbers can be as small and as big as fits in 32 bits.
 [[10, 16], [2, 8], [1, 6], [7, 12]] -> 2, for example at 6 and 11
 """, """
 example: fewest_arrows([[10, 16], [2, 8], [1, 6], [7, 12]]) == 2

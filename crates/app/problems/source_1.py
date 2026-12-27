@@ -893,7 +893,7 @@ return before
 """, uses="list")
 
 P("validate-binary-search-tree", "is_search_tree(root)", """
-Return True if, for every node, everything on its left is smaller and everything on its right is bigger. That includes nodes further down, not just the two directly below.
+Return True if, for every node, everything on its left is smaller and everything on its right is bigger. That includes nodes further down, not just the two directly below. The values can be as small and as big as fits in 32 bits.
 """, """
 example: is_search_tree(tree(2, 1, 3)) == True
 wrong_side: is_search_tree(tree(5, 1, 4, None, None, 3, 6)) == False

@@ -7,47 +7,8 @@
 # "abba" and "dog cat cat dog" -> True
 #
 # https://leetcode.com/problems/word-pattern
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_word_pattern.py.
 
 
 def follows(pattern, text):
     pass
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert follows("abba", "dog cat cat dog") == True
-
-
-def test_last_word_differs():
-    assert follows("abba", "dog cat cat fish") == False
-
-
-def test_one_letter_for_two_words():
-    assert follows("aaaa", "dog cat cat dog") == False
-
-
-def test_two_letters_for_one_word():
-    assert follows("abba", "dog dog dog dog") == False
-
-
-def test_too_many_words():
-    assert follows("aaa", "aa aa aa aa") == False
-
-
-def test_too_few_words():
-    assert follows("ab", "dog") == False
-
-
-def test_one_word():
-    assert follows("a", "a") == True
-
-
-def test_other_order():
-    assert follows("abba", "dog cat dog cat") == False
-
-
-def test_letters_as_words():
-    assert follows("ab", "b c") == True

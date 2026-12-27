@@ -6,32 +6,9 @@
 # "abccccdd" -> 7, for example "dccaccd"
 #
 # https://leetcode.com/problems/longest-palindrome
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_longest_palindrome.py.
 
 
 from collections import Counter
 def longest(letters):
     return sum(n // 2 * 2 for n in Counter(letters).values()) + len(letters) % 2
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert longest("abccccdd") == 7
-
-
-def test_one_letter():
-    assert longest("a") == 1
-
-
-def test_all_pairs():
-    assert longest("bbcc") == 4
-
-
-def test_capitals_differ():
-    assert longest("Aa") == 1
-
-
-def test_two_odd_groups():
-    assert longest("aaabbb") == 5

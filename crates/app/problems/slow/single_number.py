@@ -7,36 +7,9 @@
 # [4, 1, 2, 1, 2] -> 4
 #
 # https://leetcode.com/problems/single-number
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_single_number.py.
 
 
 def find_single(numbers):
     for n in sorted(numbers):
         if numbers.count(n) == 1: return n
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert find_single([4, 1, 2, 1, 2]) == 4
-
-
-def test_at_the_end():
-    assert find_single([2, 2, 1]) == 1
-
-
-def test_one_number():
-    assert find_single([1]) == 1
-
-
-def test_negative_number():
-    assert find_single([5, -1, 5]) == -1
-
-
-def test_zero():
-    assert find_single([7, 0, 7]) == 0
-
-
-def test_long_list():
-    assert find_single(list(range(30_000)) + [99_999] + list(range(30_000))) == 99_999

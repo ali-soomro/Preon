@@ -7,7 +7,7 @@
 # [2, 1, 5, 6, 2, 3] -> 10, using 5 and 6 up to height 5
 #
 # https://leetcode.com/problems/largest-rectangle-in-histogram
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_largest_rectangle_in_histogram.py.
 
 
 def largest(heights):
@@ -18,38 +18,3 @@ def largest(heights):
             best = max(best, heights[j] * (i - j))
         stack.append(i) if i < len(heights) else None
     return best
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert largest([2, 1, 5, 6, 2, 3]) == 10
-
-
-def test_two_bars():
-    assert largest([2, 4]) == 4
-
-
-def test_low_but_wide():
-    assert largest([1, 1, 1, 1, 3]) == 5
-
-
-def test_one_bar():
-    assert largest([7]) == 7
-
-
-def test_with_a_gap():
-    assert largest([5, 0, 5]) == 5
-
-
-def test_rising():
-    assert largest([1, 2, 3, 4, 5]) == 9
-
-
-def test_long_row():
-    assert largest(list(range(1, 40_001))) == 400_020_000
-
-
-def test_low_in_the_middle():
-    assert largest([2, 1, 2]) == 3

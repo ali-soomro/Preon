@@ -6,39 +6,8 @@
 # "aa" from "aab" -> True, but "aa" from "ab" -> False
 #
 # https://leetcode.com/problems/ransom-note
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_ransom_note.py.
 
 
 def can_write(note, magazine):
     return all(note.count(c) <= magazine.count(c) for c in set(note))
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert can_write("aa", "aab") == True
-
-
-def test_not_enough():
-    assert can_write("aa", "ab") == False
-
-
-def test_missing_letter():
-    assert can_write("a", "b") == False
-
-
-def test_exactly_enough():
-    assert can_write("abc", "cba") == True
-
-
-def test_longer_note():
-    assert can_write("aaa", "a") == False
-
-
-def test_second_letter_is_missing():
-    assert can_write("ab", "a") == False
-
-
-def test_others_in_between():
-    assert can_write("ac", "abc") == True

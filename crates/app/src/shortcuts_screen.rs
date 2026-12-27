@@ -254,7 +254,7 @@ impl Workspace {
         .detach();
     }
 
-    pub(crate) fn render_shortcuts(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub(crate) fn render_shortcuts(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let screen = self.shortcuts.as_ref().filter(|_| self.front == Some(Page::Shortcuts))?;
         let click = |label: &'static str, cx: &mut Context<Self>, act: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>| {
             button(label, false).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
@@ -263,14 +263,13 @@ impl Workspace {
                 cx.notify();
             }))
         };
+        let title = column().pt_6().child(heading("Keyboard Shortcuts"));
         let top = div()
             .flex()
-            .gap_4()
+            .gap_3()
             .items_center()
-            .px_4()
-            .py_3()
-            .child("Search")
-            .child(render_box(&screen.search, screen.recording.is_none(), &cx.entity()).flex_1().min_w_0().overflow_hidden().bg(rgb(look().theme.panel)))
+            .py_4()
+            .child(search_box(&screen.search, "Search by command or keys", screen.recording.is_none(), &cx.entity()))
             .child(click("Edit as text", cx, Box::new(|this, window, cx| this.run(&keymap::Run(Command::KeybindingsFile), window, cx))));
 
         let recorder = screen.recording.as_ref().map(|recording| {
@@ -279,9 +278,9 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .mx_4()
-                .mb_2()
+                .mb_3()
                 .p_3()
+                .rounded(px(6.))
                 .bg(rgb(look().theme.panel))
                 .border_1()
                 .border_color(rgb(look().theme.accent))
@@ -291,18 +290,19 @@ impl Workspace {
                 .child("↩ saves it   Esc cancels   ⌫ starts over   Press two in a row for a shortcut like ⌘K ⌘S")
         });
         let problem = (!screen.problem.is_empty())
-            .then(|| div().px_4().pb_2().text_color(rgb(look().theme.failed)).child(screen.problem.clone()));
+            .then(|| div().pb_2().text_color(rgb(look().theme.failed)).child(screen.problem.clone()));
 
         let cell = |width: f32| div().w(px(width)).flex_none().overflow_hidden().whitespace_nowrap();
-        let heading = div()
+        // The commands need the space most. The buttons then go below the one that's selected.
+        let narrow = window.viewport_size().width < px(860.);
+        let names = div()
             .flex()
             .gap_4()
-            .px_4()
+            .px_3()
             .pb_1()
             .child(div().flex_1().child("Command"))
             .child(cell(150.).child("Shortcut"))
-            .child(cell(70.).child("Set by"))
-            .child(cell(220.));
+            .when(!narrow, |it| it.child(cell(70.).child("Set by")).child(cell(270.)));
         let lines = screen.lines();
         let selected = screen.selected.min(lines.len().saturating_sub(1));
         let empty = lines.is_empty();
@@ -312,12 +312,35 @@ impl Workspace {
             let place = if shortcut.as_ref().is_some_and(|it| it.when.is_some()) { "  in the find box" } else { "" };
             let keys = shortcut.as_ref().map(|it| keymap::pretty(&it.keys));
             let remove = shortcut.clone();
-            div()
+            let actions = cell(270.)
+                .flex()
+                .gap_1()
+                .child(click(if shortcut.is_some() { "Change" } else { "Set" }, cx, Box::new(move |this, _, _| this.record(index, false))))
+                .when(shortcut.is_some(), |it| it.child(click("Add", cx, Box::new(move |this, _, _| this.record(index, true)))))
+                .children(remove.map(|old| {
+                    click("Remove", cx, Box::new(move |this, _, cx| this.change_shortcut(Change::Remove(old.clone()), cx)))
+                }))
+                .child(click("Reset", cx, Box::new(move |this, _, cx| this.change_shortcut(Change::Reset(command), cx))));
+            let line = div()
                 .flex()
                 .gap_4()
                 .items_center()
-                .px_4()
-                .py_1()
+                .h(px(32.))
+                .child(
+                    div().flex_1().min_w_0().flex().gap_4().overflow_hidden().whitespace_nowrap()
+                        .child(div().text_color(rgb(look().theme.text)).child(command.title()))
+                        .child(format!("{}{place}", command.name())),
+                )
+                .child(cell(150.).children(keys.map(|keys| {
+                    div().flex().child(div().px_2().rounded(px(4.)).bg(rgb(look().theme.panel)).text_color(rgb(if custom { look().theme.accent } else { look().theme.text })).child(keys))
+                })));
+            let row = div()
+                .group("shortcut")
+                .flex()
+                .flex_col()
+                .flex_none()
+                .px_3()
+                .rounded(px(6.))
                 .when(index == selected, |row| row.bg(rgb(look().theme.selected)))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                     if let Some(screen) = &mut this.shortcuts {
@@ -327,42 +350,22 @@ impl Workspace {
                         this.record(index, false);
                     }
                     cx.notify();
-                }))
-                .child(
-                    div().flex_1().min_w_0().flex().gap_4().overflow_hidden().whitespace_nowrap()
-                        .child(div().text_color(rgb(look().theme.text)).child(command.title()))
-                        .child(format!("{}{place}", command.name())),
-                )
-                .child(cell(150.).children(keys.map(|keys| {
-                    div().flex().child(div().px_2().bg(rgb(look().theme.panel)).text_color(rgb(if custom { look().theme.accent } else { look().theme.text })).child(keys))
-                })))
-                .child(cell(70.).child(if custom { "You" } else if shortcut.is_some() { "Default" } else { "" }))
-                .child(
-                    cell(220.)
-                        .flex()
-                        .gap_1()
-                        .child(click(if shortcut.is_some() { "Change" } else { "Set" }, cx, Box::new(move |this, _, _| this.record(index, false))))
-                        .when(shortcut.is_some(), |it| it.child(click("Add", cx, Box::new(move |this, _, _| this.record(index, true)))))
-                        .children(remove.map(|old| {
-                            click("Remove", cx, Box::new(move |this, _, cx| this.change_shortcut(Change::Remove(old.clone()), cx)))
-                        }))
-                        .child(click("Reset", cx, Box::new(move |this, _, cx| this.change_shortcut(Change::Reset(command), cx)))),
-                )
+                }));
+            if narrow {
+                row.child(line).when(index == selected, |row| row.child(actions.pb_2()))
+            } else {
+                let actions = actions.when(index != selected, |it| it.invisible().group_hover("shortcut", |it| it.visible()));
+                row.child(line.child(cell(70.).child(if custom { "You" } else if shortcut.is_some() { "Default" } else { "" })).child(actions))
+            }
         });
         let rows: Vec<_> = rows.collect();
-        let list = div().id("shortcuts").flex_1().min_h_0().overflow_y_scroll().track_scroll(&screen.scroll).children(rows);
+        let list = div().id("shortcuts").flex_1().min_h_0().overflow_y_scroll().track_scroll(&screen.scroll).children(rows.into_iter().map(|row| column().child(row)));
         Some(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(top)
-                .children(recorder)
-                .children(problem)
-                .child(heading)
+            page()
+                .child(title)
+                .child(column().child(top).children(recorder).children(problem).child(names))
                 .child(list)
-                .when(empty, |it| it.child(div().px_4().py_4().child("No commands match"))),
+                .when(empty, |it| it.child(column().flex_1().px_3().py_4().child("No commands match"))),
         )
     }
 }

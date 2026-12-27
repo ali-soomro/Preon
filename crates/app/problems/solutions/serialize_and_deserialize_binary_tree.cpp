@@ -1,0 +1,45 @@
+// Serialize and Deserialize Binary Tree
+//
+// Turn a tree into text, and turn that text back into the same tree. How the text
+// looks is up to you. An empty tree is nullptr. The values are whole numbers. Some
+// numbers are nearly as big as their type allows, so mind overflow along the way. The
+// result always fits.
+//
+// https://leetcode.com/problems/serialize-and-deserialize-binary-tree
+// Press Cmd+B to run the tests, which are in tests/test_serialize_and_deserialize_binary_tree.cpp.
+
+#include <algorithm>
+#include <climits>
+#include <queue>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+using namespace std;
+
+struct TreeNode {
+    int val;
+    TreeNode *left, *right;
+    TreeNode(int val = 0, TreeNode* left = nullptr, TreeNode* right = nullptr) : val(val), left(left), right(right) {}
+};
+
+string serialize(TreeNode* root) {
+    if (!root) return "#,";
+    return to_string(root->val) + "," + serialize(root->left) + serialize(root->right);
+}
+
+TreeNode* build(const string& text, size_t& at) {
+    size_t comma = text.find(',', at);
+    string item = text.substr(at, comma - at);
+    at = comma + 1;
+    if (item == "#") return nullptr;
+    TreeNode* node = new TreeNode(stoi(item));
+    node->left = build(text, at);
+    node->right = build(text, at);
+    return node;
+}
+
+TreeNode* deserialize(string text) {
+    size_t at = 0;
+    return build(text, at);
+}

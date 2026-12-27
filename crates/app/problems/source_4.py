@@ -470,21 +470,25 @@ return 2 ** left - 1 if left == right else 1 + count_nodes(root.left) + count_no
 P("average-of-levels-in-binary-tree", "averages(root)", """
 Return the average value of each level of the tree, from top to bottom.
 """, """
-example: averages(tree(3, 9, 20, None, None, 15, 7)) == [3, 14.5, 11]
-lower_level_on_the_left: averages(tree(3, 9, 20, 15, 7)) == [3, 14.5, 11]
-one_node: averages(tree(5)) == [5]
-negative_numbers: averages(tree(0, -1, -2)) == [0, -1.5]
-one_per_level: averages(tree(1, 2, None, 3)) == [1, 2, 3]
-three_on_a_level: averages(tree(1, 2, 3, 4, 5, None, 9)) == [1, 2.5, 6]
-with_a_zero: averages(tree(1, 0, 4)) == [1, 2]
-four_on_a_level: averages(tree(0, 1, 2, 3, 3, 3, 4)) == [0, 1.5, 3.25]
+example: rounded(averages(tree(3, 9, 20, None, None, 15, 7))) == [3, 14.5, 11]
+lower_level_on_the_left: rounded(averages(tree(3, 9, 20, 15, 7))) == [3, 14.5, 11]
+one_node: rounded(averages(tree(5))) == [5]
+negative_numbers: rounded(averages(tree(0, -1, -2))) == [0, -1.5]
+one_per_level: rounded(averages(tree(1, 2, None, 3))) == [1, 2, 3]
+three_on_a_level: rounded(averages(tree(1, 2, 3, 4, 5, None, 9))) == [1, 2.5, 6]
+with_a_zero: rounded(averages(tree(1, 0, 4))) == [1, 2]
+four_on_a_level: rounded(averages(tree(0, 1, 2, 3, 3, 3, 4))) == [0, 1.5, 3.25]
 """, """
 answer, now = [], [root]
 while now:
     answer.append(sum(n.val for n in now) / len(now))
     now = [c for n in now for c in (n.left, n.right) if c]
 return answer
-""", uses="tree", wrong=["answer, now = [], [root]\nwhile now:\n    answer.append(sum(n.val for n in now) // len(now))\n    now = [c for n in now for c in (n.left, n.right) if c]\nreturn answer"])
+""", uses="tree", helpers="""
+def rounded(answer):
+    # Tiny differences from rounding are fine.
+    return [round(number, 5) for number in answer]
+""", wrong=["answer, now = [], [root]\nwhile now:\n    answer.append(sum(n.val for n in now) // len(now))\n    now = [c for n in now for c in (n.left, n.right) if c]\nreturn answer"])
 
 P("binary-tree-zigzag-level-order-traversal", "zigzag_levels(root)", """
 Return the values of each level as a list, from top to bottom. The first level goes from left to right, the next from right to left, and so on, switching every time. An empty tree gives an empty list.
@@ -606,7 +610,7 @@ for c in order:
 return order if len(order) == count else []
 """, helpers="""
 def check(count, needs):
-    order = course_order(count, needs)
+    order = course_order(count, [list(pair) for pair in needs])
     assert sorted(order) == list(range(count)), f"{order} doesn't have every course once"
     for a, b in needs:
         assert order.index(b) < order.index(a), f"{b} has to come before {a} in {order}"

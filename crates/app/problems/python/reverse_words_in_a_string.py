@@ -6,39 +6,8 @@
 # "the sky is blue" -> "blue is sky the"
 #
 # https://leetcode.com/problems/reverse-words-in-a-string
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_reverse_words_in_a_string.py.
 
 
 def reverse_words(text):
     pass
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert reverse_words("the sky is blue") == "blue is sky the"
-
-
-def test_spaces_around():
-    assert reverse_words("  hello world  ") == "world hello"
-
-
-def test_spaces_between():
-    assert reverse_words("a good   example") == "example good a"
-
-
-def test_one_word():
-    assert reverse_words("word") == "word"
-
-
-def test_one_word_with_spaces():
-    assert reverse_words("  word ") == "word"
-
-
-def test_capitals_and_digits():
-    assert reverse_words("Room 42 B") == "B 42 Room"
-
-
-def test_many_spaces():
-    assert reverse_words("a" + " " * 9 + "b") == "b a"

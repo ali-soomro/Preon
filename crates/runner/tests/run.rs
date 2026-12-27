@@ -11,12 +11,14 @@ fn write(name: &str, text: &str) -> PathBuf {
 
 fn tools() -> Tools {
     let find = |name: &str| std::env::split_paths("/opt/homebrew/bin:/usr/bin").map(|f| f.join(name)).find(|p| p.is_file());
-    Tools { python: find("python3"), c: find("clang"), cpp: find("clang++"), search_path: std::env::var_os("PATH").unwrap(), limit: Duration::from_secs(3) }
+    Tools { python: find("python3"), c: find("clang"), cpp: find("clang++"), search_path: std::env::var_os("PATH").unwrap(), limit: Duration::from_secs(3), both: false }
 }
 
-fn run(file: &Path) -> (Vec<TestResult>, String) {
+fn run(file: &Path) -> (Vec<TestResult>, String) { run_with(file, false) }
+
+fn run_with(file: &Path, both: bool) -> (Vec<TestResult>, String) {
     let (send, events) = channel();
-    let _run = Run::start(file.to_path_buf(), |_| tools(), move |event| { let _ = send.send(event); });
+    let _run = Run::start(file.to_path_buf(), move |_| Tools { both, ..tools() }, move |event| { let _ = send.send(event); });
     let mut results = vec![];
     loop {
         match events.recv_timeout(Duration::from_secs(60)).expect("the run never finished") {
@@ -264,6 +266,9 @@ class TestAsync:
     assert_eq!(failed.len(), 2, "{results:#?}");
     assert!(failed.contains(&"Case.test_parts") && failed.iter().any(|name| name.contains("setUpClass")));
     assert_eq!(get(&results, "Case.test_a").output, "a");
+    let setup = results.iter().find(|result| result.name.contains("setUpClass")).unwrap();
+    assert_eq!(setup.code, "", "not the code of the test before it");
+    assert!(get(&results, "Case.test_parts").code.starts_with("for i in range(3):"));
     assert_eq!(results.len(), 6);
 }
 
@@ -321,4 +326,149 @@ void test_null() { int x = 1; int* p = &x; assert(p == NULL); }
         ("test_null", Status::Failed), ("test_bool", Status::Skipped)], "{results:#?}");
     assert_eq!(results[0].sides, Some(("\"ab\"".into(), "\"cd\"".into())), "values must still exist when they're shown");
     assert_eq!(results[3].sides.as_ref().unwrap().1, "nullptr");
+}
+
+/// Tests in a folder of their own, for a file next to that folder.
+#[test]
+fn tests_apart_from_the_answer() {
+    let main = write("sums.py", "def add(a, b):\n    return [a][b]\n");
+    let tests = main.parent().unwrap().join("tests");
+    fs::create_dir_all(&tests).unwrap();
+    let file = tests.join("test_sums.py");
+    fs::write(&file, "from sums import add\n\n\ndef test_good():\n    assert add(4, 0) == 4\n\n\ndef test_bad():\n    x = 3\n    assert add(x, 0) == 5\n    assert True\n\n\ndef test_crash():\n    assert add(1, 2) == 3\n").unwrap();
+    assert_eq!(test_file(&main), file);
+    let (results, note) = run(&main);
+    assert_eq!((note.as_str(), results.len()), ("", 3), "{results:#?}");
+    assert_eq!((get(&results, "test_good").status, get(&results, "test_good").code.as_str()), (Status::Passed, ""));
+    let bad = get(&results, "test_bad");
+    assert_eq!((bad.code.as_str(), &bad.place), ("x = 3\nassert add(x, 0) == 5", &Some((file.clone(), 10))));
+    let crash = get(&results, "test_crash");
+    assert_eq!((crash.code.as_str(), &crash.place), ("assert add(1, 2) == 3", &Some((main.clone(), 2))), "the line that crashed is in the answer");
+    // Tests that are left in the answer can run too.
+    fs::write(&main, "def add(a, b):\n    return a + b\ndef test_mine():\n    assert add(1, 1) == 3\n").unwrap();
+    assert_eq!(run(&file).0.len(), 3);
+    let (results, note) = run_with(&file, true);
+    let mine = get(&results, "test_mine");
+    assert_eq!((note.as_str(), results.len(), mine.sides.clone(), mine.place.clone()), ("", 4, Some(("2".into(), "3".into())), Some((main.clone(), 4))), "{results:#?}");
+    assert_eq!(mine.code, "assert add(1, 1) == 3");
+    // They find files that are next to the answer.
+    fs::write(main.with_file_name("cases.txt"), "3").unwrap();
+    fs::write(&main, "def add(a, b):\n    return a + b\ndef test_file():\n    assert add(1, 2) == int(open('cases.txt').read())\n").unwrap();
+    assert_eq!(get(&run_with(&file, true).0, "test_file").status, Status::Passed);
+    // Also if both have a test with the same name.
+    fs::write(&main, "def add(a, b):\n    return a + b\n# def test_good():\n#     pass\ndef test_good():\n    assert add(2, 2) == 5\n").unwrap();
+    let (results, _) = run_with(&file, true);
+    let codes: Vec<_> = results.iter().filter(|result| result.name == "test_good").map(|result| (result.status, result.code.as_str())).collect();
+    assert_eq!(codes, [(Status::Passed, ""), (Status::Failed, "assert add(2, 2) == 5")]);
+    // A mistake in the answer keeps the tests from loading.
+    fs::write(&main, "def add(a, b)\n    return a\n").unwrap();
+    let (results, _) = run(&file);
+    assert_eq!(results[0].place, Some((main, 1)), "{results:#?}");
+
+    let main = write("sums.cpp", "#include <vector>\nint add(int a, int b) {\n    std::vector<int> v = {a};\n    return v.data()[b];\n}\nint nothing(int a) {\n    if (a > 5) return a;\n}\n");
+    let tests = main.parent().unwrap().join("tests");
+    fs::create_dir_all(&tests).unwrap();
+    let file = tests.join("test_sums.cpp");
+    fs::write(&file, "#include \"../sums.cpp\"\n#include <cassert>\n\nvoid test_good() {\n    assert(add(4, 0) == 4);\n}\n\nvoid test_bad() {\n    assert(add(3, 0) == 5);\n}\n\nvoid test_crash() {\n    assert(add(1, 1) == 3);\n}\n\nvoid test_unfinished() {\n    assert(nothing(1) == 1);\n}\n").unwrap();
+    let (results, _) = run(&main);
+    assert_eq!(get(&results, "test_good").status, Status::Passed, "{results:#?}");
+    let bad = get(&results, "test_bad");
+    assert_eq!((bad.code.as_str(), &bad.place), ("assert(add(3, 0) == 5);", &Some((file.clone(), 9))));
+    assert_eq!(get(&results, "test_crash").place, Some((main.clone(), 4)), "{results:#?}");
+    let unfinished = get(&results, "test_unfinished");
+    assert!(unfinished.message.contains("without returning anything") && unfinished.place.as_ref().is_some_and(|(file, _)| *file == main), "{unfinished:?}");
+    fs::write(&main, "#include <cassert>\nint add(int a, int b) { return a + b; }\nint nothing(int a) { return a; }\nvoid test_mine() {\n    assert(add(1, 1) == 3);\n}\n").unwrap();
+    assert_eq!(run(&file).0.len(), 4);
+    let (results, _) = run_with(&file, true);
+    assert_eq!((results.len(), get(&results, "test_mine").place.clone(), get(&results, "test_mine").code.as_str()), (5, Some((main.clone(), 5)), "assert(add(1, 1) == 3);"), "{results:#?}");
+    fs::write(&main, "int add(int a, int b) { return c; }\n").unwrap();
+    assert_eq!(run(&file).0[0].place, Some((main, 1)));
+}
+
+#[test]
+fn shows_what_led_to_a_failure() {
+    let main = write("solve.py", "def solve(x):\n    return 1 // x\n");
+    let tests = main.parent().unwrap().join("tests");
+    fs::create_dir_all(&tests).unwrap();
+    let file = tests.join("test_solve.py");
+    let later = "    assert solve(1) == 1\n".repeat(30);
+    fs::write(&file, format!("import unittest\nfrom solve import solve\ndef test_long():\n    solve(0)\n{later}\n@unittest.skipIf(\n    False,\n    \"no\")\ndef test_header(\n    x=1,\n    y=2,\n):\n    # why\n    x += 1\n    assert solve(x) == y\ndef test_short(): assert solve(1) == 2\n")).unwrap();
+    let (results, _) = run(&file);
+    let long = get(&results, "test_long");
+    assert_eq!((long.code.as_str(), long.place.clone()), ("solve(0)", Some((main, 2))), "{long:?}");
+    assert_eq!(get(&results, "test_header").code, "x += 1\nassert solve(x) == y");
+    assert_eq!(get(&results, "test_short").code, "def test_short(): assert solve(1) == 2");
+
+    let main = write("solve.cpp", "int solve(int x) {\n    int* p = new int[1]{1};\n    int found = p[x];\n    delete[] p;\n    return found;\n}\n");
+    let tests = main.parent().unwrap().join("tests");
+    fs::create_dir_all(&tests).unwrap();
+    let file = tests.join("test_solve.cpp");
+    fs::write(&file, format!("#include \"../solve.cpp\"\n#include <cassert>\nvoid test_long() {{\n    solve(3);\n{}}}\n", "    assert(solve(0) == 1);\n".repeat(30))).unwrap();
+    let (results, _) = run(&file);
+    assert_eq!((results[0].code.as_str(), results[0].place.clone()), ("solve(3);", Some((main.clone(), 3))), "{results:?}");
+    // Also if your code prints something that looks like a list of calls.
+    fs::write(&main, "#include <cstdio>\n#include <vector>\nint solve(int x) {\n    fputs(\"# visiting\\n#0 0x12 (/run:arm64+0x1)\\n\\n\", stderr);\n    std::vector<int> v = {1};\n    return v.data()[x];\n}\n").unwrap();
+    let (results, _) = run(&file);
+    assert_eq!((results[0].code.as_str(), results[0].place.clone()), ("solve(3);", Some((main.clone(), 6))), "{results:?}");
+    assert!(results[0].output.starts_with("# visiting"), "{results:?}");
+    fs::write(&main, "int solve(int x) {\n    int* p = new int[1]{1};\n    int found = p[x];\n    delete[] p;\n    return found;\n}\n").unwrap();
+    // Through helpers in the file with the tests, for both kinds of crash.
+    for (helper, code) in [("solve(x)", "help(3);"), ("*(new int[1]{1} + 1 + x / 9)", "help(3);")] {
+        let fine = "    help(0);\n".replace("0", if helper.starts_with('s') { "0" } else { "-9" }).repeat(20);
+        fs::write(&file, format!("#include \"../solve.cpp\"\nint help(int x) {{\n    volatile int found = {helper};\n    return found;\n}}\nvoid test_long() {{\n{fine}    help(3);\n{fine}}}\n")).unwrap();
+        let (results, _) = run(&file);
+        let shown = &results[0].code;
+        assert!(shown.starts_with('…') && shown.ends_with(code), "{results:?}");
+    }
+}
+
+#[test]
+fn editing_during_a_run_doesnt_change_what_is_shown() {
+    for (name, before, after, code) in [
+        ("edited.py", "import time\ndef test_slow(): time.sleep(1)\ndef test_bad():\n    assert 1 == 2\n", "\n\n\n", "assert 1 == 2"),
+        ("edited.cpp", "#include <cassert>\n#include <unistd.h>\nvoid test_slow() { sleep(1); }\nvoid test_bad() {\n    assert(1 == 2);\n}\n", "// x\n// y\n// z\n", "assert(1 == 2);"),
+    ] {
+        let file = write(name, before);
+        let (send, events) = channel();
+        let _run = Run::start(file.clone(), |_| tools(), move |event| { let _ = send.send(event); });
+        let mut shown = None;
+        loop {
+            match events.recv_timeout(Duration::from_secs(60)).expect("the run never finished") {
+                Event::Progress(what) if what == "test_slow" => fs::write(&file, after.to_string() + before).unwrap(),
+                Event::Result(result) if result.name == "test_bad" => shown = Some(result.code),
+                Event::Finished(_) => break,
+                _ => {}
+            }
+        }
+        assert_eq!(shown.as_deref(), Some(code), "{name}");
+    }
+}
+
+#[test]
+fn shows_all_of_a_long_assertion() {
+    let (results, _) = run(&write("long.py", "def test_a():\n    x = 1\n    assert (\n        x + 1\n        == 3\n    )\n    y = 2\ndef test_b():\n    assert sorted(\n        [2, 1],\n    ) == [1]\n    y = 2\ndef test_c():\n    for i in range(3):\n        assert i < 2, (\n            'too big'\n        )\n    y = 2\n"));
+    let code = |name| get(&results, name).code.as_str();
+    assert_eq!(code("test_a"), "x = 1\nassert (\n    x + 1\n    == 3\n)");
+    assert_eq!(code("test_b"), "assert sorted(\n    [2, 1],\n) == [1]");
+    assert_eq!(code("test_c"), "for i in range(3):\n    assert i < 2, (\n        'too big'\n    )");
+    let (results, _) = run(&write("long.cpp", "#include <cassert>\nvoid test_a() {\n    int x = 1;\n    assert(\n        x + 1\n        == 3\n    ); // why; {\n    x = 2;\n}\n"));
+    assert_eq!(results[0].code, "int x = 1;\nassert(\n    x + 1\n    == 3\n); // why; {");
+}
+
+#[test]
+fn deep_recursion_is_fine_in_cpp_but_not_endless_recursion() {
+    let (results, _) = run(&write("deep.cpp", "#include <cassert>\nint deep(int n) { volatile char room[100]; room[0] = 1; return n == 0 ? 0 : room[0] + deep(n - 1); }\nint endless(int n) { volatile char room[100]; room[0] = 1; return room[0] + endless(n + 1); }\nvoid test_deep() { assert(deep(300'000) == 300'000); }\nvoid test_endless() { endless(0); }\n"));
+    assert_eq!(results[0].status, Status::Passed, "{results:?}");
+    assert!(results[1].message.contains("stack space") && results[1].millis < 3000., "{results:?}");
+}
+
+#[test]
+fn crashes_are_found_in_files_with_any_name() {
+    let main = write("解法.cpp", "int solve(int x) {\n    int* p = new int[1]{1};\n    return p[x];\n}\n");
+    let tests = main.parent().unwrap().join("tests");
+    fs::create_dir_all(&tests).unwrap();
+    let file = tests.join("test_解法.cpp");
+    fs::write(&file, "#include \"../解法.cpp\"\n#include <vector>\nvoid test_answer() {\n    solve(3);\n}\nvoid test_itself() {\n    std::vector<int> v = {1};\n    volatile int x = v.data()[1];\n}\n").unwrap();
+    let (results, _) = run(&file);
+    assert_eq!((results[0].place.clone(), results[1].place.clone()), (Some((main, 3)), Some((file, 8))), "{results:?}");
 }

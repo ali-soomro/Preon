@@ -8,7 +8,7 @@
 # "  -042abc" -> -42
 #
 # https://leetcode.com/problems/string-to-integer-atoi
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_string_to_integer_atoi.py.
 
 
 def to_integer(text):
@@ -19,76 +19,3 @@ def to_integer(text):
     n = 0
     while i < len(text) and "0" <= text[i] <= "9": n = n * 10 + ord(text[i]) - 48; i += 1
     return max(-2147483648, min(2147483647, s * n))
-
-
-# ---- Tests ----
-
-
-def plain(answer):
-    # Lists and tuples are equally fine.
-    return [plain(item) for item in answer] if isinstance(answer, (list, tuple)) else answer
-
-
-def test_example():
-    assert to_integer("   -042") == -42
-
-
-def test_plain():
-    assert to_integer("42") == 42
-
-
-def test_text_after_it():
-    assert to_integer("1337c0d3") == 1337
-
-
-def test_text_before_it():
-    assert to_integer("words and 987") == 0
-
-
-def test_two_signs():
-    assert to_integer("+-12") == 0
-
-
-def test_too_big():
-    assert to_integer("99999999999") == 2147483647
-
-
-def test_too_small():
-    assert to_integer("-91283472332") == -2147483648
-
-
-def test_empty():
-    assert to_integer("") == 0
-
-
-def test_plus():
-    assert to_integer("+7") == 7
-
-
-def test_sign_then_space():
-    assert to_integer("- 5") == 0
-
-
-def test_only_spaces():
-    assert to_integer("   ") == 0
-
-
-def test_only_a_sign():
-    assert to_integer("-") == 0
-
-
-def test_minus_and_then_plus():
-    assert to_integer("-+12") == 0
-
-
-def test_zero_and_then_something():
-    assert to_integer("0-1") == 0
-    assert to_integer("0 5") == 0
-
-
-def test_just_too_big():
-    assert to_integer("2147483648") == 2147483647
-
-
-def test_many_zeros_first():
-    assert to_integer("00000000012") == 12

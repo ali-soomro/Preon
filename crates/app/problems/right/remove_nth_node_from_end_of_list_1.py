@@ -6,7 +6,7 @@
 # 1 -> 2 -> 3 -> 4 -> 5 and 2 gives 1 -> 2 -> 3 -> 5
 #
 # https://leetcode.com/problems/remove-nth-node-from-end-of-list
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_remove_nth_node_from_end_of_list.py.
 
 
 class ListNode:
@@ -21,46 +21,3 @@ def remove_from_end(h,n):
     if not f: return h.next
     while f.next: f=f.next; s=s.next
     s.next=s.next.next; return h
-
-
-# ---- Tests ----
-
-
-def linked(*items):
-    """linked(1, 2) makes 1 -> 2."""
-    head = None
-    for item in reversed(items):
-        head = ListNode(item, head)
-    return head
-
-
-def values(node):
-    """The values of a linked list, as an ordinary list."""
-    found = []
-    while node:
-        found.append(node.val)
-        assert len(found) <= 100_000, "the list goes round in a loop"
-        node = node.next
-    return found
-
-
-def test_example():
-    assert values(remove_from_end(linked(1, 2, 3, 4, 5), 2)) == [1, 2, 3, 5]
-
-
-def test_the_first():
-    assert values(remove_from_end(linked(1, 2), 2)) == [2]
-
-
-def test_the_last():
-    assert values(remove_from_end(linked(1, 2), 1)) == [1]
-
-
-def test_the_middle():
-    assert values(remove_from_end(linked(1, 2, 3), 2)) == [1, 3]
-
-
-def test_until_nothing_is_left():
-    head = remove_from_end(linked(1, 2), 1)
-    assert values(head) == [1]
-    assert remove_from_end(head, 1) is None

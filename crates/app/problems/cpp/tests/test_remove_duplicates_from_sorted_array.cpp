@@ -1,0 +1,183 @@
+// Tests for remove_duplicates_from_sorted_array.cpp. Press Cmd+B in either file to run them.
+// You can add your own at the end. They're kept when these change.
+
+#include "../remove_duplicates_from_sorted_array.cpp"
+#include <cassert>
+
+namespace test {
+
+// range(2, 5) is {2, 3, 4}.
+vector<int> range(int start, int end, int step = 1) {
+    vector<int> items;
+    for (int i = start; step > 0 ? i < end : i > end; i += step) items.push_back(i);
+    return items;
+}
+
+// repeated({1, 2}, 3) is {1, 2, 1, 2, 1, 2}.
+template <class T> T repeated(const T& items, int times) {
+    T all;
+    while (times--) all.insert(all.end(), items.begin(), items.end());
+    return all;
+}
+
+template <class T> T sorted(T items) {
+    sort(items.begin(), items.end());
+    return items;
+}
+
+vector<int> after(vector<int> numbers) {
+    int count = remove_duplicates(numbers);
+    assert(count >= 0 && count <= numbers.size() && "that's more than there were");
+    numbers.resize(count);
+    return numbers;
+}
+
+}  // namespace test
+
+void test_example() {
+    assert(test::after({1, 1, 2}) == vector<int>{1, 2});
+}
+
+void test_several() {
+    assert(test::after({0, 0, 1, 1, 1, 2, 2, 3, 3, 4}) == vector<int>{0, 1, 2, 3, 4});
+}
+
+void test_nothing_twice() {
+    assert(test::after({1, 2, 3}) == vector<int>{1, 2, 3});
+}
+
+void test_all_equal() {
+    assert(test::after({5, 5, 5, 5}) == vector<int>{5});
+}
+
+void test_one_number() {
+    assert(test::after({9}) == vector<int>{9});
+}
+
+void test_negative_numbers() {
+    assert(test::after({-3, -3, -1, 0, 0}) == vector<int>{-3, -1, 0});
+}
+
+void test_long_list() {
+    assert(test::after(test::sorted(test::repeated(test::range(0, 30'000), 3))) == test::range(0, 30'000));
+}
+
+void test_two_equal() {
+    assert(test::after({1, 1}) == vector<int>{1});
+}
+
+void test_only_the_last_is_there_twice() {
+    assert(test::after({1, 2, 3, 3}) == vector<int>{1, 2, 3});
+}
+
+void test_only_the_first_is_there_twice() {
+    assert(test::after({1, 1, 2, 3}) == vector<int>{1, 2, 3});
+}
+
+void test_zeros_first() {
+    assert(test::after({0, 0, 0, 1}) == vector<int>{0, 1});
+}
+
+void test_far_apart() {
+    assert(test::after({-1000, -1000, 0, 1000, 1000}) == vector<int>{-1000, 0, 1000});
+}
+
+void test_random_1() {
+    assert(test::after({-5, -3}) == vector<int>{-5, -3});
+}
+
+void test_random_2() {
+    assert(test::after({-5, -5, -2, -2, -2, -1, 2, 4}) == vector<int>{-5, -2, -1, 2, 4});
+}
+
+void test_random_3() {
+    assert(test::after({-5, -5, -4, -3, 0, 0, 1, 2, 3, 4, 4}) == vector<int>{-5, -4, -3, 0, 1, 2, 3, 4});
+}
+
+void test_random_4() {
+    assert(test::after({-5, -5, -4, -3, -2, -1, 1, 4}) == vector<int>{-5, -4, -3, -2, -1, 1, 4});
+}
+
+void test_random_5() {
+    assert(test::after({-3, 0, 0, 4}) == vector<int>{-3, 0, 4});
+}
+
+void test_random_6() {
+    assert(test::after({-5, -2, 0}) == vector<int>{-5, -2, 0});
+}
+
+void test_random_7() {
+    assert(test::after({-5, -5, 1, 1, 1, 1, 3, 4, 5, 5, 5}) == vector<int>{-5, 1, 3, 4, 5});
+}
+
+void test_random_8() {
+    assert(test::after({-4, 1, 5}) == vector<int>{-4, 1, 5});
+}
+
+void test_random_9() {
+    assert(test::after({-3, 0, 4}) == vector<int>{-3, 0, 4});
+}
+
+void test_random_10() {
+    assert(test::after({-3, 4}) == vector<int>{-3, 4});
+}
+
+void test_random_11() {
+    assert(test::after({-4, -2, -2, -1, -1, -1, 0, 0, 2, 3, 5}) == vector<int>{-4, -2, -1, 0, 2, 3, 5});
+}
+
+void test_random_12() {
+    assert(test::after({-5, -4, -4, -1, 2, 5, 5}) == vector<int>{-5, -4, -1, 2, 5});
+}
+
+void test_random_13() {
+    assert(test::after({-5, -3, -2, -1, 0}) == vector<int>{-5, -3, -2, -1, 0});
+}
+
+void test_random_14() {
+    assert(test::after({-5, -5, -4, -1, 0, 0}) == vector<int>{-5, -4, -1, 0});
+}
+
+void test_random_15() {
+    assert(test::after({-5, -2, -2, -1, -1, 0, 0, 4}) == vector<int>{-5, -2, -1, 0, 4});
+}
+
+void test_random_16() {
+    assert(test::after({-5, -5, 0, 0}) == vector<int>{-5, 0});
+}
+
+void test_random_17() {
+    assert(test::after({0, 1}) == vector<int>{0, 1});
+}
+
+void test_random_18() {
+    assert(test::after({0, 0, 2, 2, 3, 4, 4, 4, 4, 5, 5}) == vector<int>{0, 2, 3, 4, 5});
+}
+
+void test_random_19() {
+    assert(test::after({-2, -1, -1, -1, 0, 2, 3, 4}) == vector<int>{-2, -1, 0, 2, 3, 4});
+}
+
+void test_random_20() {
+    assert(test::after({-3, -1, 0, 1, 2, 3, 3, 3, 4, 5}) == vector<int>{-3, -1, 0, 1, 2, 3, 4, 5});
+}
+
+void test_random_21() {
+    assert(test::after({-5, -5, -5, -2, -1, -1, -1, 2, 2}) == vector<int>{-5, -2, -1, 2});
+}
+
+void test_random_22() {
+    assert(test::after({-5, -4, -2, 1, 2, 2, 4, 4}) == vector<int>{-5, -4, -2, 1, 2, 4});
+}
+
+void test_random_23() {
+    assert(test::after({-5, -2, -2, -1, 0, 0, 3}) == vector<int>{-5, -2, -1, 0, 3});
+}
+
+void test_random_24() {
+    assert(test::after({-2, -1, 3}) == vector<int>{-2, -1, 3});
+}
+
+void test_random_25() {
+    assert(test::after({-4, -3, -3, -2, -1, 2, 2, 2, 3, 3}) == vector<int>{-4, -3, -2, -1, 2, 3});
+}

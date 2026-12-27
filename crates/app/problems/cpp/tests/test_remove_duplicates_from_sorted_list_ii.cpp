@@ -1,0 +1,175 @@
+// Tests for remove_duplicates_from_sorted_list_ii.cpp. Press Cmd+B in either file to run them.
+// You can add your own at the end. They're kept when these change.
+
+#include "../remove_duplicates_from_sorted_list_ii.cpp"
+#include <cassert>
+
+namespace test {
+
+// linked({1, 2}) makes 1 -> 2.
+ListNode* linked(const vector<int>& items) {
+    ListNode* head = nullptr;
+    for (int i = items.size() - 1; i >= 0; i--) head = new ListNode(items[i], head);
+    return head;
+}
+
+// The values of a linked list.
+vector<int> values(ListNode* node) {
+    vector<int> found;
+    for (; node; node = node->next) {
+        found.push_back(node->val);
+        assert(found.size() <= 100'000 && "the list goes round in a loop");
+    }
+    return found;
+}
+
+}  // namespace test
+
+void test_example() {
+    assert(test::values(drop_repeated(test::linked({1, 2, 3, 3, 4, 4, 5}))) == vector<int>{1, 2, 5});
+}
+
+void test_at_the_start() {
+    assert(test::values(drop_repeated(test::linked({1, 1, 1, 2, 3}))) == vector<int>{2, 3});
+}
+
+void test_at_the_end() {
+    assert(test::values(drop_repeated(test::linked({1, 2, 2}))) == vector<int>{1});
+}
+
+void test_nothing_repeated() {
+    assert(test::values(drop_repeated(test::linked({1, 2, 3}))) == vector<int>{1, 2, 3});
+}
+
+void test_negative_numbers() {
+    assert(test::values(drop_repeated(test::linked({-3, -3, -1, 0, 0, 4}))) == vector<int>{-1, 4});
+}
+
+void test_everything_or_nothing() {
+    assert(test::values(drop_repeated(test::linked({7}))) == vector<int>{7});
+    assert(drop_repeated(test::linked({7, 7, 8, 8})) == nullptr);
+}
+
+void test_starts_with_zero() {
+    assert(test::values(drop_repeated(test::linked({0, 1, 2}))) == vector<int>{0, 1, 2});
+}
+
+void test_two_groups_side_by_side() {
+    assert(test::values(drop_repeated(test::linked({1, 2, 2, 3, 3, 4}))) == vector<int>{1, 4});
+}
+
+void test_three_groups_and_then_one() {
+    assert(test::values(drop_repeated(test::linked({1, 1, 2, 2, 3, 3, 4}))) == vector<int>{4});
+}
+
+void test_only_the_first_is_left() {
+    assert(test::values(drop_repeated(test::linked({1, 2, 2, 3, 3}))) == vector<int>{1});
+}
+
+void test_three_of_a_kind() {
+    assert(test::values(drop_repeated(test::linked({1, 2, 2, 2, 3}))) == vector<int>{1, 3});
+}
+
+void test_zeros_at_the_start() {
+    assert(test::values(drop_repeated(test::linked({0, 0, 1}))) == vector<int>{1});
+}
+
+void test_random_1() {
+    assert(test::values(drop_repeated(test::linked({-3, -3, -3, -2, -2, 1, 2, 3, 4}))) == vector<int>{1, 2, 3, 4});
+}
+
+void test_random_2() {
+    assert(test::values(drop_repeated(test::linked({-3, -3, -3, -2, 3, 5}))) == vector<int>{-2, 3, 5});
+}
+
+void test_random_3() {
+    assert(test::values(drop_repeated(test::linked({1, 1, 4}))) == vector<int>{4});
+}
+
+void test_random_4() {
+    assert(test::values(drop_repeated(test::linked({-2, -1, 0, 2, 4}))) == vector<int>{-2, -1, 0, 2, 4});
+}
+
+void test_random_5() {
+    assert(test::values(drop_repeated(test::linked({-3, -1, 0, 1, 1, 2, 2, 3, 5, 5}))) == vector<int>{-3, -1, 0, 3});
+}
+
+void test_random_6() {
+    assert(test::values(drop_repeated(test::linked({-2, -2, -2, -2, -1, 3, 4}))) == vector<int>{-1, 3, 4});
+}
+
+void test_random_7() {
+    assert(test::values(drop_repeated(test::linked({-3, -2, 1}))) == vector<int>{-3, -2, 1});
+}
+
+void test_random_8() {
+    assert(test::values(drop_repeated(test::linked({-3, -3, -3, -2, -2, 0, 2, 2, 3, 4}))) == vector<int>{0, 3, 4});
+}
+
+void test_random_9() {
+    assert(test::values(drop_repeated(test::linked({1, 2, 2, 5}))) == vector<int>{1, 5});
+}
+
+void test_random_10() {
+    assert(test::values(drop_repeated(test::linked({-2, -2, -1, -1, 1, 2, 3, 4}))) == vector<int>{1, 2, 3, 4});
+}
+
+void test_random_11() {
+    assert(test::values(drop_repeated(test::linked({-1, -1, 0, 0, 1, 4, 4, 4, 5}))) == vector<int>{1, 5});
+}
+
+void test_random_12() {
+    assert(test::values(drop_repeated(test::linked({0, 1, 3, 3, 5}))) == vector<int>{0, 1, 5});
+}
+
+void test_random_13() {
+    assert(test::values(drop_repeated(test::linked({-3, -3, -2, 0, 1, 3}))) == vector<int>{-2, 0, 1, 3});
+}
+
+void test_random_14() {
+    assert(test::values(drop_repeated(test::linked({-2, -1, 0, 2, 5, 5}))) == vector<int>{-2, -1, 0, 2});
+}
+
+void test_random_15() {
+    assert(test::values(drop_repeated(test::linked({-3, -3, -3, -1, 0, 2, 2, 4, 5}))) == vector<int>{-1, 0, 4, 5});
+}
+
+void test_random_16() {
+    assert(test::values(drop_repeated(test::linked({-1, 1, 1, 1, 2, 2, 3, 3, 4}))) == vector<int>{-1, 4});
+}
+
+void test_random_17() {
+    assert(test::values(drop_repeated(test::linked({-3, -2, -1, -1, 1, 3}))) == vector<int>{-3, -2, 1, 3});
+}
+
+void test_random_18() {
+    assert(test::values(drop_repeated(test::linked({-2, 0, 1, 1, 2, 3, 3, 3, 4}))) == vector<int>{-2, 0, 2, 4});
+}
+
+void test_random_19() {
+    assert(test::values(drop_repeated(test::linked({-2, 0, 1, 1, 2, 4, 4, 5, 5}))) == vector<int>{-2, 0, 2});
+}
+
+void test_random_20() {
+    assert(test::values(drop_repeated(test::linked({-2, -1, 0, 0, 1, 1, 2, 5, 5}))) == vector<int>{-2, -1, 2});
+}
+
+void test_random_21() {
+    assert(test::values(drop_repeated(test::linked({-1, 0, 4}))) == vector<int>{-1, 0, 4});
+}
+
+void test_random_22() {
+    assert(test::values(drop_repeated(test::linked({-3, -1, -1, 2, 2, 3, 3, 4, 5}))) == vector<int>{-3, 4, 5});
+}
+
+void test_random_23() {
+    assert(test::values(drop_repeated(test::linked({-2, -2, 5}))) == vector<int>{5});
+}
+
+void test_random_24() {
+    assert(test::values(drop_repeated(test::linked({-3, -1, 1}))) == vector<int>{-3, -1, 1});
+}
+
+void test_random_25() {
+    assert(test::values(drop_repeated(test::linked({-3, 0, 2, 2, 3, 3, 4, 5}))) == vector<int>{-3, 0, 4, 5});
+}

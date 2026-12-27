@@ -8,7 +8,7 @@
 # and fill the end with spaces. Return the lines.
 #
 # https://leetcode.com/problems/text-justification
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_text_justification.py.
 
 
 def justify(words, width):
@@ -21,39 +21,3 @@ def justify(words, width):
             line = []
         line.append(word)
     return lines + [" ".join(line).ljust(width)]
-
-
-# ---- Tests ----
-
-
-def plain(answer):
-    # Lists and tuples are equally fine.
-    return [plain(item) for item in answer] if isinstance(answer, (list, tuple)) else answer
-
-
-def test_example():
-    assert plain(justify(["This", "is", "an", "example", "of", "text", "justification."], 16)) == ["This    is    an", "example  of text", "justification.  "]
-
-
-def test_one_word_on_a_line():
-    assert plain(justify(["What", "must", "be", "acknowledgment", "shall", "be"], 16)) == ["What   must   be", "acknowledgment  ", "shall be        "]
-
-
-def test_one_word():
-    assert plain(justify(["a"], 3)) == ["a  "]
-
-
-def test_fits_exactly():
-    assert plain(justify(["ab", "cd"], 5)) == ["ab cd"]
-
-
-def test_extra_space_goes_left():
-    assert plain(justify(["a", "b", "c", "d"], 6)) == ["a  b c", "d     "]
-
-
-def test_each_word_fills_a_line():
-    assert plain(justify(["abc", "def"], 3)) == ["abc", "def"]
-
-
-def test_two_extra_spaces():
-    assert plain(justify(["a", "b", "c", "d", "efghij"], 9)) == ["a  b  c d", "efghij   "]

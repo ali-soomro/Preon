@@ -7,55 +7,8 @@
 # 2 courses with [[1, 0]] -> [0, 1]
 #
 # https://leetcode.com/problems/course-schedule-ii
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_course_schedule_ii.py.
 
 
 def course_order(count, needs):
     pass
-
-
-# ---- Tests ----
-
-
-def check(count, needs):
-    order = course_order(count, needs)
-    assert sorted(order) == list(range(count)), f"{order} doesn't have every course once"
-    for a, b in needs:
-        assert order.index(b) < order.index(a), f"{b} has to come before {a} in {order}"
-
-
-def plain(answer):
-    # Lists and tuples are equally fine.
-    return [plain(item) for item in answer] if isinstance(answer, (list, tuple)) else answer
-
-
-def test_example():
-    check(4, [[1, 0], [2, 0], [3, 1], [3, 2]])
-
-
-def test_two_courses():
-    check(2, [[1, 0]])
-
-
-def test_no_rules():
-    check(3, [])
-
-
-def test_in_a_row_backwards():
-    check(4, [[0, 1], [1, 2], [2, 3]])
-
-
-def test_mixed():
-    check(4, [[0, 3], [3, 1], [3, 2], [1, 2]])
-
-
-def test_in_a_circle():
-    assert plain(course_order(2, [[1, 0], [0, 1]])) == []
-
-
-def test_partly_in_a_circle():
-    assert plain(course_order(3, [[0, 1], [1, 0]])) == []
-
-
-def test_a_circle_of_three():
-    assert plain(course_order(3, [[0, 1], [1, 2], [2, 0]])) == []

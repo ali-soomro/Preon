@@ -4,7 +4,7 @@
 # right belongs to the same island. Return the number of islands.
 #
 # https://leetcode.com/problems/number-of-islands
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_number_of_islands.py.
 
 
 # The grid is a list of lists, such as [["1", "0"], ["0", "1"]].
@@ -21,38 +21,3 @@ def count_islands(grid):
             if grid[r][c] == "1":
                 n += 1; sink(r, c)
     return n
-
-
-# ---- Tests ----
-
-
-def cells(rows):
-    return [list(row) for row in rows]
-
-
-def test_example():
-    assert count_islands(cells(["11000", "11000", "00100", "00011"])) == 3
-
-
-def test_one_island():
-    assert count_islands(cells(["11110", "11010", "11000", "00000"])) == 1
-
-
-def test_only_water():
-    assert count_islands(cells(["000", "000"])) == 0
-
-
-def test_corners_dont_connect():
-    assert count_islands(cells(["101", "010", "101"])) == 5
-
-
-def test_ring():
-    assert count_islands(cells(["111", "101", "111"])) == 1
-
-
-def test_joined_from_the_left():
-    assert count_islands(cells(["01", "11"])) == 1
-
-
-def test_joined_from_below():
-    assert count_islands(cells(["101", "111"])) == 1

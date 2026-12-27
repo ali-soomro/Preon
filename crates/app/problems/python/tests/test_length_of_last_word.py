@@ -1,0 +1,156 @@
+# Tests for length_of_last_word.py. Press Cmd+B in either file to run them.
+# You can add your own at the end. They're kept when these change.
+
+from length_of_last_word import last_word_length
+
+
+def test_example():
+    assert last_word_length("Hello World") == 5
+
+
+def test_spaces_at_the_end():
+    assert last_word_length("   fly me   to   the moon  ") == 4
+
+
+def test_several_words():
+    assert last_word_length("luffy is still joyboy") == 6
+
+
+def test_one_letter():
+    assert last_word_length("a") == 1
+
+
+def test_one_letter_and_a_space():
+    assert last_word_length("a ") == 1
+
+
+def test_space_first():
+    assert last_word_length("  word") == 4
+
+
+def test_shorter_than_the_first():
+    assert last_word_length("another day") == 3
+
+
+def test_many_spaces_at_the_end():
+    assert last_word_length("one three     ") == 5
+
+
+def test_space_and_one_letter():
+    assert last_word_length(" a") == 1
+
+
+def test_one_long_word():
+    assert last_word_length("incomprehensibilities") == 21
+
+
+def test_spaces_on_both_sides():
+    assert last_word_length("   word   ") == 4
+
+
+def test_capitals():
+    assert last_word_length("the END") == 3
+
+
+def test_one_letter_words():
+    assert last_word_length("a b c") == 1
+
+
+def test_random_1():
+    assert last_word_length('moon  elephant  morning') == 7
+
+
+def test_random_2():
+    assert last_word_length(' by  river') == 5
+
+
+def test_random_3():
+    assert last_word_length('day sun  elephant') == 8
+
+
+def test_random_4():
+    assert last_word_length('at   ') == 2
+
+
+def test_random_5():
+    assert last_word_length('morning by red   green   ') == 5
+
+
+def test_random_6():
+    assert last_word_length('  day') == 3
+
+
+def test_random_7():
+    assert last_word_length(' green river  blue elephant ') == 8
+
+
+def test_random_8():
+    assert last_word_length(' red ') == 3
+
+
+def test_random_9():
+    assert last_word_length('a by a   ') == 1
+
+
+def test_random_10():
+    assert last_word_length('morning   ') == 7
+
+
+def test_random_11():
+    assert last_word_length(' an  by   sun winter ') == 6
+
+
+def test_random_12():
+    assert last_word_length('  sun') == 3
+
+
+def test_random_13():
+    assert last_word_length('  an  river   morning ') == 7
+
+
+def test_random_14():
+    assert last_word_length('  tree   yellow   green') == 5
+
+
+def test_random_15():
+    assert last_word_length('  winter   sun a   ') == 1
+
+
+def test_random_16():
+    assert last_word_length('  at   an ') == 2
+
+
+def test_random_17():
+    assert last_word_length('up  apple') == 5
+
+
+def test_random_18():
+    assert last_word_length(' apple') == 5
+
+
+def test_random_19():
+    assert last_word_length('  morning   ') == 7
+
+
+def test_random_20():
+    assert last_word_length('  a tree blue') == 4
+
+
+def test_random_21():
+    assert last_word_length(' winter') == 6
+
+
+def test_random_22():
+    assert last_word_length('blue river morning  moon') == 4
+
+
+def test_random_23():
+    assert last_word_length('  at') == 2
+
+
+def test_random_24():
+    assert last_word_length('  yellow   ') == 6
+
+
+def test_random_25():
+    assert last_word_length('  day  elephant  moon   elephant') == 8

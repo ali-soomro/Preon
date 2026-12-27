@@ -6,35 +6,8 @@
 # [-2, 1, -3, 4, -1, 2, 1, -5, 4] -> 6, from 4, -1, 2, 1
 #
 # https://leetcode.com/problems/maximum-subarray
-# Press Cmd+B to run the tests.
+# Press Cmd+B to run the tests, which are in tests/test_maximum_subarray.py.
 
 
 def max_sum(numbers):
     pass
-
-
-# ---- Tests ----
-
-
-def test_example():
-    assert max_sum([-2, 1, -3, 4, -1, 2, 1, -5, 4]) == 6
-
-
-def test_one_number():
-    assert max_sum([1]) == 1
-
-
-def test_all_of_them():
-    assert max_sum([5, 4, -1, 7, 8]) == 23
-
-
-def test_only_negative():
-    assert max_sum([-3, -1, -2]) == -1
-
-
-def test_two_groups():
-    assert max_sum([8, -20, 5, 5]) == 10
-
-
-def test_long_list():
-    assert max_sum([1, -2] * 30_000 + [3, 4]) == 7

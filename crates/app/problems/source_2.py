@@ -780,7 +780,7 @@ none: combinations("") == []
 one_digit: sorted(combinations("2")) == ["a", "b", "c"]
 four_letters: sorted(combinations("9")) == ["w", "x", "y", "z"]
 longer: len(set(combinations("7979"))) == 256
-every_key: sorted("".join(combinations(d)) for d in "2345678") == ["abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv"]
+every_key: sorted("".join(sorted(combinations(d))) for d in "2345678") == ["abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv"]
 each_only_once: sorted(combinations("797")) == sorted(a + b + c for a in "pqrs" for b in "wxyz" for c in "pqrs")
 """, """
 keys = {"2": "abc", "3": "def", "4": "ghi", "5": "jkl", "6": "mno", "7": "pqrs", "8": "tuv", "9": "wxyz"}
