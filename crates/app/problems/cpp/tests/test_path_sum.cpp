@@ -179,3 +179,13 @@ void test_random_24() {
 void test_random_25() {
     assert(has_path(test::tree({0, 8, -2}), 0) == false);
 }
+
+void test_every_call_starts_fresh() {
+    assert(has_path(test::tree({1, 2, 3}), 5) == false);
+    assert(has_path(test::tree({5, 4, 8, 11, null, 13, 4, 7, 2, null, null, null, 1}), 22) == true);
+    assert(has_path(nullptr, 0) == false);
+    assert(has_path(test::tree({-2, null, -3}), -5) == true);
+    assert(has_path(test::tree({1, 2}), 1) == false);
+    assert(has_path(test::tree({1, 2, 3}), 5) == false);
+    assert(has_path(test::tree({5, 4, 8, 11, null, 13, 4, 7, 2, null, null, null, 1}), 22) == true);
+}

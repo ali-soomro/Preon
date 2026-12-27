@@ -167,3 +167,13 @@ void test_random_24() {
 void test_random_25() {
     assert(longest("ecdcdfabeecc") == 6);
 }
+
+void test_every_call_starts_fresh() {
+    assert(longest("") == 0);
+    assert(longest("abcdef") == 6);
+    assert(longest("bbbbb") == 1);
+    assert(longest("eabaebabdece") == 5);
+    assert(longest("abba") == 2);
+    assert(longest("") == 0);
+    assert(longest("abcdef") == 6);
+}

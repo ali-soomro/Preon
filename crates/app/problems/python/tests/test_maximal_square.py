@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert biggest_square(['11011', '11111', '11111', '11111', '11111', '11111', '11111']) == 25
+
+
+def test_every_call_starts_fresh():
+    assert biggest_square(["0"]) == 0
+    assert biggest_square(['1111111', '1111110', '1111111', '1111111', '1111111', '1111111']) == 36
+    assert biggest_square(["01", "10"]) == 1
+    assert biggest_square(['11111', '11111', '11111', '11111', '11111']) == 25
+    assert biggest_square(["10100", "10111", "11111", "10010"]) == 4
+    assert biggest_square(["0"]) == 0
+    assert biggest_square(['1111111', '1111110', '1111111', '1111111', '1111111', '1111111']) == 36

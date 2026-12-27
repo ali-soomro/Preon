@@ -184,3 +184,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::common_value({21, 27, 5, 29, 9, null, null, null, 8, null, null, 16, 20, 15, null, null, null, null, 11}, 16, 8) == 8);
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::common_value({1, 2, 3, 4, null, null, 5, 6, null, null, 7}, 6, 7) == 1);
+    assert(test::common_value({29, 16, 14, 0, 7, 8, 27, 18, null, 9, 15, null, 2}, 29, 2) == 29);
+    assert(test::common_value({1, 2, 3, 4}, 4, 2) == 2);
+    assert(test::common_value({12, 9, 1, 4, 5, null, 10, 28, null, 18, null, null, 3, 13}, 13, 28) == 28);
+    assert(test::common_value({1, null, 2, null, 3, null, 4}, 4, 3) == 3);
+    assert(test::common_value({1, 2, 3, 4, null, null, 5, 6, null, null, 7}, 6, 7) == 1);
+    assert(test::common_value({29, 16, 14, 0, 7, 8, 27, 18, null, 9, 15, null, 2}, 29, 2) == 29);
+}

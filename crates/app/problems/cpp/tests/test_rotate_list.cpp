@@ -173,3 +173,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::values(rotate_list(test::linked({3, -11, 15, 14, -12, 12, -5}), 20)) == vector<int>{-11, 15, 14, -12, 12, -5, 3});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::values(rotate_list(test::linked({1}), 99)) == vector<int>{1});
+    assert(test::values(rotate_list(test::linked({11, 4, 16, -13, 8, 10, -3, -10}), 14)) == vector<int>{16, -13, 8, 10, -3, -10, 11, 4});
+    assert(test::values(rotate_list(test::linked({1, 2}), 2)) == vector<int>{1, 2});
+    assert(test::values(rotate_list(test::linked({-2, -9, -1, 1, -10, 8, 8, 5}), 18)) == vector<int>{8, 5, -2, -9, -1, 1, -10, 8});
+    assert(test::values(rotate_list(test::linked({1, 2}), 2147483647)) == vector<int>{2, 1});
+    assert(test::values(rotate_list(test::linked({1}), 99)) == vector<int>{1});
+    assert(test::values(rotate_list(test::linked({11, 4, 16, -13, 8, 10, -3, -10}), 14)) == vector<int>{16, -13, 8, 10, -3, -10, 11, 4});
+}

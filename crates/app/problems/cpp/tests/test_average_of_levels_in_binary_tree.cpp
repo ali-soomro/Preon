@@ -181,3 +181,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::rounded(averages(test::tree({-2, -1, null, 2, 17, null, null, null, 0, -3, -2, 12, null, null, 3, null, 3}))) == vector<double>{-2.0, -1.0, 9.5, 0.0, -2.5, 7.5, 3.0});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::rounded(averages(test::tree({5}))) == vector<double>{5.0});
+    assert(test::rounded(averages(test::tree({-2, -1, null, 2, 17, null, null, null, 0, -3, -2, 12, null, null, 3, null, 3}))) == vector<double>{-2.0, -1.0, 9.5, 0.0, -2.5, 7.5, 3.0});
+    assert(test::rounded(averages(test::tree({0, -1, -2}))) == vector<double>{0.0, -1.5});
+    assert(test::rounded(averages(test::tree({-4, 12, null, 9, null, null, 7, 5, null, null, -2}))) == vector<double>{-4.0, 12.0, 9.0, 7.0, 5.0, -2.0});
+    assert(test::rounded(averages(test::tree({1, 0, 4}))) == vector<double>{1.0, 2.0});
+    assert(test::rounded(averages(test::tree({5}))) == vector<double>{5.0});
+    assert(test::rounded(averages(test::tree({-2, -1, null, 2, 17, null, null, null, 0, -3, -2, 12, null, null, 3, null, 3}))) == vector<double>{-2.0, -1.0, 9.5, 0.0, -2.5, 7.5, 3.0});
+}

@@ -226,3 +226,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(positions([4], 8)) == [-1, -1]
+
+
+def test_every_call_starts_fresh():
+    assert plain(positions([5, 7, 7, 8, 8, 10], 8)) == [3, 4]
+    assert plain(positions([0, 1, 2, 2, 4, 4, 5, 5, 5, 6, 6, 6], 4)) == [4, 5]
+    assert plain(positions([5, 7, 7, 8, 8, 10], 6)) == [-1, -1]
+    assert plain(positions([0, 1, 1, 1, 2, 3, 4, 4], 4)) == [6, 7]
+    assert plain(positions([1, 2, 3], 2)) == [1, 1]
+    assert plain(positions([5, 7, 7, 8, 8, 10], 8)) == [3, 4]
+    assert plain(positions([0, 1, 2, 2, 4, 4, 5, 5, 5, 6, 6, 6], 4)) == [4, 5]

@@ -154,3 +154,13 @@ def test_random_24():
 
 def test_random_25():
     assert level_order(build([-12, -1, 21], [-12, -1, 21])) == [-12, None, -1, None, 21]
+
+
+def test_every_call_starts_fresh():
+    assert level_order(build([-1], [-1])) == [-1]
+    assert level_order(build([-10, 26, 24, 3, -20, 11, -12, 38, 5], [3, 24, 11, -20, -12, 26, -10, 5, 38])) == [-10, 26, 38, 24, None, 5, None, 3, -20, None, None, None, None, 11, -12]
+    assert level_order(build([1, 2], [2, 1])) == [1, 2]
+    assert level_order(build([34, -19, 37, 35, -20, -15, 13, 25, 1], [37, -15, -20, 13, 35, -19, 25, 34, 1])) == [34, -19, 1, 37, 25, None, None, None, 35, None, None, -20, None, -15, 13]
+    assert level_order(build([-7, 36], [36, -7])) == [-7, 36]
+    assert level_order(build([-1], [-1])) == [-1]
+    assert level_order(build([-10, 26, 24, 3, -20, 11, -12, 38, 5], [3, 24, 11, -20, -12, 26, -10, 5, 38])) == [-10, 26, 38, 24, None, 5, None, 3, -20, None, None, None, None, 11, -12]

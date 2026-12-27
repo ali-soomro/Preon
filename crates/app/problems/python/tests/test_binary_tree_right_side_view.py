@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(right_view(tree(4, -1, 14, None, 11))) == [4, 14, 11]
+
+
+def test_every_call_starts_fresh():
+    assert plain(right_view(None)) == []
+    assert plain(right_view(tree(13, 19, 8, None, None, 5, None, 15, -1, -8, 16, None, None, None, None, None, 19, 18, 20))) == [13, 8, 5, -1, 16, 19, 20]
+    assert plain(right_view(tree(4))) == [4]
+    assert plain(right_view(tree(-7, 0, 18, None, 18, None, 3, -9, None, None, 1, None, None, 20, None, None, -5))) == [-7, 18, 3, 1, 20, -5]
+    assert plain(right_view(tree(1, None, 3))) == [1, 3]
+    assert plain(right_view(None)) == []
+    assert plain(right_view(tree(13, 19, 8, None, None, 5, None, 15, -1, -8, 16, None, None, None, None, None, 19, 18, 20))) == [13, 8, 5, -1, 16, 19, 20]

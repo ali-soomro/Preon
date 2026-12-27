@@ -159,3 +159,13 @@ void test_random_24() {
 void test_random_25() {
     assert(from_roman("DCCXXXIX") == 739);
 }
+
+void test_every_call_starts_fresh() {
+    assert(from_roman("III") == 3);
+    assert(from_roman("MMMCMXCIX") == 3999);
+    assert(from_roman("IV") == 4);
+    assert(from_roman("MMMDCCXVI") == 3716);
+    assert(from_roman("IX") == 9);
+    assert(from_roman("III") == 3);
+    assert(from_roman("MMMCMXCIX") == 3999);
+}

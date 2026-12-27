@@ -183,3 +183,20 @@ void test_random_25() {
     vector<int> digits = {2, 8, 1, 7, 5, 9, 9, 9};
     assert(add_one(digits) == vector<int>{2, 8, 1, 7, 6, 0, 0, 0});
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> digits = {0};
+    assert(add_one(digits) == vector<int>{1});
+    vector<int> digits2 = {9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9};
+    assert(add_one(digits2) == vector<int>{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    vector<int> digits3 = {9};
+    assert(add_one(digits3) == vector<int>{1, 0});
+    vector<int> digits4 = {2, 8, 1, 7, 5, 9, 9, 9};
+    assert(add_one(digits4) == vector<int>{2, 8, 1, 7, 6, 0, 0, 0});
+    vector<int> digits5 = {9, 8};
+    assert(add_one(digits5) == vector<int>{9, 9});
+    vector<int> digits6 = {0};
+    assert(add_one(digits6) == vector<int>{1});
+    vector<int> digits7 = {9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9};
+    assert(add_one(digits7) == vector<int>{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+}

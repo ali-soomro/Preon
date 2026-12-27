@@ -150,3 +150,13 @@ def test_random_24():
 
 def test_random_25():
     assert fewest_changes('TATTAACC', 'TAATCACC', ['TCTTAACC', 'TAATAAGC', 'TAATAACC', 'TAATAACA', 'TAATCACC', 'TAATCACA']) == 2
+
+
+def test_every_call_starts_fresh():
+    assert fewest_changes("AACCGGTT", "AACCGGTA", []) == -1
+    assert fewest_changes("AAAAAAAA", "CCCCCCCC", ["C" * i + "A" * (8 - i) for i in range(1, 9)]) == 8
+    assert fewest_changes("AACCGGTT", "AACCGGTA", ["AACCGGTA"]) == 1
+    assert fewest_changes('TTAGTATA', 'GTCTTTTA', ['CTCGTATA', 'CTCTTTTA', 'GTCTTTTA', 'CTCTTATA', 'CTAGTATA']) == 5
+    assert fewest_changes("AACCGGTT", "AAACGGTA", ["AACCGGTA", "AACCGCTA", "AAACGGTA"]) == 2
+    assert fewest_changes("AACCGGTT", "AACCGGTA", []) == -1
+    assert fewest_changes("AAAAAAAA", "CCCCCCCC", ["C" * i + "A" * (8 - i) for i in range(1, 9)]) == 8

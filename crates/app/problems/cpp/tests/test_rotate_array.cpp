@@ -170,3 +170,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::after({-18, 19, 4}, 4) == vector<int>{4, -18, 19});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::after({1, 2}, 1) == vector<int>{2, 1});
+    assert(test::after({0, 9, 8, -13, 6, 25, 14, 3}, 4) == vector<int>{6, 25, 14, 3, 0, 9, 8, -13});
+    assert(test::after({11, -17}, 1) == vector<int>{-17, 11});
+    assert(test::after({-1, 15, 16, -15, -20, -3, 11, 28}, 7) == vector<int>{15, 16, -15, -20, -3, 11, 28, -1});
+    assert(test::after({18, 13}, 3) == vector<int>{13, 18});
+    assert(test::after({1, 2}, 1) == vector<int>{2, 1});
+    assert(test::after({0, 9, 8, -13, 6, 25, 14, 3}, 4) == vector<int>{6, 25, 14, 3, 0, 9, 8, -13});
+}

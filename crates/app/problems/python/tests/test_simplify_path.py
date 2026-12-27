@@ -170,3 +170,13 @@ def test_random_24():
 
 def test_random_25():
     assert simplify('/.../b') == '/.../b'
+
+
+def test_every_call_starts_fresh():
+    assert simplify("/../") == "/"
+    assert simplify('/./user/a/x.y/home/.../user/') == '/user/a/x.y/home/.../user'
+    assert simplify('/.../..') == '/'
+    assert simplify("/home/user/Documents/../Pictures") == "/home/user/Pictures"
+    assert simplify("/a/./b/../../c/") == "/c"
+    assert simplify("/../") == "/"
+    assert simplify('/./user/a/x.y/home/.../user/') == '/user/a/x.y/home/.../user'

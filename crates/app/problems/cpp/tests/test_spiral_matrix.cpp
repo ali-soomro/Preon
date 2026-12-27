@@ -193,3 +193,20 @@ void test_random_25() {
     vector<vector<int>> grid = {{25, 21, -2}, {27, -5, 30}, {-3, -7, 23}};
     assert(spiral(grid) == vector<int>{25, 21, -2, 30, 23, -7, -3, 27, -5});
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> grid = {{7}};
+    assert(spiral(grid) == vector<int>{7});
+    vector<vector<int>> grid2 = {{-3, 5, 16, 29}, {30, -9, 10, -7}, {-6, 16, 5, -1}, {27, 27, 11, 26}};
+    assert(spiral(grid2) == vector<int>{-3, 5, 16, 29, -7, -1, 26, 11, 27, 27, -6, 30, -9, 10, 5, 16});
+    vector<vector<int>> grid3 = {{28}};
+    assert(spiral(grid3) == vector<int>{28});
+    vector<vector<int>> grid4 = {{23, -7, 16, 20}, {29, -5, -7, 18}, {12, -8, -7, 1}, {24, 26, 8, 26}};
+    assert(spiral(grid4) == vector<int>{23, -7, 16, 20, 18, 1, 26, 8, 26, 24, 12, 29, -5, -7, -7, -8});
+    vector<vector<int>> grid5 = {{20}};
+    assert(spiral(grid5) == vector<int>{20});
+    vector<vector<int>> grid6 = {{7}};
+    assert(spiral(grid6) == vector<int>{7});
+    vector<vector<int>> grid7 = {{-3, 5, 16, 29}, {30, -9, 10, -7}, {-6, 16, 5, -1}, {27, 27, 11, 26}};
+    assert(spiral(grid7) == vector<int>{-3, 5, 16, 29, -7, -1, 26, 11, 27, 27, -6, 30, -9, 10, 5, 16});
+}

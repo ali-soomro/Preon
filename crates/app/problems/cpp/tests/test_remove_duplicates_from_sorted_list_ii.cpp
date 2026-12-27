@@ -173,3 +173,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::values(drop_repeated(test::linked({-3, 0, 2, 2, 3, 3, 4, 5}))) == vector<int>{-3, 0, 4, 5});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::values(drop_repeated(test::linked({1, 2, 2}))) == vector<int>{1});
+    assert(test::values(drop_repeated(test::linked({-2, -1, 0, 2, 4}))) == vector<int>{-2, -1, 0, 2, 4});
+    assert(test::values(drop_repeated(test::linked({1, 1, 2, 2, 3, 3, 4}))) == vector<int>{4});
+    assert(test::values(drop_repeated(test::linked({-3, 0, 2, 2, 3, 3, 4, 5}))) == vector<int>{-3, 0, 4, 5});
+    assert(test::values(drop_repeated(test::linked({-2, -2, 5}))) == vector<int>{5});
+    assert(test::values(drop_repeated(test::linked({1, 2, 2}))) == vector<int>{1});
+    assert(test::values(drop_repeated(test::linked({-2, -1, 0, 2, 4}))) == vector<int>{-2, -1, 0, 2, 4});
+}

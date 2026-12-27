@@ -159,3 +159,13 @@ def test_random_24():
 
 def test_random_25():
     assert common_value([8, 0, 24, None, None, 13, 29], 13, 0) == 8
+
+
+def test_every_call_starts_fresh():
+    assert common_value([0, None, 30, 19, None, 4, 22, 1, 15, None, None, None, None, 10], 1, 0) == 0
+    assert common_value([30, 20, None, 14, None, 13, None, 6, None, 5], 13, 30) == 30
+    assert common_value([4, 3, 17, 2, None, 5, 29, None, None, None, 9, 19, None, 8, 13], 4, 3) == 4
+    assert common_value([25, 15, 26, 7, 16, None, 30, 4, 9, None, 17], 25, 4) == 25
+    assert common_value([6, 3, 14, 1, None, None, 16, None, None, None, 26, 18, 28, None, None, 27], 28, 3) == 6
+    assert common_value([0, None, 30, 19, None, 4, 22, 1, 15, None, None, None, None, 10], 1, 0) == 0
+    assert common_value([30, 20, None, 14, None, 13, None, 6, None, 5], 13, 30) == 30

@@ -159,3 +159,13 @@ void test_random_24() {
 void test_random_25() {
     assert(levels(test::tree({-6, null, -5, 3, -7, 5, null, null, -7, -6, null, null, 2})) == vector<vector<int>>{{-6}, {-5}, {3, -7}, {5, -7}, {-6, 2}});
 }
+
+void test_every_call_starts_fresh() {
+    assert(levels(nullptr) == vector<vector<int>>{});
+    assert(levels(test::tree({-4, 7, null, null, -1, 5, null, -7, 9, -6, null, null, null, null, -3})) == vector<vector<int>>{{-4}, {7}, {-1}, {5}, {-7, 9}, {-6}, {-3}});
+    assert(levels(test::tree({1})) == vector<vector<int>>{{1}});
+    assert(levels(test::tree({-8, 4, -1, 4, null, -6, 9, null, null, null, null, 6, null, null, 8, null, -3})) == vector<vector<int>>{{-8}, {4, -1}, {4, -6, 9}, {6}, {8}, {-3}});
+    assert(levels(test::tree({-1, -2, -3})) == vector<vector<int>>{{-1}, {-2, -3}});
+    assert(levels(nullptr) == vector<vector<int>>{});
+    assert(levels(test::tree({-4, 7, null, null, -1, 5, null, -7, 9, -6, null, null, null, null, -3})) == vector<vector<int>>{{-4}, {7}, {-1}, {5}, {-7, 9}, {-6}, {-3}});
+}

@@ -157,3 +157,13 @@ def test_random_24():
 
 def test_random_25():
     assert sum_numbers(tree(9, None, 0, 0, None, 6, None, None, 3)) == 90063
+
+
+def test_every_call_starts_fresh():
+    assert sum_numbers(tree(0, 1)) == 1
+    assert sum_numbers(tree(1, 2, None, 3, None, 4, None, 5, None, 6, None, 7, None, 8, None, 9)) == 123456789
+    assert sum_numbers(tree(7)) == 7
+    assert sum_numbers(tree(8, None, 8, 5, 2, 3, None, 9, None, None, 8)) == 97367
+    assert sum_numbers(tree(1, 0)) == 10
+    assert sum_numbers(tree(0, 1)) == 1
+    assert sum_numbers(tree(1, 2, None, 3, None, 4, None, 5, None, 6, None, 7, None, 8, None, 9)) == 123456789

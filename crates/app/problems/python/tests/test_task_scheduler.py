@@ -158,3 +158,13 @@ def test_random_24():
 
 def test_random_25():
     assert shortest_time('CAACCCAAB', 3) == 14
+
+
+def test_every_call_starts_fresh():
+    assert shortest_time("A", 5) == 1
+    assert shortest_time("AB" * 3, 100) == 204
+    assert shortest_time("ABCD", 3) == 4
+    assert shortest_time("AAAAAABCDEFG", 2) == 16
+    assert shortest_time('AAB', 3) == 5
+    assert shortest_time("A", 5) == 1
+    assert shortest_time("AB" * 3, 100) == 204

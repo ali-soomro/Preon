@@ -146,3 +146,13 @@ def test_random_24():
 
 def test_random_25():
     assert is_anagram('aacbaac', 'aaaaccd') == False
+
+
+def test_every_call_starts_fresh():
+    assert is_anagram("rat", "car") == False
+    assert is_anagram("anagram", "nagaram") == True
+    assert is_anagram("aacc", "ccac") == False
+    assert is_anagram("x", "x") == True
+    assert is_anagram("ab", "a") == False
+    assert is_anagram("rat", "car") == False
+    assert is_anagram("anagram", "nagaram") == True

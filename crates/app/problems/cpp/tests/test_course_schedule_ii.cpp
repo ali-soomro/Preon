@@ -182,3 +182,15 @@ void test_random_24() {
 void test_random_25() {
     test::check(6, {{2, 4}, {4, 0}, {3, 0}, {0, 1}, {4, 5}, {2, 0}});
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> needs = {{1, 0}, {0, 1}};
+    assert(course_order(2, needs) == vector<int>{});
+    test::check(6, {{2, 4}, {4, 0}, {3, 0}, {0, 1}, {4, 5}, {2, 0}});
+    test::check(3, {});
+    test::check(7, {{1, 0}, {4, 0}, {5, 2}, {5, 6}, {6, 1}, {4, 1}});
+    test::check(1, {});
+    vector<vector<int>> needs2 = {{1, 0}, {0, 1}};
+    assert(course_order(2, needs2) == vector<int>{});
+    test::check(6, {{2, 4}, {4, 0}, {3, 0}, {0, 1}, {4, 5}, {2, 0}});
+}

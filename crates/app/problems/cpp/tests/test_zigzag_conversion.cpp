@@ -159,3 +159,13 @@ void test_random_24() {
 void test_random_25() {
     assert(zigzag("VOJLUOZFMEQZ", 4) == "VZOOFZJUMQLE");
 }
+
+void test_every_call_starts_fresh() {
+    assert(zigzag("A", 2) == "A");
+    assert(zigzag("YZCFHVARREYVCCNE", 2) == "YCHARYCNZFVREVCE");
+    assert(zigzag("AB", 5) == "AB");
+    assert(zigzag("QJFBKKFXPSIZRNP", 3) == "QKPRJBKXSZNFFIP");
+    assert(zigzag("ABC", 1) == "ABC");
+    assert(zigzag("A", 2) == "A");
+    assert(zigzag("YZCFHVARREYVCCNE", 2) == "YCHARYCNZFVREVCE");
+}

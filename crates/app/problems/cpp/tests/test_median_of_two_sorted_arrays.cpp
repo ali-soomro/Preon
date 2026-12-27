@@ -262,3 +262,27 @@ void test_random_25() {
     vector<int> second = {3, 24};
     assert(median(first, second) == 19.0);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> first = {-15, 9, 27};
+    vector<int> second = {-17, -14};
+    assert(median(first, second) == -14.0);
+    vector<int> first2 = {2147483647};
+    vector<int> second2 = {2147483645};
+    assert(median(first2, second2) == 2147483646.0);
+    vector<int> first3 = {-14, -11};
+    vector<int> second3 = {-7};
+    assert(median(first3, second3) == -11.0);
+    vector<int> first4 = {26};
+    vector<int> second4 = {-15, 27};
+    assert(median(first4, second4) == 26.0);
+    vector<int> first5 = {};
+    vector<int> second5 = {-20, -5, 26};
+    assert(median(first5, second5) == -5.0);
+    vector<int> first6 = {-15, 9, 27};
+    vector<int> second6 = {-17, -14};
+    assert(median(first6, second6) == -14.0);
+    vector<int> first7 = {2147483647};
+    vector<int> second7 = {2147483645};
+    assert(median(first7, second7) == 2147483646.0);
+}

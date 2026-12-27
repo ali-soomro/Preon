@@ -128,3 +128,13 @@ void test_random_14() {
 void test_random_15() {
     test::check_copy({{1, 2, 3, 4}, {0}, {0, 5}, {0}, {0, 5}, {2, 4}});
 }
+
+void test_every_call_starts_fresh() {
+    test::check_copy({{}});
+    test::check_copy({{1, 2, 3, 4}, {0}, {0, 5}, {0}, {0, 5}, {2, 4}});
+    test::check_copy({{1}, {0}});
+    test::check_copy({{1, 3, 4}, {0, 2}, {1, 5}, {0, 4}, {0, 3}, {2}});
+    test::check_copy({{1, 2}, {0}, {0}});
+    test::check_copy({{}});
+    test::check_copy({{1, 2, 3, 4}, {0}, {0, 5}, {0}, {0, 5}, {2, 4}});
+}

@@ -138,3 +138,13 @@ def test_random_24():
 
 def test_random_25():
     assert longest('bbAacbbBBBBa') == 11
+
+
+def test_every_call_starts_fresh():
+    assert longest("a") == 1
+    assert longest('aababaaccabbaa') == 14
+    assert longest("ccc") == 3
+    assert longest('babbbbaaaabba') == 13
+    assert longest("bbcc") == 4
+    assert longest("a") == 1
+    assert longest('aababaaccabbaa') == 14

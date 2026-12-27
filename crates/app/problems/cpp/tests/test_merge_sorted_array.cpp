@@ -176,3 +176,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::after({-18, -15, -11, 0, 0, 0, 0, 0}, 3, {-18, -18, -7, 14, 17}, 5) == vector<int>{-18, -18, -18, -15, -11, -7, 14, 17});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::after({0}, 0, {1}, 1) == vector<int>{1});
+    assert(test::after(test::joined(test::range(0, 400, 2), test::repeated(vector<int>{0}, 200)), 200, test::range(1, 400, 2), 200) == test::range(0, 400));
+    assert(test::after({0}, 0, {-12}, 1) == vector<int>{-12});
+    assert(test::after({-18, -6, -5, -2, 14, 0, 0, 0, 0, 0}, 5, {-16, -8, 2, 12, 16}, 5) == vector<int>{-18, -16, -8, -6, -5, -2, 2, 12, 14, 16});
+    assert(test::after({0, 0}, 0, {-13, 19}, 2) == vector<int>{-13, 19});
+    assert(test::after({0}, 0, {1}, 1) == vector<int>{1});
+    assert(test::after(test::joined(test::range(0, 400, 2), test::repeated(vector<int>{0}, 200)), 200, test::range(1, 400, 2), 200) == test::range(0, 400));
+}

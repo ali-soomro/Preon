@@ -196,3 +196,13 @@ void test_random_24() {
 void test_random_25() {
     assert(to_integer("-9446626341495-3") == INT_MIN);
 }
+
+void test_every_call_starts_fresh() {
+    assert(to_integer("-91283472332") == INT_MIN);
+    assert(to_integer("99999999999") == 2147483647);
+    assert(to_integer("   -002147483645-3") == -2147483645);
+    assert(to_integer("002147483645+") == 2147483645);
+    assert(to_integer("   -97652 7") == -97652);
+    assert(to_integer("-91283472332") == INT_MIN);
+    assert(to_integer("99999999999") == 2147483647);
+}

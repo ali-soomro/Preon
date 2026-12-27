@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert sorted(find_all_words('baaaab', ['baa', 'aab'])) == [0]
+
+
+def test_every_call_starts_fresh():
+    assert sorted(find_all_words("wordgoodgoodgoodbestword", ["word", "good", "best", "word"])) == []
+    assert sorted(find_all_words('baaaaaaaaaaac', ['a', 'a', 'a'])) == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    assert sorted(find_all_words("xabcd", ["cd", "ab"])) == [1]
+    assert sorted(find_all_words('cbbbbbabbbbbbbbbc', ['bb', 'bb'])) == [1, 2, 7, 8, 9, 10, 11, 12]
+    assert sorted(find_all_words("cdab", ["ab", "cd"])) == [0]
+    assert sorted(find_all_words("wordgoodgoodgoodbestword", ["word", "good", "best", "word"])) == []
+    assert sorted(find_all_words('baaaaaaaaaaac', ['a', 'a', 'a'])) == [1, 2, 3, 4, 5, 6, 7, 8, 9]

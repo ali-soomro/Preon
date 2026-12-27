@@ -146,3 +146,20 @@ void test_random_20() {
     vector<int> numbers = {7, -3, -7};
     assert(test::sorted(permutations(numbers)) == vector<vector<int>>{{-7, -3, 7}, {-7, 7, -3}, {-3, -7, 7}, {-3, 7, -7}, {7, -7, -3}, {7, -3, -7}});
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {1};
+    assert(test::sorted(permutations(numbers)) == vector<vector<int>>{{1}});
+    vector<int> numbers2 = {7, -3, -7};
+    assert(test::sorted(permutations(numbers2)) == vector<vector<int>>{{-7, -3, 7}, {-7, 7, -3}, {-3, -7, 7}, {-3, 7, -7}, {7, -7, -3}, {7, -3, -7}});
+    vector<int> numbers3 = {0, 1};
+    assert(test::sorted(permutations(numbers3)) == vector<vector<int>>{{0, 1}, {1, 0}});
+    vector<int> numbers4 = {7, 5, -6};
+    assert(test::sorted(permutations(numbers4)) == vector<vector<int>>{{-6, 5, 7}, {-6, 7, 5}, {5, -6, 7}, {5, 7, -6}, {7, -6, 5}, {7, 5, -6}});
+    vector<int> numbers5 = {-1, 1};
+    assert(test::sorted(permutations(numbers5)) == vector<vector<int>>{{-1, 1}, {1, -1}});
+    vector<int> numbers6 = {1};
+    assert(test::sorted(permutations(numbers6)) == vector<vector<int>>{{1}});
+    vector<int> numbers7 = {7, -3, -7};
+    assert(test::sorted(permutations(numbers7)) == vector<vector<int>>{{-7, -3, 7}, {-7, 7, -3}, {-3, -7, 7}, {-3, 7, -7}, {7, -7, -3}, {7, -3, -7}});
+}

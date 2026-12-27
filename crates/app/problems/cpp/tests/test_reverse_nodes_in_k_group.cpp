@@ -174,3 +174,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::values(reverse_groups(test::linked({19, 3, -12, 17}), 3)) == vector<int>{-12, 3, 19, 17});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::values(reverse_groups(test::linked({8}), 1)) == vector<int>{8});
+    assert(test::values(reverse_groups(test::linked({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}), 4)) == vector<int>{4, 3, 2, 1, 8, 7, 6, 5, 12, 11, 10, 9});
+    assert(test::values(reverse_groups(test::linked({9, 2}), 2)) == vector<int>{2, 9});
+    assert(test::values(reverse_groups(test::linked({5, 4, -4, -2, 5, -2, 16, 13, 17, 0}), 2)) == vector<int>{4, 5, -2, -4, -2, 5, 13, 16, 0, 17});
+    assert(test::values(reverse_groups(test::linked({-12, -3}), 1)) == vector<int>{-12, -3});
+    assert(test::values(reverse_groups(test::linked({8}), 1)) == vector<int>{8});
+    assert(test::values(reverse_groups(test::linked({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}), 4)) == vector<int>{4, 3, 2, 1, 8, 7, 6, 5, 12, 11, 10, 9});
+}

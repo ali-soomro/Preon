@@ -183,3 +183,20 @@ void test_random_25() {
     vector<int> coins = {3, 15, 11};
     assert(coin_change(coins, 60) == 4);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> coins = {2};
+    assert(coin_change(coins, 3) == -1);
+    vector<int> coins2 = {1};
+    assert(coin_change(coins2, 25) == 25);
+    vector<int> coins3 = {1};
+    assert(coin_change(coins3, 0) == 0);
+    vector<int> coins4 = {186, 419, 83, 408};
+    assert(coin_change(coins4, 6249) == 20);
+    vector<int> coins5 = {3, 7};
+    assert(coin_change(coins5, 7) == 1);
+    vector<int> coins6 = {2};
+    assert(coin_change(coins6, 3) == -1);
+    vector<int> coins7 = {1};
+    assert(coin_change(coins7, 25) == 25);
+}

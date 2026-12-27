@@ -153,3 +153,13 @@ def test_random_24():
 
 def test_random_25():
     assert values(reverse(linked(-18, 0, -4, 12))) == [12, -4, 0, -18]
+
+
+def test_every_call_starts_fresh():
+    assert values(reverse(linked(7))) == [7]
+    assert values(reverse(linked(*range(500)))) == list(range(499, -1, -1))
+    assert values(reverse(linked(1, 2))) == [2, 1]
+    assert values(reverse(linked(-12, -13, -3, -2, -18, -5, -8, 5, 11))) == [11, 5, -8, -5, -18, -2, -3, -13, -12]
+    assert values(reverse(linked(20, 10))) == [10, 20]
+    assert values(reverse(linked(7))) == [7]
+    assert values(reverse(linked(*range(500)))) == list(range(499, -1, -1))

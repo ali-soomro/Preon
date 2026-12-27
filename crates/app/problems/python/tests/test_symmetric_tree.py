@@ -169,3 +169,13 @@ def test_random_24():
 
 def test_random_25():
     assert is_symmetric(tree(3, 1, 1, 1, 3, 3)) == False
+
+
+def test_every_call_starts_fresh():
+    assert is_symmetric(tree(1, 2, 2, None, 3, None, 3)) == False
+    assert is_symmetric(tree(1, 2, 2, 3, 4, 4, 3)) == True
+    assert is_symmetric(tree(1, 2, 3)) == False
+    assert is_symmetric(tree(1)) == True
+    assert is_symmetric(tree(1, 2)) == False
+    assert is_symmetric(tree(1, 2, 2, None, 3, None, 3)) == False
+    assert is_symmetric(tree(1, 2, 2, 3, 4, 4, 3)) == True

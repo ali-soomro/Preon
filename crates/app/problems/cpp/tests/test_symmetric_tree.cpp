@@ -179,3 +179,13 @@ void test_random_24() {
 void test_random_25() {
     assert(is_symmetric(test::tree({3, 1, 1, 1, 3, 3})) == false);
 }
+
+void test_every_call_starts_fresh() {
+    assert(is_symmetric(test::tree({1, 2, 2, null, 3, null, 3})) == false);
+    assert(is_symmetric(test::tree({1, 2, 2, 3, 4, 4, 3})) == true);
+    assert(is_symmetric(test::tree({1, 2, 3})) == false);
+    assert(is_symmetric(test::tree({1})) == true);
+    assert(is_symmetric(test::tree({1, 2})) == false);
+    assert(is_symmetric(test::tree({1, 2, 2, null, 3, null, 3})) == false);
+    assert(is_symmetric(test::tree({1, 2, 2, 3, 4, 4, 3})) == true);
+}

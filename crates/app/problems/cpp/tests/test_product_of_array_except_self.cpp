@@ -184,3 +184,20 @@ void test_random_25() {
     vector<int> numbers = {3, -4, -1, 6, -6, -3, 3};
     assert(products(numbers) == vector<long long>{1296, -972, -3888, 648, -648, -1296, 1296});
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {5, 7};
+    assert(products(numbers) == vector<long long>{7, 5});
+    vector<int> numbers2 = {3, -4, -1, 6, -6, -3, 3};
+    assert(products(numbers2) == vector<long long>{1296, -972, -3888, 648, -648, -1296, 1296});
+    vector<int> numbers3 = {-1, -4};
+    assert(products(numbers3) == vector<long long>{-4, -1});
+    vector<int> numbers4 = {1, 4, -2, -3, 3, -6, -2};
+    assert(products(numbers4) == vector<long long>{864, 216, -432, -288, 288, -144, -432});
+    vector<int> numbers5 = {1, 2};
+    assert(products(numbers5) == vector<long long>{2, 1});
+    vector<int> numbers6 = {5, 7};
+    assert(products(numbers6) == vector<long long>{7, 5});
+    vector<int> numbers7 = {3, -4, -1, 6, -6, -3, 3};
+    assert(products(numbers7) == vector<long long>{1296, -972, -3888, 648, -648, -1296, 1296});
+}

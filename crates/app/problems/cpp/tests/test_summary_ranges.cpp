@@ -193,3 +193,20 @@ void test_random_25() {
     vector<int> numbers = {-5, 6};
     assert(describe(numbers) == vector<string>{"-5", "6"});
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {};
+    assert(describe(numbers) == vector<string>{});
+    vector<int> numbers2 = {-7, -2, 3, 6, 8, 11, 12, 15};
+    assert(describe(numbers2) == vector<string>{"-7", "-2", "3", "6", "8", "11->12", "15"});
+    vector<int> numbers3 = {5};
+    assert(describe(numbers3) == vector<string>{"5"});
+    vector<int> numbers4 = {-7, -6, -1, 2, 3, 6, 8, 9, 10, 11, 13, 15};
+    assert(describe(numbers4) == vector<string>{"-7->-6", "-1", "2->3", "6", "8->11", "13", "15"});
+    vector<int> numbers5 = {1, 2, 3};
+    assert(describe(numbers5) == vector<string>{"1->3"});
+    vector<int> numbers6 = {};
+    assert(describe(numbers6) == vector<string>{});
+    vector<int> numbers7 = {-7, -2, 3, 6, 8, 11, 12, 15};
+    assert(describe(numbers7) == vector<string>{"-7", "-2", "3", "6", "8", "11->12", "15"});
+}

@@ -214,3 +214,20 @@ void test_random_25() {
     vector<int> numbers = {6, 3, 7, 5, 4, 2};
     assert(nearby_duplicate(numbers, 5) == false);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {1, 2, 3, 1, 2, 3};
+    assert(nearby_duplicate(numbers, 2) == false);
+    vector<int> numbers2 = {1, 2, 3, 1};
+    assert(nearby_duplicate(numbers2, 3) == true);
+    vector<int> numbers3 = {5, 6, 5};
+    assert(nearby_duplicate(numbers3, 1) == false);
+    vector<int> numbers4 = {1, 0, 1, 1};
+    assert(nearby_duplicate(numbers4, 1) == true);
+    vector<int> numbers5 = {1, 1};
+    assert(nearby_duplicate(numbers5, 0) == false);
+    vector<int> numbers6 = {1, 2, 3, 1, 2, 3};
+    assert(nearby_duplicate(numbers6, 2) == false);
+    vector<int> numbers7 = {1, 2, 3, 1};
+    assert(nearby_duplicate(numbers7, 3) == true);
+}

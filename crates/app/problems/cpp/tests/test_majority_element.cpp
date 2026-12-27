@@ -198,3 +198,20 @@ void test_random_25() {
     vector<int> numbers = {10, 10};
     assert(majority(numbers) == 10);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {-9, -9, -9, -8, 5, 0, 19, -9, -9, -9, -6};
+    assert(majority(numbers) == -9);
+    vector<int> numbers2 = {17, 6, 17};
+    assert(majority(numbers2) == 17);
+    vector<int> numbers3 = {0, -6, 17, -6, -6, 2, -6, 13, 5, -6, -6, -7, -6};
+    assert(majority(numbers3) == -6);
+    vector<int> numbers4 = {20, 16, 16, 16, 9, 16, 20, 17, 16, 16};
+    assert(majority(numbers4) == 16);
+    vector<int> numbers5 = {-4, 16, -4, 10, 17, -4, 2, -4, -4};
+    assert(majority(numbers5) == -4);
+    vector<int> numbers6 = {-9, -9, -9, -8, 5, 0, 19, -9, -9, -9, -6};
+    assert(majority(numbers6) == -9);
+    vector<int> numbers7 = {17, 6, 17};
+    assert(majority(numbers7) == 17);
+}

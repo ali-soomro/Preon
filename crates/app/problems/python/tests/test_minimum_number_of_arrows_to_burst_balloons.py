@@ -158,3 +158,13 @@ def test_random_24():
 
 def test_random_25():
     assert fewest_arrows([[0, 3], [18, 19], [20, 23], [-4, -2], [3, 8], [5, 9]]) == 5
+
+
+def test_every_call_starts_fresh():
+    assert fewest_arrows([[1, 2]]) == 1
+    assert fewest_arrows([[6, 7], [10, 11], [-5, -1], [15, 18], [12, 14], [18, 22]]) == 5
+    assert fewest_arrows([[10, 16], [2, 8], [1, 6], [7, 12]]) == 2
+    assert fewest_arrows([[1, 2], [3, 4], [5, 6], [7, 8]]) == 4
+    assert fewest_arrows([[1, 20], [2, 3], [5, 6], [8, 9]]) == 3
+    assert fewest_arrows([[1, 2]]) == 1
+    assert fewest_arrows([[6, 7], [10, 11], [-5, -1], [15, 18], [12, 14], [18, 22]]) == 5

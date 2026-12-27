@@ -150,3 +150,13 @@ def test_random_24():
 
 def test_random_25():
     assert kth_largest([-1, -6, -4, 17, 9], 3) == -1
+
+
+def test_every_call_starts_fresh():
+    assert kth_largest([-2_147_483_648, 2_147_483_647], 2) == -2_147_483_648
+    assert kth_largest([8, 19, -8, 6, -3, 4, -5, 0, 19], 2) == 19
+    assert kth_largest([-6, 14, -8, 5, 18, 17, -9], 7) == -9
+    assert kth_largest([1, 18, 13], 1) == 18
+    assert kth_largest([-8, -2, 9, 19, 1, -8], 6) == -8
+    assert kth_largest([-2_147_483_648, 2_147_483_647], 2) == -2_147_483_648
+    assert kth_largest([8, 19, -8, 6, -3, 4, -5, 0, 19], 2) == 19

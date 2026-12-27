@@ -198,3 +198,20 @@ void test_random_25() {
     vector<string> words = {"dwekml", "exisa"};
     assert(justify(words, 9) == vector<string>{"dwekml   ", "exisa    "});
 }
+
+void test_every_call_starts_fresh() {
+    vector<string> words = {"a"};
+    assert(justify(words, 3) == vector<string>{"a  "});
+    vector<string> words2 = {"f", "iwgu", "oszl", "qilj", "tfmi"};
+    assert(justify(words2, 5) == vector<string>{"f    ", "iwgu ", "oszl ", "qilj ", "tfmi "});
+    vector<string> words3 = {"ab", "cd"};
+    assert(justify(words3, 5) == vector<string>{"ab cd"});
+    vector<string> words4 = {"ygw", "nqpeidm", "tqcknmg", "gauthy", "puelmyn", "y"};
+    assert(justify(words4, 9) == vector<string>{"ygw      ", "nqpeidm  ", "tqcknmg  ", "gauthy   ", "puelmyn y"});
+    vector<string> words5 = {"a", "b", "c"};
+    assert(justify(words5, 9) == vector<string>{"a b c    "});
+    vector<string> words6 = {"a"};
+    assert(justify(words6, 3) == vector<string>{"a  "});
+    vector<string> words7 = {"f", "iwgu", "oszl", "qilj", "tfmi"};
+    assert(justify(words7, 5) == vector<string>{"f    ", "iwgu ", "oszl ", "qilj ", "tfmi "});
+}

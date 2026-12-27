@@ -214,3 +214,20 @@ void test_random_25() {
     vector<int> heights = {11, 11, 7, 8, 2, 7, 2, 8, 1, 4, 6};
     assert(largest(heights) == 28);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> heights = {0, 0, 1};
+    assert(largest(heights) == 1);
+    vector<int> heights2 = {6, 12, 11, 9, 6, 11, 11, 9, 9, 5};
+    assert(largest(heights2) == 54);
+    vector<int> heights3 = {2, 1, 2};
+    assert(largest(heights3) == 3);
+    vector<int> heights4 = {2, 2, 4, 10, 10, 9, 9, 12};
+    assert(largest(heights4) == 45);
+    vector<int> heights5 = {2, 4};
+    assert(largest(heights5) == 4);
+    vector<int> heights6 = {0, 0, 1};
+    assert(largest(heights6) == 1);
+    vector<int> heights7 = {6, 12, 11, 9, 6, 11, 11, 9, 9, 5};
+    assert(largest(heights7) == 54);
+}

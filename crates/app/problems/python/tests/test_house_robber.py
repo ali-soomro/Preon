@@ -154,3 +154,13 @@ def test_random_24():
 
 def test_random_25():
     assert best_loot([3, 10, 20, 1, 7, 16, 4, 12]) == 51
+
+
+def test_every_call_starts_fresh():
+    assert best_loot([0, 0]) == 0
+    assert best_loot([19, 16, 1, 17, 1, 20, 5, 16, 7]) == 72
+    assert best_loot([2, 1]) == 2
+    assert best_loot([8, 0, 19, 5, 9, 11, 7, 7, 20]) == 63
+    assert best_loot([3, 2]) == 3
+    assert best_loot([0, 0]) == 0
+    assert best_loot([19, 16, 1, 17, 1, 20, 5, 16, 7]) == 72

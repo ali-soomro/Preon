@@ -142,3 +142,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(distances([[1, 1, 1, 0]])) == [[3, 2, 1, 0]]
+
+
+def test_every_call_starts_fresh():
+    assert plain(distances([[1, 1, 0, 1]])) == [[2, 1, 0, 1]]
+    assert plain(distances([[1, 1], [1, 1], [0, 1], [1, 1], [1, 1]])) == [[2, 3], [1, 2], [0, 1], [1, 2], [2, 3]]
+    assert plain(distances([[0, 1, 1, 1, 0]])) == [[0, 1, 2, 1, 0]]
+    assert plain(distances([[1, 1, 1, 1], [0, 1, 1, 1], [1, 1, 1, 0], [1, 1, 1, 1], [1, 1, 1, 1]])) == [[1, 2, 3, 2], [0, 1, 2, 1], [1, 2, 1, 0], [2, 3, 2, 1], [3, 4, 3, 2]]
+    assert plain(distances([[1, 1, 1, 0]])) == [[3, 2, 1, 0]]
+    assert plain(distances([[1, 1, 0, 1]])) == [[2, 1, 0, 1]]
+    assert plain(distances([[1, 1], [1, 1], [0, 1], [1, 1], [1, 1]])) == [[2, 3], [1, 2], [0, 1], [1, 2], [2, 3]]

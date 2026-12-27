@@ -166,3 +166,13 @@ def test_random_24():
 
 def test_random_25():
     assert common_prefix(['ba', 'acb', '', 'a', 'c']) == ''
+
+
+def test_every_call_starts_fresh():
+    assert common_prefix(["dog", "racecar", "car"]) == ""
+    assert common_prefix(['acaaca', 'acaac']) == 'acaac'
+    assert common_prefix(['b', 'c', 'bab', 'b']) == ''
+    assert common_prefix(["interview", "inter", "internet"]) == "inter"
+    assert common_prefix(["a", "ab"]) == "a"
+    assert common_prefix(["dog", "racecar", "car"]) == ""
+    assert common_prefix(['acaaca', 'acaac']) == 'acaac'

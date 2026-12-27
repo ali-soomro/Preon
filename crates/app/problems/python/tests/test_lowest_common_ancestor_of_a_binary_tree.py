@@ -174,3 +174,13 @@ def test_random_24():
 
 def test_random_25():
     assert common_value([21, 27, 5, 29, 9, None, None, None, 8, None, None, 16, 20, 15, None, None, None, None, 11], 16, 8) == 8
+
+
+def test_every_call_starts_fresh():
+    assert common_value([1, 2, 3, 4, None, None, 5, 6, None, None, 7], 6, 7) == 1
+    assert common_value([29, 16, 14, 0, 7, 8, 27, 18, None, 9, 15, None, 2], 29, 2) == 29
+    assert common_value([1, 2, 3, 4], 4, 2) == 2
+    assert common_value([12, 9, 1, 4, 5, None, 10, 28, None, 18, None, None, 3, 13], 13, 28) == 28
+    assert common_value([1, None, 2, None, 3, None, 4], 4, 3) == 3
+    assert common_value([1, 2, 3, 4, None, None, 5, 6, None, None, 7], 6, 7) == 1
+    assert common_value([29, 16, 14, 0, 7, 8, 27, 18, None, 9, 15, None, 2], 29, 2) == 29

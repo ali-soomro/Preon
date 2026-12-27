@@ -176,3 +176,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::values(merge(nullptr, test::linked({-4, 2}))) == vector<int>{-4, 2});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::values(merge(nullptr, test::linked({0}))) == vector<int>{0});
+    assert(test::values(merge(test::linked(test::range(0, 400, 2)), test::linked(test::range(1, 400, 2)))) == test::range(0, 400));
+    assert(test::values(merge(test::linked({-8}), nullptr)) == vector<int>{-8});
+    assert(test::values(merge(test::linked({-10, 0, 15, 16, 20}), test::linked({-17, -15, -10, 14, 15}))) == vector<int>{-17, -15, -10, -10, 0, 14, 15, 15, 16, 20});
+    assert(test::values(merge(test::linked({-15}), nullptr)) == vector<int>{-15});
+    assert(test::values(merge(nullptr, test::linked({0}))) == vector<int>{0});
+    assert(test::values(merge(test::linked(test::range(0, 400, 2)), test::linked(test::range(1, 400, 2)))) == test::range(0, 400));
+}

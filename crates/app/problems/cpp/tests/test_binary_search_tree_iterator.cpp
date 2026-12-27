@@ -233,3 +233,13 @@ void test_random_12() {
     assert(numbers.next() == -4);
     assert(numbers.has_next() == false);
 }
+
+void test_two_at_once() {
+    InOrder numbers(test::tree({36, -4}));
+    assert(numbers.next() == -4);
+    InOrder other_numbers(test::tree({-19}));
+    assert(other_numbers.next() == -19);
+    assert(other_numbers.has_next() == false);
+    assert(numbers.next() == 36);
+    assert(numbers.has_next() == false);
+}

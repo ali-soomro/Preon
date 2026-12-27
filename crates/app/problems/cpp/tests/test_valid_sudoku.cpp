@@ -279,3 +279,20 @@ void test_random_25() {
     vector<vector<char>> board = test::changed(4, 8, '2');
     assert(is_valid(board) == true);
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<char>> board = test::changed(0, 6, '5');
+    assert(is_valid(board) == false);
+    vector<vector<char>> board2 = test::changed(0, 2, '4');
+    assert(is_valid(board2) == true);
+    vector<vector<char>> board3 = test::changed(8, 0, '5');
+    assert(is_valid(board3) == false);
+    vector<vector<char>> board4 = test::changed(4, 7, '9');
+    assert(is_valid(board4) == true);
+    vector<vector<char>> board5 = test::changed(2, 0, '3');
+    assert(is_valid(board5) == false);
+    vector<vector<char>> board6 = test::changed(0, 6, '5');
+    assert(is_valid(board6) == false);
+    vector<vector<char>> board7 = test::changed(0, 2, '4');
+    assert(is_valid(board7) == true);
+}

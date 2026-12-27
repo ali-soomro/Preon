@@ -219,3 +219,20 @@ void test_random_25() {
     vector<int> jumps = {1, 2, 2, 2, 1};
     assert(can_reach_end(jumps) == true);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> jumps = {3, 2, 1, 0, 4};
+    assert(can_reach_end(jumps) == false);
+    vector<int> jumps2 = {2, 3, 1, 1, 4};
+    assert(can_reach_end(jumps2) == true);
+    vector<int> jumps3 = {0, 1};
+    assert(can_reach_end(jumps3) == false);
+    vector<int> jumps4 = {0};
+    assert(can_reach_end(jumps4) == true);
+    vector<int> jumps5 = {1, 1, 0, 1};
+    assert(can_reach_end(jumps5) == false);
+    vector<int> jumps6 = {3, 2, 1, 0, 4};
+    assert(can_reach_end(jumps6) == false);
+    vector<int> jumps7 = {2, 3, 1, 1, 4};
+    assert(can_reach_end(jumps7) == true);
+}

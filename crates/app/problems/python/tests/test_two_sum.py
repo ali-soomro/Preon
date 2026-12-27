@@ -45,6 +45,13 @@ def test_big_numbers():
     assert sorted(two_sum([1_000_000_000, 5, -1_000_000_000, 7], 0)) == [0, 2]
 
 
+def test_every_call_starts_fresh():
+    assert sorted(two_sum([3, 5, 1], 8)) == [0, 1]
+    assert sorted(two_sum([5, 1, 3], 8)) == [0, 2]
+    assert sorted(two_sum([1, 3, 5], 8)) == [1, 2]
+    assert sorted(two_sum([2, 7, 11, 15], 9)) == [0, 1]
+
+
 def test_random_1():
     assert sorted(two_sum([-11, 24, -7, -16], -18)) == [0, 2]
 

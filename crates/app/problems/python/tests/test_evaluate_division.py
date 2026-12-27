@@ -164,3 +164,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(rounded(divide([['c', 'e'], ['c', 'b']], [5.0, 4.0], [['c', 'e'], ['q', 'c'], ['q', 'b'], ['c', 'c']]))) == [5.0, -1.0, -1.0, 1.0]
+
+
+def test_every_call_starts_fresh():
+    assert plain(rounded(divide([["a", "c"], ["b", "c"]], [6.0, 2.0], [["a", "b"]]))) == [3]
+    assert plain(rounded(divide([["a", "b"], ["b", "c"]], [2.0, 3.0], [["a", "c"], ["b", "a"], ["a", "e"], ["a", "a"], ["x", "x"]]))) == [6, 0.5, -1, 1, -1]
+    assert plain(rounded(divide([["a", "b"], ["b", "c"], ["a", "c"], ["d", "e"]], [2.0, 3.0, 6.0, 5.0], [["a", "d"]]))) == [-1]
+    assert plain(rounded(divide([['c', 'e'], ['c', 'b']], [5.0, 4.0], [['c', 'e'], ['q', 'c'], ['q', 'b'], ['c', 'c']]))) == [5.0, -1.0, -1.0, 1.0]
+    assert plain(rounded(divide([["a", "b"], ["c", "d"], ["a", "c"]], [2.0, 5.0, 3.0], [["b", "d"]]))) == [7.5]
+    assert plain(rounded(divide([["a", "c"], ["b", "c"]], [6.0, 2.0], [["a", "b"]]))) == [3]
+    assert plain(rounded(divide([["a", "b"], ["b", "c"]], [2.0, 3.0], [["a", "c"], ["b", "a"], ["a", "e"], ["a", "a"], ["x", "x"]]))) == [6, 0.5, -1, 1, -1]

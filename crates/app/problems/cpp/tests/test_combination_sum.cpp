@@ -159,3 +159,20 @@ void test_random_20() {
     vector<int> numbers = {2, 7, 9, 5};
     assert(test::groups(combinations(numbers, 8)) == vector<vector<int>>{{2, 2, 2, 2}});
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {2};
+    assert(test::groups(combinations(numbers, 1)) == vector<vector<int>>{});
+    vector<int> numbers2 = {4, 3, 2};
+    assert(test::groups(combinations(numbers2, 14)) == vector<vector<int>>{{2, 2, 2, 2, 2, 2, 2}, {2, 2, 2, 2, 2, 4}, {2, 2, 2, 2, 3, 3}, {2, 2, 2, 4, 4}, {2, 2, 3, 3, 4}, {2, 3, 3, 3, 3}, {2, 4, 4, 4}, {3, 3, 4, 4}});
+    vector<int> numbers3 = {1};
+    assert(test::groups(combinations(numbers3, 3)) == vector<vector<int>>{{1, 1, 1}});
+    vector<int> numbers4 = {4, 2, 8, 5};
+    assert(test::groups(combinations(numbers4, 13)) == vector<vector<int>>{{2, 2, 2, 2, 5}, {2, 2, 4, 5}, {4, 4, 5}, {5, 8}});
+    vector<int> numbers5 = {4, 9};
+    assert(test::groups(combinations(numbers5, 4)) == vector<vector<int>>{{4}});
+    vector<int> numbers6 = {2};
+    assert(test::groups(combinations(numbers6, 1)) == vector<vector<int>>{});
+    vector<int> numbers7 = {4, 3, 2};
+    assert(test::groups(combinations(numbers7, 14)) == vector<vector<int>>{{2, 2, 2, 2, 2, 2, 2}, {2, 2, 2, 2, 2, 4}, {2, 2, 2, 2, 3, 3}, {2, 2, 2, 4, 4}, {2, 2, 3, 3, 4}, {2, 3, 3, 3, 3}, {2, 4, 4, 4}, {3, 3, 4, 4}});
+}

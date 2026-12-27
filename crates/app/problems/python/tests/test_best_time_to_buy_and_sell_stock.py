@@ -150,3 +150,13 @@ def test_random_24():
 
 def test_random_25():
     assert max_profit([22, 53, 53, 29, 41]) == 31
+
+
+def test_every_call_starts_fresh():
+    assert max_profit([7, 6, 4, 3, 1]) == 0
+    assert max_profit([59, 1, 43, 24, 60, 18, 31]) == 59
+    assert max_profit([1, 2, 3, 4]) == 3
+    assert max_profit([11, 1, 55, 26, 39, 58]) == 57
+    assert max_profit([7, 1, 5, 3, 6, 4]) == 5
+    assert max_profit([7, 6, 4, 3, 1]) == 0
+    assert max_profit([59, 1, 43, 24, 60, 18, 31]) == 59

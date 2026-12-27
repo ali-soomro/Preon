@@ -203,3 +203,20 @@ void test_random_25() {
     vector<vector<int>> points = {{1, 1}, {3, 2}, {0, 2}, {3, 3}, {1, 2}, {2, 0}, {3, 0}, {0, 1}, {0, 3}};
     assert(most_on_a_line(points) == 3);
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> points = {{0, 0}};
+    assert(most_on_a_line(points) == 1);
+    vector<vector<int>> points2 = {{1, 3}, {1, 2}, {1, 0}, {1, 1}, {4, 4}, {1, 4}};
+    assert(most_on_a_line(points2) == 5);
+    vector<vector<int>> points3 = {{0, 0}, {5, 7}};
+    assert(most_on_a_line(points3) == 2);
+    vector<vector<int>> points4 = {{1, 1}, {3, 2}, {5, 3}, {4, 1}, {2, 3}, {1, 4}};
+    assert(most_on_a_line(points4) == 4);
+    vector<vector<int>> points5 = {{1, 1}, {2, 2}, {3, 3}};
+    assert(most_on_a_line(points5) == 3);
+    vector<vector<int>> points6 = {{0, 0}};
+    assert(most_on_a_line(points6) == 1);
+    vector<vector<int>> points7 = {{1, 3}, {1, 2}, {1, 0}, {1, 1}, {4, 4}, {1, 4}};
+    assert(most_on_a_line(points7) == 5);
+}

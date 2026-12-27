@@ -169,3 +169,13 @@ def test_random_24():
 
 def test_random_25():
     assert same_tree(tree(4, 8, None, 2, None, None, 1, None, 5), tree(4, 1, 8, None, 5, None, 2)) == False
+
+
+def test_every_call_starts_fresh():
+    assert same_tree(tree(1, 2), tree(1, None, 2)) == False
+    assert same_tree(tree(1, 2, 3), tree(1, 2, 3)) == True
+    assert same_tree(tree(1, 2, 1), tree(1, 1, 2)) == False
+    assert same_tree(None, None) == True
+    assert same_tree(tree(1), None) == False
+    assert same_tree(tree(1, 2), tree(1, None, 2)) == False
+    assert same_tree(tree(1, 2, 3), tree(1, 2, 3)) == True

@@ -164,3 +164,13 @@ def test_random_24():
 
 def test_random_25():
     assert power(-3, 3) == -27
+
+
+def test_every_call_starts_fresh():
+    assert power(-0.5, -5) == -32.0
+    assert power(7, 9) == 40353607
+    assert power(-3, 3) == -27
+    assert power(10, 5) == 100000
+    assert power(-2, 3) == -8
+    assert power(-0.5, -5) == -32.0
+    assert power(7, 9) == 40353607

@@ -58,3 +58,13 @@ def test_seven():
 
 def test_nine():
     check(9, 4_862)
+
+
+def test_every_call_starts_fresh():
+    assert sorted(brackets(1)) == ["()"]
+    check(9, 4_862)
+    assert sorted(brackets(2)) == ["(())", "()()"]
+    assert sorted(brackets(4)) == ["(((())))", "((()()))", "((())())", "((()))()", "(()(()))", "(()()())", "(()())()", "(())(())", "(())()()", "()((()))", "()(()())", "()(())()", "()()(())", "()()()()"]
+    assert sorted(brackets(3)) == ["((()))", "(()())", "(())()", "()(())", "()()()"]
+    assert sorted(brackets(1)) == ["()"]
+    check(9, 4_862)

@@ -163,3 +163,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::after({4, 4, 0, 3, 0, 1, 0, 1, 1}, 3) == vector<int>{0, 0, 0, 1, 1, 1, 4, 4});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::after({7, 7, 7}, 7) == vector<int>{});
+    assert(test::after({4, 4, 0, 3, 0, 1, 0, 1, 1}, 3) == vector<int>{0, 0, 0, 1, 1, 1, 4, 4});
+    assert(test::after({4, 5}, 5) == vector<int>{4});
+    assert(test::after({1, 2, 2, 0, 2, 1, 4, 1}, 4) == vector<int>{0, 1, 1, 1, 2, 2, 2});
+    assert(test::after({3}, 2) == vector<int>{3});
+    assert(test::after({7, 7, 7}, 7) == vector<int>{});
+    assert(test::after({4, 4, 0, 3, 0, 1, 0, 1, 1}, 3) == vector<int>{0, 0, 0, 1, 1, 1, 4, 4});
+}

@@ -183,3 +183,20 @@ void test_random_25() {
     vector<vector<int>> needs = {{2, 4}, {2, 1}};
     assert(can_finish(5, needs) == true);
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> needs = {{1, 0}, {0, 1}};
+    assert(can_finish(2, needs) == false);
+    vector<vector<int>> needs2 = {{1, 0}};
+    assert(can_finish(2, needs2) == true);
+    vector<vector<int>> needs3 = {{1, 0}, {2, 1}, {3, 2}, {1, 3}};
+    assert(can_finish(4, needs3) == false);
+    vector<vector<int>> needs4 = {};
+    assert(can_finish(3, needs4) == true);
+    vector<vector<int>> needs5 = {{1, 0}, {3, 4}, {4, 3}};
+    assert(can_finish(5, needs5) == false);
+    vector<vector<int>> needs6 = {{1, 0}, {0, 1}};
+    assert(can_finish(2, needs6) == false);
+    vector<vector<int>> needs7 = {{1, 0}};
+    assert(can_finish(2, needs7) == true);
+}

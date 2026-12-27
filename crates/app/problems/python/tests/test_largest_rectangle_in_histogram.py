@@ -158,3 +158,13 @@ def test_random_24():
 
 def test_random_25():
     assert largest([11, 11, 7, 8, 2, 7, 2, 8, 1, 4, 6]) == 28
+
+
+def test_every_call_starts_fresh():
+    assert largest([0, 0, 1]) == 1
+    assert largest([6, 12, 11, 9, 6, 11, 11, 9, 9, 5]) == 54
+    assert largest([2, 1, 2]) == 3
+    assert largest([2, 2, 4, 10, 10, 9, 9, 12]) == 45
+    assert largest([2, 4]) == 4
+    assert largest([0, 0, 1]) == 1
+    assert largest([6, 12, 11, 9, 6, 11, 11, 9, 9, 5]) == 54

@@ -213,3 +213,20 @@ void test_random_25() {
     vector<vector<char>> board = {{'A', 'B', 'B', 'B'}, {'B', 'B', 'A', 'A'}, {'B', 'A', 'A', 'B'}};
     assert(exists(board, "ACABAB") == false);
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<char>> board = {{'A', 'B', 'C', 'E'}, {'S', 'F', 'C', 'S'}, {'A', 'D', 'E', 'E'}};
+    assert(exists(board, "ABCB") == false);
+    vector<vector<char>> board2 = {{'A', 'B', 'C', 'E'}, {'S', 'F', 'C', 'S'}, {'A', 'D', 'E', 'E'}};
+    assert(exists(board2, "ABCCED") == true);
+    vector<vector<char>> board3 = {{'A', 'B'}, {'C', 'D'}};
+    assert(exists(board3, "AD") == false);
+    vector<vector<char>> board4 = {{'A', 'B', 'C', 'E'}, {'S', 'F', 'C', 'S'}, {'A', 'D', 'E', 'E'}};
+    assert(exists(board4, "SEE") == true);
+    vector<vector<char>> board5 = {{'A', 'A', 'B'}, {'C', 'A', 'A'}};
+    assert(exists(board5, "CAAAAAB") == false);
+    vector<vector<char>> board6 = {{'A', 'B', 'C', 'E'}, {'S', 'F', 'C', 'S'}, {'A', 'D', 'E', 'E'}};
+    assert(exists(board6, "ABCB") == false);
+    vector<vector<char>> board7 = {{'A', 'B', 'C', 'E'}, {'S', 'F', 'C', 'S'}, {'A', 'D', 'E', 'E'}};
+    assert(exists(board7, "ABCCED") == true);
+}

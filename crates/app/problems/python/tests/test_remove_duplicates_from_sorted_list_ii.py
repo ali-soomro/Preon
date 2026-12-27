@@ -169,3 +169,13 @@ def test_random_24():
 
 def test_random_25():
     assert values(drop_repeated(linked(-3, 0, 2, 2, 3, 3, 4, 5))) == [-3, 0, 4, 5]
+
+
+def test_every_call_starts_fresh():
+    assert values(drop_repeated(linked(1, 2, 2))) == [1]
+    assert values(drop_repeated(linked(-2, -1, 0, 2, 4))) == [-2, -1, 0, 2, 4]
+    assert values(drop_repeated(linked(1, 1, 2, 2, 3, 3, 4))) == [4]
+    assert values(drop_repeated(linked(-3, 0, 2, 2, 3, 3, 4, 5))) == [-3, 0, 4, 5]
+    assert values(drop_repeated(linked(-2, -2, 5))) == [5]
+    assert values(drop_repeated(linked(1, 2, 2))) == [1]
+    assert values(drop_repeated(linked(-2, -1, 0, 2, 4))) == [-2, -1, 0, 2, 4]

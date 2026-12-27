@@ -225,3 +225,13 @@ def test_random_24():
 
 def test_random_25():
     assert contains([[-19, -17, -15, -6], [-3, 3, 8, 9], [11, 20, 31, 32], [47, 50, 55, 58]], -3) == True
+
+
+def test_every_call_starts_fresh():
+    assert contains([[1, 3, 5, 7], [10, 11, 16, 20], [23, 30, 34, 60]], 13) == False
+    assert contains([[1, 3, 5, 7], [10, 11, 16, 20], [23, 30, 34, 60]], 3) == True
+    assert contains([[1, 3], [10, 11]], 8) == False
+    assert contains([[1, 3], [10, 11]], 1) == True
+    assert contains([[1, 3], [10, 11]], 12) == False
+    assert contains([[1, 3, 5, 7], [10, 11, 16, 20], [23, 30, 34, 60]], 13) == False
+    assert contains([[1, 3, 5, 7], [10, 11, 16, 20], [23, 30, 34, 60]], 3) == True

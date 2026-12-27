@@ -90,3 +90,13 @@ def test_random_14():
 
 def test_random_15():
     assert ways(39) == 102334155
+
+
+def test_every_call_starts_fresh():
+    assert ways(1) == 1
+    assert ways(43) == 701408733
+    assert ways(2) == 2
+    assert ways(39) == 102334155
+    assert ways(3) == 3
+    assert ways(1) == 1
+    assert ways(43) == 701408733

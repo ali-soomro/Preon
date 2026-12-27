@@ -163,3 +163,13 @@ void test_random_24() {
 void test_random_25() {
     assert(is_woven("b", "cabab", "cbbbaa") == false);
 }
+
+void test_every_call_starts_fresh() {
+    assert(is_woven("aabcc", "dbbca", "aadbbbaccc") == false);
+    assert(is_woven("aabcc", "dbbca", "aadbbcbcac") == true);
+    assert(is_woven("a", "b", "a") == false);
+    assert(is_woven("", "", "") == true);
+    assert(is_woven("ab", "cd", "bacd") == false);
+    assert(is_woven("aabcc", "dbbca", "aadbbbaccc") == false);
+    assert(is_woven("aabcc", "dbbca", "aadbbcbcac") == true);
+}

@@ -179,3 +179,13 @@ void test_random_24() {
 void test_random_25() {
     assert(smallest_gap(test::tree({33, null, 94, null, 248})) == 61);
 }
+
+void test_every_call_starts_fresh() {
+    assert(smallest_gap(test::tree({4, 2, 6, 1, 3})) == 1);
+    assert(smallest_gap(test::tree({251, 23, null, null, 127})) == 104);
+    assert(smallest_gap(test::tree({1, null, 5, 3})) == 2);
+    assert(smallest_gap(test::tree({99, 17})) == 82);
+    assert(smallest_gap(test::tree({50, 10, 80, null, null, 53})) == 3);
+    assert(smallest_gap(test::tree({4, 2, 6, 1, 3})) == 1);
+    assert(smallest_gap(test::tree({251, 23, null, null, 127})) == 104);
+}

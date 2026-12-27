@@ -278,3 +278,34 @@ void test_random_25() {
     vector<int> profits = {28, 33, 7, 15};
     assert(best_profit(starts, ends, profits) == 50);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> starts = {10, 7};
+    vector<int> ends = {14, 12};
+    vector<int> profits = {4, 2};
+    assert(best_profit(starts, ends, profits) == 4);
+    vector<int> starts2 = {1, 2, 3, 4, 6};
+    vector<int> ends2 = {3, 5, 10, 6, 9};
+    vector<int> profits2 = {20, 20, 100, 70, 60};
+    assert(best_profit(starts2, ends2, profits2) == 150);
+    vector<int> starts3 = {1, 1, 1};
+    vector<int> ends3 = {2, 3, 4};
+    vector<int> profits3 = {5, 6, 4};
+    assert(best_profit(starts3, ends3, profits3) == 6);
+    vector<int> starts4 = {1, 2, 3, 3};
+    vector<int> ends4 = {3, 4, 5, 6};
+    vector<int> profits4 = {50, 10, 40, 70};
+    assert(best_profit(starts4, ends4, profits4) == 120);
+    vector<int> starts5 = {5, 1};
+    vector<int> ends5 = {6, 2};
+    vector<int> profits5 = {3, 4};
+    assert(best_profit(starts5, ends5, profits5) == 7);
+    vector<int> starts6 = {10, 7};
+    vector<int> ends6 = {14, 12};
+    vector<int> profits6 = {4, 2};
+    assert(best_profit(starts6, ends6, profits6) == 4);
+    vector<int> starts7 = {1, 2, 3, 4, 6};
+    vector<int> ends7 = {3, 5, 10, 6, 9};
+    vector<int> profits7 = {20, 20, 100, 70, 60};
+    assert(best_profit(starts7, ends7, profits7) == 150);
+}

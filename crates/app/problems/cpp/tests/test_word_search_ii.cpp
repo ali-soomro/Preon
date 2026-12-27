@@ -246,3 +246,27 @@ void test_random_25() {
     vector<string> words = {"aab", "abba", "bab", "bbaaa", "babb"};
     assert(test::sorted(find_words(board, words)) == vector<string>{"aab", "abba", "bab", "babb", "bbaaa"});
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<char>> board = {{'a', 'b'}, {'c', 'd'}};
+    vector<string> words = {"aba", "abdb"};
+    assert(test::sorted(find_words(board, words)) == vector<string>{});
+    vector<vector<char>> board2 = {{'a', 'a'}, {'a', 'b'}, {'a', 'b'}, {'b', 'b'}};
+    vector<string> words2 = {"aab", "abba", "bab", "bbaaa", "babb"};
+    assert(test::sorted(find_words(board2, words2)) == vector<string>{"aab", "abba", "bab", "babb", "bbaaa"});
+    vector<vector<char>> board3 = {{'a'}};
+    vector<string> words3 = {"a", "aa"};
+    assert(test::sorted(find_words(board3, words3)) == vector<string>{"a"});
+    vector<vector<char>> board4 = {{'d', 'b', 'c', 'd'}, {'b', 'c', 'c', 'b'}, {'c', 'c', 'a', 'b'}};
+    vector<string> words4 = {"bbacc", "ccc", "bc", "bcb", "ccccb"};
+    assert(test::sorted(find_words(board4, words4)) == vector<string>{"bbacc", "bc", "bcb", "ccc", "ccccb"});
+    vector<vector<char>> board5 = {{'a', 'b', 'c'}};
+    vector<string> words5 = {"cba"};
+    assert(test::sorted(find_words(board5, words5)) == vector<string>{"cba"});
+    vector<vector<char>> board6 = {{'a', 'b'}, {'c', 'd'}};
+    vector<string> words6 = {"aba", "abdb"};
+    assert(test::sorted(find_words(board6, words6)) == vector<string>{});
+    vector<vector<char>> board7 = {{'a', 'a'}, {'a', 'b'}, {'a', 'b'}, {'b', 'b'}};
+    vector<string> words7 = {"aab", "abba", "bab", "bbaaa", "babb"};
+    assert(test::sorted(find_words(board7, words7)) == vector<string>{"aab", "abba", "bab", "babb", "bbaaa"});
+}

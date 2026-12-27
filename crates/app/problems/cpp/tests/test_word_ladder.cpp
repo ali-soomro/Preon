@@ -198,3 +198,20 @@ void test_random_25() {
     vector<string> words = {"ccb", "cbb", "aac", "aab", "bab", "abb", "bcb"};
     assert(ladder("baa", "cbb", words) == 5);
 }
+
+void test_every_call_starts_fresh() {
+    vector<string> words = {"hot", "dot", "dog", "lot", "log"};
+    assert(ladder("hit", "cog", words) == 0);
+    vector<string> words2 = {"bcb", "bcc", "aac", "bba", "caa", "bab", "acc", "aaa"};
+    assert(ladder("cba", "bcc", words2) == 6);
+    vector<string> words3 = {"a", "b", "c"};
+    assert(ladder("a", "c", words3) == 2);
+    vector<string> words4 = {"hot", "dot", "dog", "lot", "log", "cog"};
+    assert(ladder("hit", "cog", words4) == 5);
+    vector<string> words5 = {"ac", "cc", "cb", "ab", "bb"};
+    assert(ladder("aa", "bb", words5) == 3);
+    vector<string> words6 = {"hot", "dot", "dog", "lot", "log"};
+    assert(ladder("hit", "cog", words6) == 0);
+    vector<string> words7 = {"bcb", "bcc", "aac", "bba", "caa", "bab", "acc", "aaa"};
+    assert(ladder("cba", "bcc", words7) == 6);
+}

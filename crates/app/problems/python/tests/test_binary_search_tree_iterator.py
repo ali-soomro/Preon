@@ -224,3 +224,13 @@ def test_random_12():
     numbers = InOrder(tree(-4))
     assert numbers.next() == -4
     assert numbers.has_next() == False
+
+
+def test_two_at_once():
+    numbers = InOrder(tree(36, -4))
+    assert numbers.next() == -4
+    other_numbers = InOrder(tree(-19))
+    assert other_numbers.next() == -19
+    assert other_numbers.has_next() == False
+    assert numbers.next() == 36
+    assert numbers.has_next() == False

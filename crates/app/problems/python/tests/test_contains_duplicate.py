@@ -158,3 +158,13 @@ def test_random_24():
 
 def test_random_25():
     assert has_duplicate([28, 39, 19, -5, -1, 18, 38, 30, 0]) == False
+
+
+def test_every_call_starts_fresh():
+    assert has_duplicate([1, 2, 3, 4]) == False
+    assert has_duplicate([1, 2, 3, 1]) == True
+    assert has_duplicate([5]) == False
+    assert has_duplicate([1, 1, 1, 3, 3]) == True
+    assert has_duplicate([-1, 0, 1]) == False
+    assert has_duplicate([1, 2, 3, 4]) == False
+    assert has_duplicate([1, 2, 3, 1]) == True

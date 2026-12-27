@@ -170,3 +170,13 @@ def test_random_24():
 
 def test_random_25():
     check_copy([4, 1, 3, 1, 9], [0, 3, 4, 1, 1])
+
+
+def test_every_call_starts_fresh():
+    check_copy([1], [0])
+    check_copy([7, 4, 3, 7, 6, 2, 1], [None, 5, 6, 1, 1, 2, 6])
+    check_copy([8], [0])
+    check_copy([2, 3, 1, 8, 5, 5, 3], [2, 0, 1, 2, 3, None, 6])
+    check_copy([4], [None])
+    check_copy([1], [0])
+    check_copy([7, 4, 3, 7, 6, 2, 1], [None, 5, 6, 1, 1, 2, 6])

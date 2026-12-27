@@ -247,3 +247,27 @@ void test_random_25() {
     vector<int> postorder = {33, -15, -8, 15, -18, -4, 8};
     assert(test::level_order(build_tree(inorder, postorder)) == vector<optional<int>>{8, null, -4, null, -18, -15, 15, null, 33, -8});
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> inorder = {-1};
+    vector<int> postorder = {-1};
+    assert(test::level_order(build_tree(inorder, postorder)) == vector<optional<int>>{-1});
+    vector<int> inorder2 = {6, 9, 0, 17, 24, 36, -14, -18, 4};
+    vector<int> postorder2 = {9, 6, 0, 24, 4, -18, -14, 36, 17};
+    assert(test::level_order(build_tree(inorder2, postorder2)) == vector<optional<int>>{17, 0, 36, 6, null, 24, -14, null, 9, null, null, null, -18, null, null, null, 4});
+    vector<int> inorder3 = {2, 1};
+    vector<int> postorder3 = {2, 1};
+    assert(test::level_order(build_tree(inorder3, postorder3)) == vector<optional<int>>{1, 2});
+    vector<int> inorder4 = {18, -16, 24, 0, -2, 39, 2, 16, -17};
+    vector<int> postorder4 = {18, 0, 24, -2, 39, -16, 16, -17, 2};
+    assert(test::level_order(build_tree(inorder4, postorder4)) == vector<optional<int>>{2, -16, -17, 18, 39, 16, null, null, null, -2, null, null, null, 24, null, null, 0});
+    vector<int> inorder5 = {9, 7};
+    vector<int> postorder5 = {9, 7};
+    assert(test::level_order(build_tree(inorder5, postorder5)) == vector<optional<int>>{7, 9});
+    vector<int> inorder6 = {-1};
+    vector<int> postorder6 = {-1};
+    assert(test::level_order(build_tree(inorder6, postorder6)) == vector<optional<int>>{-1});
+    vector<int> inorder7 = {6, 9, 0, 17, 24, 36, -14, -18, 4};
+    vector<int> postorder7 = {9, 6, 0, 24, 4, -18, -14, 36, 17};
+    assert(test::level_order(build_tree(inorder7, postorder7)) == vector<optional<int>>{17, 0, 36, 6, null, 24, -14, null, 9, null, null, null, -18, null, null, null, 4});
+}

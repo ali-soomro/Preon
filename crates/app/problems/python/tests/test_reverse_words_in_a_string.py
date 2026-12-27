@@ -154,3 +154,13 @@ def test_random_24():
 
 def test_random_25():
     assert reverse_words(' tree an  red') == 'red an tree'
+
+
+def test_every_call_starts_fresh():
+    assert reverse_words("a" + " " * 9 + "b") == "b a"
+    assert reverse_words(' green elephant   a winter river') == 'river winter a elephant green'
+    assert reverse_words("word") == "word"
+    assert reverse_words('winter blue elephant a river') == 'river a elephant blue winter'
+    assert reverse_words("a b c") == "c b a"
+    assert reverse_words("a" + " " * 9 + "b") == "b a"
+    assert reverse_words(' green elephant   a winter river') == 'river winter a elephant green'

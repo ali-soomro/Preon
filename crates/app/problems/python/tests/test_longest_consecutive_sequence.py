@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert longest_run([1, 3, -3, 4, 11, -4, 1, 9, 2, 5, 1, 4]) == 5
+
+
+def test_every_call_starts_fresh():
+    assert longest_run([]) == 0
+    assert longest_run([0, 3, 7, 2, 5, 8, 4, 6, 0, 1]) == 9
+    assert longest_run([9]) == 1
+    assert longest_run([4, 12, 0, 5, -1, 3, 8, 7, 1, 2, 1]) == 7
+    assert longest_run([1, 2, 10, 11]) == 2
+    assert longest_run([]) == 0
+    assert longest_run([0, 3, 7, 2, 5, 8, 4, 6, 0, 1]) == 9

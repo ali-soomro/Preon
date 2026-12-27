@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert same_shape('dcdca', 'azyzy') == False
+
+
+def test_every_call_starts_fresh():
+    assert same_shape("foo", "bar") == False
+    assert same_shape("egg", "add") == True
+    assert same_shape("badc", "baba") == False
+    assert same_shape("paper", "title") == True
+    assert same_shape("ab", "aa") == False
+    assert same_shape("foo", "bar") == False
+    assert same_shape("egg", "add") == True

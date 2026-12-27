@@ -167,3 +167,13 @@ void test_random_24() {
 void test_random_25() {
     assert(sum_numbers(test::tree({9, null, 0, 0, null, 6, null, null, 3})) == 90063);
 }
+
+void test_every_call_starts_fresh() {
+    assert(sum_numbers(test::tree({0, 1})) == 1);
+    assert(sum_numbers(test::tree({1, 2, null, 3, null, 4, null, 5, null, 6, null, 7, null, 8, null, 9})) == 123456789);
+    assert(sum_numbers(test::tree({7})) == 7);
+    assert(sum_numbers(test::tree({8, null, 8, 5, 2, 3, null, 9, null, null, 8})) == 97367);
+    assert(sum_numbers(test::tree({1, 0})) == 10);
+    assert(sum_numbers(test::tree({0, 1})) == 1);
+    assert(sum_numbers(test::tree({1, 2, null, 3, null, 4, null, 5, null, 6, null, 7, null, 8, null, 9})) == 123456789);
+}

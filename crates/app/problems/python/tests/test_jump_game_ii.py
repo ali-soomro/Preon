@@ -154,3 +154,13 @@ def test_random_24():
 
 def test_random_25():
     assert fewest_jumps([1, 2, 1, 2, 2, 0, 4, 3]) == 5
+
+
+def test_every_call_starts_fresh():
+    assert fewest_jumps([0]) == 0
+    assert fewest_jumps([1, 1, 1, 3, 4, 1, 0, 3, 4, 0, 4]) == 6
+    assert fewest_jumps([1, 2]) == 1
+    assert fewest_jumps([3, 3, 2, 1, 2, 2, 2, 3, 0, 3, 1]) == 5
+    assert fewest_jumps([2, 3, 1, 1, 4]) == 2
+    assert fewest_jumps([0]) == 0
+    assert fewest_jumps([1, 1, 1, 3, 4, 1, 0, 3, 4, 0, 4]) == 6

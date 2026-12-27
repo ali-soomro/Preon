@@ -158,3 +158,13 @@ def test_random_24():
 
 def test_random_25():
     assert level_order(invert(tree(9, 4, None, -5))) == [9, None, 4, None, -5]
+
+
+def test_every_call_starts_fresh():
+    assert level_order(invert(tree(5))) == [5]
+    assert level_order(invert(tree(4, 6, None, -3, 9, None, -9, -2, 8, None, None, None, None, 4, None, -6))) == [4, None, 6, 9, -3, 8, -2, -9, None, None, 4, None, None, None, None, None, -6]
+    assert level_order(invert(tree(2, 1, 3))) == [2, 3, 1]
+    assert level_order(invert(tree(7, -8, -4, -2, None, None, -3, None, None, 2, 8, -5, -9))) == [7, -4, -8, -3, None, None, -2, 8, 2, None, None, None, None, -9, -5]
+    assert level_order(invert(tree(-7, 4))) == [-7, None, 4]
+    assert level_order(invert(tree(5))) == [5]
+    assert level_order(invert(tree(4, 6, None, -3, 9, None, -9, -2, 8, None, None, None, None, 4, None, -6))) == [4, None, 6, 9, -3, 8, -2, -9, None, None, 4, None, None, None, None, None, -6]

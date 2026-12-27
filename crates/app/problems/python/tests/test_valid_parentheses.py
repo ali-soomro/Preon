@@ -158,3 +158,13 @@ def test_random_24():
 
 def test_random_25():
     assert is_valid('{[]}[]') == True
+
+
+def test_every_call_starts_fresh():
+    assert is_valid("([)]") == False
+    assert is_valid("()[]{}") == True
+    assert is_valid("(]") == False
+    assert is_valid("([{}])") == True
+    assert is_valid("(((") == False
+    assert is_valid("([)]") == False
+    assert is_valid("()[]{}") == True

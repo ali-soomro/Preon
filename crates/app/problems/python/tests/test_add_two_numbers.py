@@ -168,3 +168,13 @@ def test_random_24():
 
 def test_random_25():
     assert values(add(linked(4, 3, 5), linked(1, 4, 4))) == [5, 7, 9]
+
+
+def test_every_call_starts_fresh():
+    assert values(add(linked(0), linked(0))) == [0]
+    assert values(add(linked(*[9] * 30), linked(1))) == [0] * 30 + [1]
+    assert values(add(linked(5), linked(5))) == [0, 1]
+    assert values(add(linked(9, 9, 9, 9, 9, 9, 9), linked(9, 9, 9, 9))) == [8, 9, 9, 9, 0, 0, 0, 1]
+    assert values(add(linked(1, 8), linked(0))) == [1, 8]
+    assert values(add(linked(0), linked(0))) == [0]
+    assert values(add(linked(*[9] * 30), linked(1))) == [0] * 30 + [1]

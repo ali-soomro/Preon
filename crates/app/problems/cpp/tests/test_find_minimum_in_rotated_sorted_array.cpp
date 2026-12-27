@@ -212,3 +212,20 @@ void test_random_25() {
     vector<int> numbers = {39, 38};
     assert(smallest(numbers) == 38);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {0, 2147483647, INT_MIN};
+    assert(smallest(numbers) == INT_MIN);
+    vector<int> numbers2 = {39, 38};
+    assert(smallest(numbers2) == 38);
+    vector<int> numbers3 = {-6, 23, 26, 30, -20, -16};
+    assert(smallest(numbers3) == -20);
+    vector<int> numbers4 = {11, 13, 15, 17};
+    assert(smallest(numbers4) == 11);
+    vector<int> numbers5 = {23, 28, 36, -19, 20};
+    assert(smallest(numbers5) == -19);
+    vector<int> numbers6 = {0, 2147483647, INT_MIN};
+    assert(smallest(numbers6) == INT_MIN);
+    vector<int> numbers7 = {39, 38};
+    assert(smallest(numbers7) == 38);
+}

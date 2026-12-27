@@ -496,7 +496,21 @@ below_the_root: best_path(tree(-20, 4, None, 5, 6)) == 15
 best_is_one_leaf: best_path(tree(-5, -6, 9, -7, -8, -9, -10)) == 9
 cant_use_three_branches: best_path(tree(10, 5, None, 4, 3)) == 19
 big_dip_isnt_worth_it: best_path(tree(-100, 30, 40)) == 40
-""")
+""", wrong=["""
+int best = INT_MIN;
+
+int down(TreeNode* node) {
+    if (!node) return 0;
+    int left = max(0, down(node->left)), right = max(0, down(node->right));
+    best = max(best, left + node->val + right);
+    return node->val + max(left, right);
+}
+
+int best_path(TreeNode* root) {
+    down(root);
+    return best;
+}
+"""])
 
 class Grown:
     """A search tree for InOrder(...) that looks like tree(...) in the test."""

@@ -194,3 +194,20 @@ void test_random_25() {
     vector<vector<int>> triangle = {{-1}, {6, 1}};
     assert(smallest_path(triangle) == 0);
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> triangle = {{-5}, {7, 3}, {7, 9, -1}, {1, -5, -5, 5}, {-4, 6, -4, -5, 2}};
+    assert(smallest_path(triangle) == -13);
+    vector<vector<int>> triangle2 = {{8}, {-1, 4}, {7, 8, -1}, {-3, -2, 8, 5}, {7, 5, 6, 6, 6}};
+    assert(smallest_path(triangle2) == 16);
+    vector<vector<int>> triangle3 = {{-1}, {-2, -3}, {-9, -4, -5}};
+    assert(smallest_path(triangle3) == -12);
+    vector<vector<int>> triangle4 = {{9}, {0, 9}, {3, 7, -3}};
+    assert(smallest_path(triangle4) == 12);
+    vector<vector<int>> triangle5 = {{-10}};
+    assert(smallest_path(triangle5) == -10);
+    vector<vector<int>> triangle6 = {{-5}, {7, 3}, {7, 9, -1}, {1, -5, -5, 5}, {-4, 6, -4, -5, 2}};
+    assert(smallest_path(triangle6) == -13);
+    vector<vector<int>> triangle7 = {{8}, {-1, 4}, {7, 8, -1}, {-3, -2, 8, 5}, {7, 5, 6, 6, 6}};
+    assert(smallest_path(triangle7) == 16);
+}

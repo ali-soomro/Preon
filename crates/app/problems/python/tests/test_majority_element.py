@@ -158,3 +158,13 @@ def test_random_24():
 
 def test_random_25():
     assert majority([10, 10]) == 10
+
+
+def test_every_call_starts_fresh():
+    assert majority([-9, -9, -9, -8, 5, 0, 19, -9, -9, -9, -6]) == -9
+    assert majority([17, 6, 17]) == 17
+    assert majority([0, -6, 17, -6, -6, 2, -6, 13, 5, -6, -6, -7, -6]) == -6
+    assert majority([20, 16, 16, 16, 9, 16, 20, 17, 16, 16]) == 16
+    assert majority([-4, 16, -4, 10, 17, -4, 2, -4, -4]) == -4
+    assert majority([-9, -9, -9, -8, 5, 0, 19, -9, -9, -9, -6]) == -9
+    assert majority([17, 6, 17]) == 17

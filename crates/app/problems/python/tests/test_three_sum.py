@@ -151,3 +151,13 @@ def test_random_24():
 
 def test_random_25():
     assert groups(three_sum([6, 2, 5, -5])) == []
+
+
+def test_every_call_starts_fresh():
+    assert groups(three_sum([0, 1, 1])) == []
+    assert groups(three_sum([5, 1, 4, -1, -6, 1, -3, 6, 0])) == [[-6, 0, 6], [-6, 1, 5], [-3, -1, 4], [-1, 0, 1]]
+    assert groups(three_sum([0, 0, 0, 0])) == [[0, 0, 0]]
+    assert groups(three_sum([-6, -5, 4, -4, 0, 5, -4, -3, 1])) == [[-6, 1, 5], [-5, 0, 5], [-5, 1, 4], [-4, 0, 4]]
+    assert groups(three_sum([-2, 0, 0, 2, 2])) == [[-2, 0, 2]]
+    assert groups(three_sum([0, 1, 1])) == []
+    assert groups(three_sum([5, 1, 4, -1, -6, 1, -3, 6, 0])) == [[-6, 0, 6], [-6, 1, 5], [-3, -1, 4], [-1, 0, 1]]

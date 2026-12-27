@@ -154,3 +154,13 @@ def test_random_24():
 
 def test_random_25():
     assert count_islands(cells(['10010', '10100', '00110', '10101'])) == 5
+
+
+def test_every_call_starts_fresh():
+    assert count_islands(cells(["000", "000"])) == 0
+    assert count_islands(cells(["101", "010", "101"])) == 5
+    assert count_islands(cells(["11110", "11010", "11000", "00000"])) == 1
+    assert count_islands(cells(['01111', '10001', '11000', '10101'])) == 4
+    assert count_islands(cells(["10110"])) == 2
+    assert count_islands(cells(["000", "000"])) == 0
+    assert count_islands(cells(["101", "010", "101"])) == 5

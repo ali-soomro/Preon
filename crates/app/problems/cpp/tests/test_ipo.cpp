@@ -247,3 +247,27 @@ void test_random_25() {
     vector<int> needs = {2};
     assert(best_capital(5, 1, profits, needs) == 1);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> profits = {5};
+    vector<int> needs = {1};
+    assert(best_capital(2, 0, profits, needs) == 0);
+    vector<int> profits2 = {6, 5, 8, 9, 1};
+    vector<int> needs2 = {11, 5, 0, 11, 1};
+    assert(best_capital(5, 1, profits2, needs2) == 30);
+    vector<int> profits3 = {5, 1};
+    vector<int> needs3 = {3, 7};
+    assert(best_capital(5, 1, profits3, needs3) == 1);
+    vector<int> profits4 = {8, 2, 9};
+    vector<int> needs4 = {6, 14, 1};
+    assert(best_capital(5, 4, profits4, needs4) == 23);
+    vector<int> profits5 = {1};
+    vector<int> needs5 = {0};
+    assert(best_capital(10, 1, profits5, needs5) == 2);
+    vector<int> profits6 = {5};
+    vector<int> needs6 = {1};
+    assert(best_capital(2, 0, profits6, needs6) == 0);
+    vector<int> profits7 = {6, 5, 8, 9, 1};
+    vector<int> needs7 = {11, 5, 0, 11, 1};
+    assert(best_capital(5, 1, profits7, needs7) == 30);
+}

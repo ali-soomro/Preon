@@ -158,3 +158,13 @@ def test_random_24():
 
 def test_random_25():
     assert longest_rise([-2, 1, 0, -2, 12, 8, 7, 4, 17, 18, 7, 19]) == 6
+
+
+def test_every_call_starts_fresh():
+    assert longest_rise([7, 7, 7]) == 1
+    assert longest_rise(list(range(500))) == 500
+    assert longest_rise([1, 2, 0]) == 2
+    assert longest_rise([-6, -3, 15, 3, 12, -9, 20, -9, 14, 8, 19]) == 6
+    assert longest_rise([4, 10, 4, 3, 8, 9]) == 3
+    assert longest_rise([7, 7, 7]) == 1
+    assert longest_rise(list(range(500))) == 500

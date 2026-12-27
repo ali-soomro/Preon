@@ -10,7 +10,7 @@ source_*.py has each problem's description, its Python answer and its first test
 or `name:` followed by lines that start with two spaces. more_*.py has the C++ answer, further tests, and what
 random tests are made of: see M below. Every test is written in both languages, by cpp.py.
 """
-import json, os, random, re, shutil, sys, textwrap
+import itertools, json, os, random, re, shutil, sys, textwrap
 import cpp
 
 ALL = {}
@@ -254,6 +254,43 @@ def made(p):
     assert len(found) >= min(count, 5), (p["slug"], "only", len(found), "random tests")
     return found
 
+def sharing(own, empties):
+    """A class whose objects all share what they hold. Each new one can empty it."""
+    held = {}
+    class Sharing(own):
+        def __init__(self, *args):
+            self.__dict__ = held
+            if empties or not held: own.__init__(self, *args)
+    return Sharing
+
+def together(p, tests):
+    """A test that makes several calls. In C++, each test has a process of its own, so no other one notices an answer
+    that still remembers something from the call before."""
+    if any(name == "every_call_starts_fresh" for name, _ in tests): return []
+    space = module(p, function(p, p["solution"]))
+    if p["head"].startswith("class "):
+        name = MORE[p["slug"]]["name"]
+        for one, other in itertools.permutations([code for test, code in tests if test.startswith("random_")], 2):
+            other = [re.sub(rf"^(assert )?{name}\b", rf"\1other_{name}", line) for line in other]
+            code = one[:len(one) // 2] + other + one[len(one) // 2:]
+            if not any(passes({**space, title(p): sharing(space[title(p)], empties)}, code) for empties in (True, False)):
+                return [("two_at_once", code)]
+    own = {name for name, _, _ in lines(MORE[p["slug"]]["cpp_tests"])}
+    short = [code[0] for name, code in tests if len(code) == 1 and len(code[0]) < 200 and "_000" not in code[0] and name not in own]
+    results = {}
+    for line in short:
+        expected = line.partition(" == ")[2]
+        results.setdefault(expected or line, []).append(line)
+    def size(expected):
+        value = eval(expected, dict(space)) if " == " in results[expected][0] else expected
+        return value if isinstance(value, (int, float)) else len(value or "")
+    # Small and big ones in turns, or a maximum or a table from the call before could be right by chance.
+    order = sorted(results, key=size)
+    order = [expected for pair in zip(order, reversed(order)) for expected in pair][:len(order)]
+    calls = [line for lines in itertools.zip_longest(*map(results.get, order)) for line in lines if line][:5]
+    assert len(calls) == 5, (p["slug"], "too few short tests")
+    return [("every_call_starts_fresh", calls + calls[:2])]
+
 def argument(value, kind):
     if kind == "ListNode*": return f"linked({', '.join(map(repr, value))})" if value else "None"
     if kind == "TreeNode*": return f"tree({', '.join(map(repr, value))})" if value else "None"
@@ -475,6 +512,7 @@ if __name__ == "__main__":
         p = ALL[slug]
         info = dict(questions[slug], url=f"https://leetcode.com/problems/{slug}", stem=stem(slug), about=p["about"])
         py, cc, tests = info["stem"] + ".py", info["stem"] + ".cpp", written(p) + made(p)
+        tests += together(p, tests)
         counts.append(len(tests))
         files["python", py] = python_file(p, info, start(p))
         files["python", "tests/test_" + py] = python_tests(p, info, tests)

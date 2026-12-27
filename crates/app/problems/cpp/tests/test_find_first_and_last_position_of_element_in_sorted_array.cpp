@@ -218,3 +218,20 @@ void test_random_25() {
     vector<int> numbers = {4};
     assert(positions(numbers, 8) == vector<int>{-1, -1});
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {5, 7, 7, 8, 8, 10};
+    assert(positions(numbers, 8) == vector<int>{3, 4});
+    vector<int> numbers2 = {0, 1, 2, 2, 4, 4, 5, 5, 5, 6, 6, 6};
+    assert(positions(numbers2, 4) == vector<int>{4, 5});
+    vector<int> numbers3 = {5, 7, 7, 8, 8, 10};
+    assert(positions(numbers3, 6) == vector<int>{-1, -1});
+    vector<int> numbers4 = {0, 1, 1, 1, 2, 3, 4, 4};
+    assert(positions(numbers4, 4) == vector<int>{6, 7});
+    vector<int> numbers5 = {1, 2, 3};
+    assert(positions(numbers5, 2) == vector<int>{1, 1});
+    vector<int> numbers6 = {5, 7, 7, 8, 8, 10};
+    assert(positions(numbers6, 8) == vector<int>{3, 4});
+    vector<int> numbers7 = {0, 1, 2, 2, 4, 4, 5, 5, 5, 6, 6, 6};
+    assert(positions(numbers7, 4) == vector<int>{4, 5});
+}

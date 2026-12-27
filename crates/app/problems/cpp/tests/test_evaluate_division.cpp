@@ -279,3 +279,34 @@ void test_random_25() {
     vector<vector<string>> questions = {{"c", "e"}, {"q", "c"}, {"q", "b"}, {"c", "c"}};
     assert(test::rounded(divide(equations, results, questions)) == vector<double>{5.0, -1.0, -1.0, 1.0});
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<string>> equations = {{"a", "c"}, {"b", "c"}};
+    vector<double> results = {6.0, 2.0};
+    vector<vector<string>> questions = {{"a", "b"}};
+    assert(test::rounded(divide(equations, results, questions)) == vector<double>{3.0});
+    vector<vector<string>> equations2 = {{"a", "b"}, {"b", "c"}};
+    vector<double> results2 = {2.0, 3.0};
+    vector<vector<string>> questions2 = {{"a", "c"}, {"b", "a"}, {"a", "e"}, {"a", "a"}, {"x", "x"}};
+    assert(test::rounded(divide(equations2, results2, questions2)) == vector<double>{6.0, 0.5, -1.0, 1.0, -1.0});
+    vector<vector<string>> equations3 = {{"a", "b"}, {"b", "c"}, {"a", "c"}, {"d", "e"}};
+    vector<double> results3 = {2.0, 3.0, 6.0, 5.0};
+    vector<vector<string>> questions3 = {{"a", "d"}};
+    assert(test::rounded(divide(equations3, results3, questions3)) == vector<double>{-1.0});
+    vector<vector<string>> equations4 = {{"c", "e"}, {"c", "b"}};
+    vector<double> results4 = {5.0, 4.0};
+    vector<vector<string>> questions4 = {{"c", "e"}, {"q", "c"}, {"q", "b"}, {"c", "c"}};
+    assert(test::rounded(divide(equations4, results4, questions4)) == vector<double>{5.0, -1.0, -1.0, 1.0});
+    vector<vector<string>> equations5 = {{"a", "b"}, {"c", "d"}, {"a", "c"}};
+    vector<double> results5 = {2.0, 5.0, 3.0};
+    vector<vector<string>> questions5 = {{"b", "d"}};
+    assert(test::rounded(divide(equations5, results5, questions5)) == vector<double>{7.5});
+    vector<vector<string>> equations6 = {{"a", "c"}, {"b", "c"}};
+    vector<double> results6 = {6.0, 2.0};
+    vector<vector<string>> questions6 = {{"a", "b"}};
+    assert(test::rounded(divide(equations6, results6, questions6)) == vector<double>{3.0});
+    vector<vector<string>> equations7 = {{"a", "b"}, {"b", "c"}};
+    vector<double> results7 = {2.0, 3.0};
+    vector<vector<string>> questions7 = {{"a", "c"}, {"b", "a"}, {"a", "e"}, {"a", "a"}, {"x", "x"}};
+    assert(test::rounded(divide(equations7, results7, questions7)) == vector<double>{6.0, 0.5, -1.0, 1.0, -1.0});
+}

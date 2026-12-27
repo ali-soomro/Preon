@@ -154,3 +154,13 @@ def test_random_24():
 
 def test_random_25():
     assert and_range(58, 59) == 58
+
+
+def test_every_call_starts_fresh():
+    assert and_range(0, 0) == 0
+    assert and_range(2_147_483_647, 2_147_483_647) == 2_147_483_647
+    assert and_range(5, 7) == 4
+    assert and_range(2_147_483_646, 2_147_483_647) == 2_147_483_646
+    assert and_range(6, 6) == 6
+    assert and_range(0, 0) == 0
+    assert and_range(2_147_483_647, 2_147_483_647) == 2_147_483_647

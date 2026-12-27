@@ -75,6 +75,17 @@ void test_big_numbers() {
     assert(test::sorted(two_sum(numbers, 0)) == vector<int>{0, 2});
 }
 
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {3, 5, 1};
+    assert(test::sorted(two_sum(numbers, 8)) == vector<int>{0, 1});
+    vector<int> numbers2 = {5, 1, 3};
+    assert(test::sorted(two_sum(numbers2, 8)) == vector<int>{0, 2});
+    vector<int> numbers3 = {1, 3, 5};
+    assert(test::sorted(two_sum(numbers3, 8)) == vector<int>{1, 2});
+    vector<int> numbers4 = {2, 7, 11, 15};
+    assert(test::sorted(two_sum(numbers4, 9)) == vector<int>{0, 1});
+}
+
 void test_random_1() {
     vector<int> numbers = {-11, 24, -7, -16};
     assert(test::sorted(two_sum(numbers, -18)) == vector<int>{0, 2});

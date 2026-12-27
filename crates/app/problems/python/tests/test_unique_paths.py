@@ -155,3 +155,13 @@ def test_random_24():
 
 def test_random_25():
     assert paths(7, 6) == 462
+
+
+def test_every_call_starts_fresh():
+    assert paths(1, 9) == 1
+    assert paths(18, 18) == 2_333_606_220
+    assert paths(2, 2) == 2
+    assert paths(10, 10) == 48_620
+    assert paths(2, 3) == 3
+    assert paths(1, 9) == 1
+    assert paths(18, 18) == 2_333_606_220

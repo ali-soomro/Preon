@@ -188,3 +188,20 @@ void test_random_25() {
     vector<int> numbers = {7, 20, 17, 0};
     assert(test::groups(subsets(numbers)) == vector<vector<int>>{{}, {0}, {0, 7}, {0, 7, 17}, {0, 7, 17, 20}, {0, 7, 20}, {0, 17}, {0, 17, 20}, {0, 20}, {7}, {7, 17}, {7, 17, 20}, {7, 20}, {17}, {17, 20}, {20}});
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {0};
+    assert(test::groups(subsets(numbers)) == vector<vector<int>>{{}, {0}});
+    vector<int> numbers2 = {7, 20, 17, 0};
+    assert(test::groups(subsets(numbers2)) == vector<vector<int>>{{}, {0}, {0, 7}, {0, 7, 17}, {0, 7, 17, 20}, {0, 7, 20}, {0, 17}, {0, 17, 20}, {0, 20}, {7}, {7, 17}, {7, 17, 20}, {7, 20}, {17}, {17, 20}, {20}});
+    vector<int> numbers3 = {5};
+    assert(test::groups(subsets(numbers3)) == vector<vector<int>>{{}, {5}});
+    vector<int> numbers4 = {0, -5, -7, 19};
+    assert(test::groups(subsets(numbers4)) == vector<vector<int>>{{}, {-7}, {-7, -5}, {-7, -5, 0}, {-7, -5, 0, 19}, {-7, -5, 19}, {-7, 0}, {-7, 0, 19}, {-7, 19}, {-5}, {-5, 0}, {-5, 0, 19}, {-5, 19}, {0}, {0, 19}, {19}});
+    vector<int> numbers5 = {17};
+    assert(test::groups(subsets(numbers5)) == vector<vector<int>>{{}, {17}});
+    vector<int> numbers6 = {0};
+    assert(test::groups(subsets(numbers6)) == vector<vector<int>>{{}, {0}});
+    vector<int> numbers7 = {7, 20, 17, 0};
+    assert(test::groups(subsets(numbers7)) == vector<vector<int>>{{}, {0}, {0, 7}, {0, 7, 17}, {0, 7, 17, 20}, {0, 7, 20}, {0, 17}, {0, 17, 20}, {0, 20}, {7}, {7, 17}, {7, 17, 20}, {7, 20}, {17}, {17, 20}, {20}});
+}

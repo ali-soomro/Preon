@@ -166,3 +166,13 @@ def test_random_24():
 
 def test_random_25():
     assert to_roman(493) == 'CDXCIII'
+
+
+def test_every_call_starts_fresh():
+    assert to_roman(1) == "I"
+    assert to_roman(888) == "DCCCLXXXVIII"
+    assert to_roman(1000) == "M"
+    assert to_roman(2389) == 'MMCCCLXXXIX'
+    assert to_roman(5) == "V"
+    assert to_roman(1) == "I"
+    assert to_roman(888) == "DCCCLXXXVIII"

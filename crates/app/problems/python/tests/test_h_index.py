@@ -158,3 +158,13 @@ def test_random_24():
 
 def test_random_25():
     assert h_index([1, 1, 5, 6, 6, 7, 7]) == 5
+
+
+def test_every_call_starts_fresh():
+    assert h_index([0, 0]) == 0
+    assert h_index([1, 3, 6, 0, 6, 7, 6, 6, 6]) == 6
+    assert h_index([1, 3, 1]) == 1
+    assert h_index([1, 3, 7, 3, 7, 7, 5, 5, 1]) == 5
+    assert h_index([2, 2, 2, 2, 2]) == 2
+    assert h_index([0, 0]) == 0
+    assert h_index([1, 3, 6, 0, 6, 7, 6, 6, 6]) == 6

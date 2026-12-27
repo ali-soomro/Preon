@@ -204,3 +204,20 @@ void test_random_25() {
     vector<int> prices = {22, 53, 53, 29, 41};
     assert(max_profit(prices) == 31);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> prices = {7, 6, 4, 3, 1};
+    assert(max_profit(prices) == 0);
+    vector<int> prices2 = {59, 1, 43, 24, 60, 18, 31};
+    assert(max_profit(prices2) == 59);
+    vector<int> prices3 = {1, 2, 3, 4};
+    assert(max_profit(prices3) == 3);
+    vector<int> prices4 = {11, 1, 55, 26, 39, 58};
+    assert(max_profit(prices4) == 57);
+    vector<int> prices5 = {7, 1, 5, 3, 6, 4};
+    assert(max_profit(prices5) == 5);
+    vector<int> prices6 = {7, 6, 4, 3, 1};
+    assert(max_profit(prices6) == 0);
+    vector<int> prices7 = {59, 1, 43, 24, 60, 18, 31};
+    assert(max_profit(prices7) == 59);
+}

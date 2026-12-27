@@ -165,3 +165,13 @@ def test_random_24():
 
 def test_random_25():
     assert level_order(build_tree([8, -4, -15, 33, -18, -8, 15], [33, -15, -8, 15, -18, -4, 8])) == [8, None, -4, None, -18, -15, 15, None, 33, -8]
+
+
+def test_every_call_starts_fresh():
+    assert level_order(build_tree([-1], [-1])) == [-1]
+    assert level_order(build_tree([6, 9, 0, 17, 24, 36, -14, -18, 4], [9, 6, 0, 24, 4, -18, -14, 36, 17])) == [17, 0, 36, 6, None, 24, -14, None, 9, None, None, None, -18, None, None, None, 4]
+    assert level_order(build_tree([2, 1], [2, 1])) == [1, 2]
+    assert level_order(build_tree([18, -16, 24, 0, -2, 39, 2, 16, -17], [18, 0, 24, -2, 39, -16, 16, -17, 2])) == [2, -16, -17, 18, 39, 16, None, None, None, -2, None, None, None, 24, None, None, 0]
+    assert level_order(build_tree([9, 7], [9, 7])) == [7, 9]
+    assert level_order(build_tree([-1], [-1])) == [-1]
+    assert level_order(build_tree([6, 9, 0, 17, 24, 36, -14, -18, 4], [9, 6, 0, 24, 4, -18, -14, 36, 17])) == [17, 0, 36, 6, None, 24, -14, None, 9, None, None, None, -18, None, None, None, 4]

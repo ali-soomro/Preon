@@ -143,3 +143,13 @@ void test_random_24() {
 void test_random_25() {
     assert(first_bad(246, [](int version) { return version >= 143; }) == 143);
 }
+
+void test_every_call_starts_fresh() {
+    assert(first_bad(1, [](int version) { return true; }) == 1);
+    assert(first_bad(275, [](int version) { return version >= 213; }) == 213);
+    assert(first_bad(2, [](int version) { return version >= 2; }) == 2);
+    assert(first_bad(201, [](int version) { return version >= 178; }) == 178);
+    assert(first_bad(5, [](int version) { return version >= 4; }) == 4);
+    assert(first_bad(1, [](int version) { return true; }) == 1);
+    assert(first_bad(275, [](int version) { return version >= 213; }) == 213);
+}

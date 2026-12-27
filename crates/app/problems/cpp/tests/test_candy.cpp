@@ -224,3 +224,20 @@ void test_random_25() {
     vector<int> ratings = {6, 1};
     assert(fewest_sweets(ratings) == 3);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> ratings = {3};
+    assert(fewest_sweets(ratings) == 1);
+    vector<int> ratings2 = {3, 4, 1, 2, 3, 4, 6};
+    assert(fewest_sweets(ratings2) == 18);
+    vector<int> ratings3 = {2, 2, 2};
+    assert(fewest_sweets(ratings3) == 3);
+    vector<int> ratings4 = {4, 3, 4, 6, 5, 1, 0, 4};
+    assert(fewest_sweets(ratings4) == 17);
+    vector<int> ratings5 = {1, 2, 2};
+    assert(fewest_sweets(ratings5) == 4);
+    vector<int> ratings6 = {3};
+    assert(fewest_sweets(ratings6) == 1);
+    vector<int> ratings7 = {3, 4, 1, 2, 3, 4, 6};
+    assert(fewest_sweets(ratings7) == 18);
+}

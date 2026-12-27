@@ -211,3 +211,20 @@ void test_random_25() {
     vector<int> numbers = {-27, 30, 3, -27, -27, 11, 30, 3, 11, 11, 3, 30, -28};
     assert(find_single(numbers) == -28);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {1, 1, INT_MIN, 1};
+    assert(find_single(numbers) == INT_MIN);
+    vector<int> numbers2 = {-1, 2147483647, -1, -1};
+    assert(find_single(numbers2) == 2147483647);
+    vector<int> numbers3 = {-27, 30, 3, -27, -27, 11, 30, 3, 11, 11, 3, 30, -28};
+    assert(find_single(numbers3) == -28);
+    vector<int> numbers4 = {0, 1, 0, 1, 0, 1, 99};
+    assert(find_single(numbers4) == 99);
+    vector<int> numbers5 = {-5, 11, -5, 11, -22, -5, 11};
+    assert(find_single(numbers5) == -22);
+    vector<int> numbers6 = {1, 1, INT_MIN, 1};
+    assert(find_single(numbers6) == INT_MIN);
+    vector<int> numbers7 = {-1, 2147483647, -1, -1};
+    assert(find_single(numbers7) == 2147483647);
+}

@@ -209,3 +209,20 @@ void test_random_25() {
     vector<int> numbers = {0, 4};
     assert(search(numbers, 4) == 1);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {-1, 0, 3, 5, 9, 12};
+    assert(search(numbers, 2) == -1);
+    vector<int> numbers2 = {-33, -31, -27, -19, -14, -9, -5, 3, 5, 19};
+    assert(search(numbers2, 5) == 8);
+    vector<int> numbers3 = {1, 2, 3};
+    assert(search(numbers3, 1) == 0);
+    vector<int> numbers4 = {-40, -35, -28, -24, -14, -10, 8, 23, 24, 27};
+    assert(search(numbers4, 23) == 7);
+    vector<int> numbers5 = {1, 3};
+    assert(search(numbers5, 3) == 1);
+    vector<int> numbers6 = {-1, 0, 3, 5, 9, 12};
+    assert(search(numbers6, 2) == -1);
+    vector<int> numbers7 = {-33, -31, -27, -19, -14, -9, -5, 3, 5, 19};
+    assert(search(numbers7, 5) == 8);
+}

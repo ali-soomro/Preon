@@ -163,3 +163,13 @@ void test_random_24() {
 void test_random_25() {
     assert(fewest_edits("ddbcb", "adaddab") == 4);
 }
+
+void test_every_call_starts_fresh() {
+    assert(fewest_edits("same", "same") == 0);
+    assert(fewest_edits("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") == 100);
+    assert(fewest_edits("a", "b") == 1);
+    assert(fewest_edits("intention", "execution") == 5);
+    assert(fewest_edits("ab", "") == 2);
+    assert(fewest_edits("same", "same") == 0);
+    assert(fewest_edits("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") == 100);
+}

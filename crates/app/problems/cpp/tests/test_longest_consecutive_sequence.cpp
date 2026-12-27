@@ -214,3 +214,20 @@ void test_random_25() {
     vector<int> numbers = {1, 3, -3, 4, 11, -4, 1, 9, 2, 5, 1, 4};
     assert(longest_run(numbers) == 5);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {};
+    assert(longest_run(numbers) == 0);
+    vector<int> numbers2 = {0, 3, 7, 2, 5, 8, 4, 6, 0, 1};
+    assert(longest_run(numbers2) == 9);
+    vector<int> numbers3 = {9};
+    assert(longest_run(numbers3) == 1);
+    vector<int> numbers4 = {4, 12, 0, 5, -1, 3, 8, 7, 1, 2, 1};
+    assert(longest_run(numbers4) == 7);
+    vector<int> numbers5 = {1, 2, 10, 11};
+    assert(longest_run(numbers5) == 2);
+    vector<int> numbers6 = {};
+    assert(longest_run(numbers6) == 0);
+    vector<int> numbers7 = {0, 3, 7, 2, 5, 8, 4, 6, 0, 1};
+    assert(longest_run(numbers7) == 9);
+}

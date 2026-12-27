@@ -173,3 +173,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::after({"XXXOX", "XXOXX", "XXXXO"}) == vector<string>{"XXXOX", "XXXXX", "XXXXO"});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::after({"XXX", "XOX", "XXX"}) == vector<string>{"XXX", "XXX", "XXX"});
+    assert(test::after({"XOXOX", "XOOOX", "XOXXO", "XXOXX", "XOXOO", "XXOXX"}) == vector<string>{"XOXOX", "XOOOX", "XOXXO", "XXXXX", "XXXOO", "XXOXX"});
+    assert(test::after({"OXX", "XOX", "XXX"}) == vector<string>{"OXX", "XXX", "XXX"});
+    assert(test::after({"XOO", "OOX", "OXO", "XOX", "XOX", "XXX"}) == vector<string>{"XOO", "OOX", "OXO", "XXX", "XXX", "XXX"});
+    assert(test::after({"XXXX", "XOOX", "XXXX"}) == vector<string>{"XXXX", "XXXX", "XXXX"});
+    assert(test::after({"XXX", "XOX", "XXX"}) == vector<string>{"XXX", "XXX", "XXX"});
+    assert(test::after({"XOXOX", "XOOOX", "XOXXO", "XXOXX", "XOXOO", "XXOXX"}) == vector<string>{"XOXOX", "XOOOX", "XOXXO", "XXXXX", "XXXOO", "XXOXX"});
+}

@@ -209,3 +209,20 @@ void test_random_25() {
     vector<string> words = {"c", "b", "aaa", "bc"};
     assert(test::groups(group_anagrams(words)) == vector<vector<string>>{{"aaa"}, {"b"}, {"bc"}, {"c"}});
 }
+
+void test_every_call_starts_fresh() {
+    vector<string> words = {"a"};
+    assert(test::groups(group_anagrams(words)) == vector<vector<string>>{{"a"}});
+    vector<string> words2 = {"ba", "ca", "bcb", "aaa", "bb", "b", "a", "c"};
+    assert(test::groups(group_anagrams(words2)) == vector<vector<string>>{{"a"}, {"aaa"}, {"b"}, {"ba"}, {"bb"}, {"bcb"}, {"c"}, {"ca"}});
+    vector<string> words3 = {""};
+    assert(test::groups(group_anagrams(words3)) == vector<vector<string>>{{""}});
+    vector<string> words4 = {"ab", "xyz", "bcb", "abb", "aca", "yy", "b", "cca"};
+    assert(test::groups(group_anagrams(words4)) == vector<vector<string>>{{"ab"}, {"abb"}, {"aca"}, {"b"}, {"bcb"}, {"cca"}, {"xyz"}, {"yy"}});
+    vector<string> words5 = {"abc", "cab", "bca"};
+    assert(test::groups(group_anagrams(words5)) == vector<vector<string>>{{"abc", "bca", "cab"}});
+    vector<string> words6 = {"a"};
+    assert(test::groups(group_anagrams(words6)) == vector<vector<string>>{{"a"}});
+    vector<string> words7 = {"ba", "ca", "bcb", "aaa", "bb", "b", "a", "c"};
+    assert(test::groups(group_anagrams(words7)) == vector<vector<string>>{{"a"}, {"aaa"}, {"b"}, {"ba"}, {"bb"}, {"bcb"}, {"c"}, {"ca"}});
+}

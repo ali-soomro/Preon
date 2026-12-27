@@ -146,3 +146,13 @@ def test_random_24():
 
 def test_random_25():
     assert reverse_bits(713024488) == 398982740
+
+
+def test_every_call_starts_fresh():
+    assert reverse_bits(0) == 0
+    assert reverse_bits(2 ** 32 - 1) == 2 ** 32 - 1
+    assert reverse_bits(2 ** 31) == 1
+    assert reverse_bits(255) == 4_278_190_080
+    assert reverse_bits(4_294_901_760) == 65_535
+    assert reverse_bits(0) == 0
+    assert reverse_bits(2 ** 32 - 1) == 2 ** 32 - 1

@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(zigzag_levels(tree(17, 5, 10))) == [[17], [10, 5]]
+
+
+def test_every_call_starts_fresh():
+    assert plain(zigzag_levels(None)) == []
+    assert plain(zigzag_levels(tree(4, -4, -1, 5, None, None, -6, -6, None, -4, None, 2, 14, None, None, None, -5, None, None, 5))) == [[4], [-1, -4], [5, -6], [-4, -6], [2, 14], [-5], [5]]
+    assert plain(zigzag_levels(tree(1))) == [[1]]
+    assert plain(zigzag_levels(tree(-6, 19, 5, None, 14, 19, None, None, 16, None, None, None, -7, None, 16, -1))) == [[-6], [5, 19], [14, 19], [16], [-7], [16], [-1]]
+    assert plain(zigzag_levels(tree(1, 2, 3))) == [[1], [3, 2]]
+    assert plain(zigzag_levels(None)) == []
+    assert plain(zigzag_levels(tree(4, -4, -1, 5, None, None, -6, -6, None, -4, None, 2, 14, None, None, None, -5, None, None, 5))) == [[4], [-1, -4], [5, -6], [-4, -6], [2, 14], [-5], [5]]

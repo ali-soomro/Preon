@@ -158,3 +158,13 @@ def test_random_24():
 
 def test_random_25():
     assert is_palindrome(23228232) == False
+
+
+def test_every_call_starts_fresh():
+    assert is_palindrome(-121) == False
+    assert is_palindrome(121) == True
+    assert is_palindrome(10) == False
+    assert is_palindrome(0) == True
+    assert is_palindrome(1231) == False
+    assert is_palindrome(-121) == False
+    assert is_palindrome(121) == True

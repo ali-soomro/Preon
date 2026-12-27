@@ -150,3 +150,13 @@ def test_random_24():
 
 def test_random_25():
     assert smallest_window('ACAAAACBBA', 'CCAB') == 'CAAAACB'
+
+
+def test_every_call_starts_fresh():
+    assert smallest_window("a", "aa") == ""
+    assert smallest_window('DAACDDBDDCDC', 'DCCC') == 'CDDBDDCDC'
+    assert smallest_window('BBBABAB', 'BC') == ''
+    assert smallest_window('ACAAAACBBA', 'CCAB') == 'CAAAACB'
+    assert smallest_window("a", "a") == "a"
+    assert smallest_window("a", "aa") == ""
+    assert smallest_window('DAACDDBDDCDC', 'DCCC') == 'CDDBDDCDC'

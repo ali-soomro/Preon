@@ -235,3 +235,26 @@ void test_random_12() {
     assert(trie.starts_with("bb") == true);
     assert(trie.starts_with("abaa") == false);
 }
+
+void test_two_at_once() {
+    Trie trie;
+    trie.insert("a");
+    assert(trie.starts_with("a") == true);
+    assert(trie.search("a") == true);
+    assert(trie.starts_with("a") == true);
+    Trie other_trie;
+    other_trie.insert("ab");
+    other_trie.insert("ab");
+    assert(other_trie.search("a") == false);
+    other_trie.insert("bb");
+    assert(other_trie.starts_with("ab") == true);
+    other_trie.insert("ab");
+    other_trie.insert("bba");
+    assert(other_trie.starts_with("bb") == true);
+    trie.insert("aba");
+    assert(trie.starts_with("a") == true);
+    trie.insert("bbb");
+    assert(trie.search("a") == true);
+    trie.insert("bb");
+    trie.insert("bb");
+}

@@ -152,3 +152,13 @@ def test_random_24():
 
 def test_random_25():
     assert after([-18, -15, -11, 0, 0, 0, 0, 0], 3, [-18, -18, -7, 14, 17], 5) == [-18, -18, -18, -15, -11, -7, 14, 17]
+
+
+def test_every_call_starts_fresh():
+    assert after([0], 0, [1], 1) == [1]
+    assert after(list(range(0, 400, 2)) + [0] * 200, 200, list(range(1, 400, 2)), 200) == list(range(400))
+    assert after([0], 0, [-12], 1) == [-12]
+    assert after([-18, -6, -5, -2, 14, 0, 0, 0, 0, 0], 5, [-16, -8, 2, 12, 16], 5) == [-18, -16, -8, -6, -5, -2, 2, 12, 14, 16]
+    assert after([0, 0], 0, [-13, 19], 2) == [-13, 19]
+    assert after([0], 0, [1], 1) == [1]
+    assert after(list(range(0, 400, 2)) + [0] * 200, 200, list(range(1, 400, 2)), 200) == list(range(400))

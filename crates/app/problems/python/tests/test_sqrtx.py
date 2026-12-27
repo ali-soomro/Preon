@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert whole_root(1614352041) == 40179
+
+
+def test_every_call_starts_fresh():
+    assert whole_root(0) == 0
+    assert whole_root(4_611_686_018_427_387_904) == 2_147_483_648
+    assert whole_root(1) == 1
+    assert whole_root(4_611_686_018_427_387_903) == 2_147_483_647
+    assert whole_root(8) == 2
+    assert whole_root(0) == 0
+    assert whole_root(4_611_686_018_427_387_904) == 2_147_483_648

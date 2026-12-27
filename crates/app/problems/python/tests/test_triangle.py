@@ -154,3 +154,13 @@ def test_random_24():
 
 def test_random_25():
     assert smallest_path([[-1], [6, 1]]) == 0
+
+
+def test_every_call_starts_fresh():
+    assert smallest_path([[-5], [7, 3], [7, 9, -1], [1, -5, -5, 5], [-4, 6, -4, -5, 2]]) == -13
+    assert smallest_path([[8], [-1, 4], [7, 8, -1], [-3, -2, 8, 5], [7, 5, 6, 6, 6]]) == 16
+    assert smallest_path([[-1], [-2, -3], [-9, -4, -5]]) == -12
+    assert smallest_path([[9], [0, 9], [3, 7, -3]]) == 12
+    assert smallest_path([[-10]]) == -10
+    assert smallest_path([[-5], [7, 3], [7, 9, -1], [1, -5, -5, 5], [-4, 6, -4, -5, 2]]) == -13
+    assert smallest_path([[8], [-1, 4], [7, 8, -1], [-3, -2, 8, 5], [7, 5, 6, 6, 6]]) == 16

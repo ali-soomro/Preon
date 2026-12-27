@@ -169,3 +169,13 @@ def test_random_24():
 
 def test_random_25():
     assert has_path(tree(0, 8, -2), 0) == False
+
+
+def test_every_call_starts_fresh():
+    assert has_path(tree(1, 2, 3), 5) == False
+    assert has_path(tree(5, 4, 8, 11, None, 13, 4, 7, 2, None, None, None, 1), 22) == True
+    assert has_path(None, 0) == False
+    assert has_path(tree(-2, None, -3), -5) == True
+    assert has_path(tree(1, 2), 1) == False
+    assert has_path(tree(1, 2, 3), 5) == False
+    assert has_path(tree(5, 4, 8, 11, None, 13, 4, 7, 2, None, None, None, 1), 22) == True

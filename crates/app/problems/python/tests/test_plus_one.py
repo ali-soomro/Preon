@@ -151,3 +151,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(add_one([2, 8, 1, 7, 5, 9, 9, 9])) == [2, 8, 1, 7, 6, 0, 0, 0]
+
+
+def test_every_call_starts_fresh():
+    assert plain(add_one([0])) == [1]
+    assert plain(add_one([9] * 25)) == [1] + [0] * 25
+    assert plain(add_one([9])) == [1, 0]
+    assert plain(add_one([2, 8, 1, 7, 5, 9, 9, 9])) == [2, 8, 1, 7, 6, 0, 0, 0]
+    assert plain(add_one([9, 8])) == [9, 9]
+    assert plain(add_one([0])) == [1]
+    assert plain(add_one([9] * 25)) == [1] + [0] * 25

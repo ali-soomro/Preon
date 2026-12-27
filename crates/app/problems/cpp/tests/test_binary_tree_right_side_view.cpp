@@ -167,3 +167,13 @@ void test_random_24() {
 void test_random_25() {
     assert(right_view(test::tree({4, -1, 14, null, 11})) == vector<int>{4, 14, 11});
 }
+
+void test_every_call_starts_fresh() {
+    assert(right_view(nullptr) == vector<int>{});
+    assert(right_view(test::tree({13, 19, 8, null, null, 5, null, 15, -1, -8, 16, null, null, null, null, null, 19, 18, 20})) == vector<int>{13, 8, 5, -1, 16, 19, 20});
+    assert(right_view(test::tree({4})) == vector<int>{4});
+    assert(right_view(test::tree({-7, 0, 18, null, 18, null, 3, -9, null, null, 1, null, null, 20, null, null, -5})) == vector<int>{-7, 18, 3, 1, 20, -5});
+    assert(right_view(test::tree({1, null, 3})) == vector<int>{1, 3});
+    assert(right_view(nullptr) == vector<int>{});
+    assert(right_view(test::tree({13, 19, 8, null, null, 5, null, 15, -1, -8, 16, null, null, null, null, null, 19, 18, 20})) == vector<int>{13, 8, 5, -1, 16, 19, 20});
+}

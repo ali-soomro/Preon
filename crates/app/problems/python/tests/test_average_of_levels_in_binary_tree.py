@@ -175,3 +175,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(rounded(averages(tree(-2, -1, None, 2, 17, None, None, None, 0, -3, -2, 12, None, None, 3, None, 3)))) == [-2.0, -1.0, 9.5, 0.0, -2.5, 7.5, 3.0]
+
+
+def test_every_call_starts_fresh():
+    assert plain(rounded(averages(tree(5)))) == [5]
+    assert plain(rounded(averages(tree(-2, -1, None, 2, 17, None, None, None, 0, -3, -2, 12, None, None, 3, None, 3)))) == [-2.0, -1.0, 9.5, 0.0, -2.5, 7.5, 3.0]
+    assert plain(rounded(averages(tree(0, -1, -2)))) == [0, -1.5]
+    assert plain(rounded(averages(tree(-4, 12, None, 9, None, None, 7, 5, None, None, -2)))) == [-4.0, 12.0, 9.0, 7.0, 5.0, -2.0]
+    assert plain(rounded(averages(tree(1, 0, 4)))) == [1, 2]
+    assert plain(rounded(averages(tree(5)))) == [5]
+    assert plain(rounded(averages(tree(-2, -1, None, 2, 17, None, None, None, 0, -3, -2, 12, None, None, 3, None, 3)))) == [-2.0, -1.0, 9.5, 0.0, -2.5, 7.5, 3.0]

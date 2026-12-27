@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert longest_palindrome('baaaccdccaaadc') == 'aaaccdccaaa'
+
+
+def test_every_call_starts_fresh():
+    assert longest_palindrome("a") == "a"
+    assert longest_palindrome("ab" * 400 + "c" + "ba" * 400) == "ab" * 400 + "c" + "ba" * 400
+    assert len(longest_palindrome("abc" * 700)) == 1
+    assert longest_palindrome('baaaccdccaaadc') == 'aaaccdccaaa'
+    assert longest_palindrome("cbbd") == "bb"
+    assert longest_palindrome("a") == "a"
+    assert longest_palindrome("ab" * 400 + "c" + "ba" * 400) == "ab" * 400 + "c" + "ba" * 400

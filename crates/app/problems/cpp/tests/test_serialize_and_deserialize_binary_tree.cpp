@@ -205,3 +205,13 @@ void test_random_24() {
 void test_random_25() {
     test::round_trip({12, -112, -51, -94, -90, -82, null, null, null, -84, 29, null, null, null, null, 93, null, null, -118});
 }
+
+void test_every_call_starts_fresh() {
+    test::round_trip({});
+    test::round_trip({12, -112, -51, -94, -90, -82, null, null, null, -84, 29, null, null, null, null, 93, null, null, -118});
+    test::round_trip({7});
+    test::round_trip({117, 44, 110, 3, 118, 53, null, null, -82, 11, 7, null, null, null, null, null, 41});
+    test::round_trip({-37, 7});
+    test::round_trip({});
+    test::round_trip({12, -112, -51, -94, -90, -82, null, null, null, -84, 29, null, null, null, null, 93, null, null, -118});
+}

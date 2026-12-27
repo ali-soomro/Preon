@@ -188,3 +188,20 @@ void test_random_25() {
     vector<vector<char>> grid = {{'1', '0', '0', '1', '0'}, {'1', '0', '1', '0', '0'}, {'0', '0', '1', '1', '0'}, {'1', '0', '1', '0', '1'}};
     assert(count_islands(grid) == 5);
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<char>> grid = {{'0', '0', '0'}, {'0', '0', '0'}};
+    assert(count_islands(grid) == 0);
+    vector<vector<char>> grid2 = {{'1', '0', '1'}, {'0', '1', '0'}, {'1', '0', '1'}};
+    assert(count_islands(grid2) == 5);
+    vector<vector<char>> grid3 = {{'1', '1', '1', '1', '0'}, {'1', '1', '0', '1', '0'}, {'1', '1', '0', '0', '0'}, {'0', '0', '0', '0', '0'}};
+    assert(count_islands(grid3) == 1);
+    vector<vector<char>> grid4 = {{'0', '1', '1', '1', '1'}, {'1', '0', '0', '0', '1'}, {'1', '1', '0', '0', '0'}, {'1', '0', '1', '0', '1'}};
+    assert(count_islands(grid4) == 4);
+    vector<vector<char>> grid5 = {{'1', '0', '1', '1', '0'}};
+    assert(count_islands(grid5) == 2);
+    vector<vector<char>> grid6 = {{'0', '0', '0'}, {'0', '0', '0'}};
+    assert(count_islands(grid6) == 0);
+    vector<vector<char>> grid7 = {{'1', '0', '1'}, {'0', '1', '0'}, {'1', '0', '1'}};
+    assert(count_islands(grid7) == 5);
+}

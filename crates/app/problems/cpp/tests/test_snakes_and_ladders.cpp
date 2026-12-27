@@ -198,3 +198,20 @@ void test_random_25() {
     vector<vector<int>> board = {{-1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1}, {-1, -1, -1, 6, -1}, {-1, -1, -1, -1, -1}};
     assert(fewest_rolls(board) == 5);
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> board = {{1, -1, -1}, {1, 1, 1}, {-1, 1, 1}};
+    assert(fewest_rolls(board) == -1);
+    vector<vector<int>> board2 = {{-1, -1, -1, -1, -1}, {-1, 18, -1, -1, -1}, {-1, -1, -1, -1, -1}, {-1, -1, 1, -1, -1}, {-1, -1, -1, -1, -1}};
+    assert(fewest_rolls(board2) == 5);
+    vector<vector<int>> board3 = {{-1, -1}, {-1, 3}};
+    assert(fewest_rolls(board3) == 1);
+    vector<vector<int>> board4 = {{-1, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1}, {-1, 35, -1, -1, 13, -1}, {-1, -1, -1, -1, -1, -1}, {-1, 15, -1, -1, -1, -1}};
+    assert(fewest_rolls(board4) == 4);
+    vector<vector<int>> board5 = {{-1, -1, -1, -1}, {16, -1, -1, -1}, {-1, -1, -1, -1}, {-1, 9, -1, -1}};
+    assert(fewest_rolls(board5) == 2);
+    vector<vector<int>> board6 = {{1, -1, -1}, {1, 1, 1}, {-1, 1, 1}};
+    assert(fewest_rolls(board6) == -1);
+    vector<vector<int>> board7 = {{-1, -1, -1, -1, -1}, {-1, 18, -1, -1, -1}, {-1, -1, -1, -1, -1}, {-1, -1, 1, -1, -1}, {-1, -1, -1, -1, -1}};
+    assert(fewest_rolls(board7) == 5);
+}

@@ -203,3 +203,20 @@ void test_random_25() {
     vector<int> numbers = {8, 14, 6, 1, 1};
     assert(can_partition(numbers) == true);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {1, 2, 3, 5};
+    assert(can_partition(numbers) == false);
+    vector<int> numbers2 = {1, 5, 11, 5};
+    assert(can_partition(numbers2) == true);
+    vector<int> numbers3 = {2};
+    assert(can_partition(numbers3) == false);
+    vector<int> numbers4 = {4, 4};
+    assert(can_partition(numbers4) == true);
+    vector<int> numbers5 = {1, 1, 4};
+    assert(can_partition(numbers5) == false);
+    vector<int> numbers6 = {1, 2, 3, 5};
+    assert(can_partition(numbers6) == false);
+    vector<int> numbers7 = {1, 5, 11, 5};
+    assert(can_partition(numbers7) == true);
+}

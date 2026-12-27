@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert can_split('bc', ['ccc', 'c', 'bca']) == False
+
+
+def test_every_call_starts_fresh():
+    assert can_split("catsandog", ["cats", "dog", "sand", "and", "cat"]) == False
+    assert can_split("applepenapple", ["apple", "pen"]) == True
+    assert can_split("ab", ["a"]) == False
+    assert can_split("leetcode", ["leet", "code"]) == True
+    assert can_split("a" * 150 + "b", ["a", "aa", "aaa", "aaaa"]) == False
+    assert can_split("catsandog", ["cats", "dog", "sand", "and", "cat"]) == False
+    assert can_split("applepenapple", ["apple", "pen"]) == True

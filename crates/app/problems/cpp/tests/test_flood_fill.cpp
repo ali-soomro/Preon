@@ -173,3 +173,20 @@ void test_random_25() {
     vector<vector<int>> image = {{1, 1, 0, 1}, {0, 1, 0, 1}, {1, 1, 1, 0}, {1, 1, 0, 1}};
     assert(flood_fill(image, 3, 0, 0) == vector<vector<int>>{{0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 0}, {0, 0, 0, 1}});
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> image = {{3}};
+    assert(flood_fill(image, 0, 0, 4) == vector<vector<int>>{{4}});
+    vector<vector<int>> image2 = {{1, 1, 0, 1}, {0, 1, 0, 1}, {1, 1, 1, 0}, {1, 1, 0, 1}};
+    assert(flood_fill(image2, 3, 0, 0) == vector<vector<int>>{{0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 0}, {0, 0, 0, 1}});
+    vector<vector<int>> image3 = {{1, 2, 1}};
+    assert(flood_fill(image3, 0, 0, 2) == vector<vector<int>>{{2, 2, 1}});
+    vector<vector<int>> image4 = {{1}, {1}, {1}, {1}};
+    assert(flood_fill(image4, 1, 0, 3) == vector<vector<int>>{{3}, {3}, {3}, {3}});
+    vector<vector<int>> image5 = {{1, 1, 1}};
+    assert(flood_fill(image5, 0, 1, 2) == vector<vector<int>>{{2, 2, 2}});
+    vector<vector<int>> image6 = {{3}};
+    assert(flood_fill(image6, 0, 0, 4) == vector<vector<int>>{{4}});
+    vector<vector<int>> image7 = {{1, 1, 0, 1}, {0, 1, 0, 1}, {1, 1, 1, 0}, {1, 1, 0, 1}};
+    assert(flood_fill(image7, 3, 0, 0) == vector<vector<int>>{{0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 0}, {0, 0, 0, 1}});
+}

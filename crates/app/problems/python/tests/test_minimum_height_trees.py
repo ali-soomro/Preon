@@ -150,3 +150,13 @@ def test_random_24():
 
 def test_random_25():
     assert sorted(best_roots(7, [[1, 6], [3, 1], [3, 5], [0, 2], [5, 4], [0, 3]])) == [3]
+
+
+def test_every_call_starts_fresh():
+    assert sorted(best_roots(4, [[1, 0], [1, 2], [1, 3]])) == [1]
+    assert sorted(best_roots(9, [[5, 8], [6, 0], [1, 8], [7, 4], [7, 3], [5, 2], [3, 2], [8, 6]])) == [2, 5]
+    assert sorted(best_roots(1, [])) == [0]
+    assert sorted(best_roots(6, [[5, 2], [2, 3], [4, 0], [4, 3], [5, 1]])) == [2, 3]
+    assert sorted(best_roots(5, [[i, i + 1] for i in range(4)])) == [2]
+    assert sorted(best_roots(4, [[1, 0], [1, 2], [1, 3]])) == [1]
+    assert sorted(best_roots(9, [[5, 8], [6, 0], [1, 8], [7, 4], [7, 3], [5, 2], [3, 2], [8, 6]])) == [2, 5]

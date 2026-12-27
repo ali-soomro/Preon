@@ -148,3 +148,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::after({{-1, 19, -3}, {8, 10, -4}, {16, 19, 1}}) == vector<vector<int>>{{16, 8, -1}, {19, 10, 19}, {1, -4, -3}});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::after({{1, 2}, {3, 4}}) == vector<vector<int>>{{3, 1}, {4, 2}});
+    assert(test::after({{11, 14, 11, 18}, {-2, -7, 18, 14}, {-6, 4, 2, -1}, {11, 15, -2, 17}}) == vector<vector<int>>{{11, -6, -2, 11}, {15, 4, -7, 14}, {-2, 2, 18, 11}, {17, -1, 14, 18}});
+    assert(test::after({{1, 1}, {2, 2}}) == vector<vector<int>>{{2, 1}, {2, 1}});
+    assert(test::after({{-5, 16, -9, 16}, {12, 18, 12, 5}, {0, 5, -7, 6}, {7, 16, 5, 11}}) == vector<vector<int>>{{7, 0, 12, -5}, {16, 5, 18, 16}, {5, -7, 12, -9}, {11, 6, 5, 16}});
+    assert(test::after({{-1, -2}, {-3, -4}}) == vector<vector<int>>{{-3, -1}, {-4, -2}});
+    assert(test::after({{1, 2}, {3, 4}}) == vector<vector<int>>{{3, 1}, {4, 2}});
+    assert(test::after({{11, 14, 11, 18}, {-2, -7, 18, 14}, {-6, 4, 2, -1}, {11, 15, -2, 17}}) == vector<vector<int>>{{11, -6, -2, 11}, {15, 4, -7, 14}, {-2, 2, 18, 11}, {17, -1, 14, 18}});
+}

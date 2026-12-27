@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert nearby_duplicate([6, 3, 7, 5, 4, 2], 5) == False
+
+
+def test_every_call_starts_fresh():
+    assert nearby_duplicate([1, 2, 3, 1, 2, 3], 2) == False
+    assert nearby_duplicate([1, 2, 3, 1], 3) == True
+    assert nearby_duplicate([5, 6, 5], 1) == False
+    assert nearby_duplicate([1, 0, 1, 1], 1) == True
+    assert nearby_duplicate([1, 1], 0) == False
+    assert nearby_duplicate([1, 2, 3, 1, 2, 3], 2) == False
+    assert nearby_duplicate([1, 2, 3, 1], 3) == True

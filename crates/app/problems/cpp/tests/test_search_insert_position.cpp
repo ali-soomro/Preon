@@ -199,3 +199,20 @@ void test_random_25() {
     vector<int> numbers = {-40, -34};
     assert(insert_position(numbers, 21) == 2);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {1, 3, 5, 6};
+    assert(insert_position(numbers, 0) == 0);
+    vector<int> numbers2 = {-39, -23, -11, 5, 9, 13, 15, 31, 33, 36};
+    assert(insert_position(numbers2, 36) == 9);
+    vector<int> numbers3 = {1, 3, 5, 6};
+    assert(insert_position(numbers3, 2) == 1);
+    vector<int> numbers4 = {-35, -29, -28, -16, -9, 0, 12, 15, 34};
+    assert(insert_position(numbers4, 23) == 8);
+    vector<int> numbers5 = {1, 3, 5, 6};
+    assert(insert_position(numbers5, 5) == 2);
+    vector<int> numbers6 = {1, 3, 5, 6};
+    assert(insert_position(numbers6, 0) == 0);
+    vector<int> numbers7 = {-39, -23, -11, 5, 9, 13, 15, 31, 33, 36};
+    assert(insert_position(numbers7, 36) == 9);
+}

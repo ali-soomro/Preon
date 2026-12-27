@@ -172,3 +172,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::values(add(test::linked({4, 3, 5}), test::linked({1, 4, 4}))) == vector<int>{5, 7, 9});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::values(add(test::linked({0}), test::linked({0}))) == vector<int>{0});
+    assert(test::values(add(test::linked({9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9}), test::linked({1}))) == vector<int>{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1});
+    assert(test::values(add(test::linked({5}), test::linked({5}))) == vector<int>{0, 1});
+    assert(test::values(add(test::linked({9, 9, 9, 9, 9, 9, 9}), test::linked({9, 9, 9, 9}))) == vector<int>{8, 9, 9, 9, 0, 0, 0, 1});
+    assert(test::values(add(test::linked({1, 8}), test::linked({0}))) == vector<int>{1, 8});
+    assert(test::values(add(test::linked({0}), test::linked({0}))) == vector<int>{0});
+    assert(test::values(add(test::linked({9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9}), test::linked({1}))) == vector<int>{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1});
+}

@@ -166,3 +166,13 @@ def test_random_24():
 
 def test_random_25():
     assert find_text('abbbbabb', 'ab') == 0
+
+
+def test_every_call_starts_fresh():
+    assert find_text("leetcode", "leeto") == -1
+    assert find_text('aabababbaaa', 'baa') == 7
+    assert find_text("sadbutsad", "sad") == 0
+    assert find_text('bbbbbbabbb', 'a') == 6
+    assert find_text("aaab", "aab") == 1
+    assert find_text("leetcode", "leeto") == -1
+    assert find_text('aabababbaaa', 'baa') == 7

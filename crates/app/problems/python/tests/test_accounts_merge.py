@@ -148,3 +148,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(sorted(merge_accounts([['Ann', 'a3@x'], ['Bob', 'b2@x', 'b6@x', 'b7@x'], ['Bob', 'b4@x']]))) == [['Ann', 'a3@x'], ['Bob', 'b2@x', 'b6@x', 'b7@x'], ['Bob', 'b4@x']]
+
+
+def test_every_call_starts_fresh():
+    assert plain(sorted(merge_accounts([["A", "1@x", "2@x"], ["A", "3@x", "4@x"], ["A", "2@x", "3@x"]]))) == [["A", "1@x", "2@x", "3@x", "4@x"]]
+    assert plain(sorted(merge_accounts([['Ann', 'a3@x'], ['Bob', 'b2@x', 'b6@x', 'b7@x'], ['Bob', 'b4@x']]))) == [['Ann', 'a3@x'], ['Bob', 'b2@x', 'b6@x', 'b7@x'], ['Bob', 'b4@x']]
+    assert plain(sorted(merge_accounts([["A", "b@x", "a@x", "b@x"]]))) == [["A", "a@x", "b@x"]]
+    assert plain(sorted(merge_accounts([['Ann', 'a3@x'], ['Bob', 'b5@x'], ['Ann', 'a5@x']]))) == [['Ann', 'a3@x'], ['Ann', 'a5@x'], ['Bob', 'b5@x']]
+    assert plain(merge_accounts([["A", "1@x", "5@x"], ["A", "2@x"], ["A", "3@x"], ["A", "1@x", "2@x", "3@x"], ["A", "4@x", "5@x"]])) == [["A", "1@x", "2@x", "3@x", "4@x", "5@x"]]
+    assert plain(sorted(merge_accounts([["A", "1@x", "2@x"], ["A", "3@x", "4@x"], ["A", "2@x", "3@x"]]))) == [["A", "1@x", "2@x", "3@x", "4@x"]]
+    assert plain(sorted(merge_accounts([['Ann', 'a3@x'], ['Bob', 'b2@x', 'b6@x', 'b7@x'], ['Bob', 'b4@x']]))) == [['Ann', 'a3@x'], ['Bob', 'b2@x', 'b6@x', 'b7@x'], ['Bob', 'b4@x']]

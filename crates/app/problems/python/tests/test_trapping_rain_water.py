@@ -158,3 +158,13 @@ def test_random_24():
 
 def test_random_25():
     assert water([7, 2, 2, 7, 4, 1]) == 10
+
+
+def test_every_call_starts_fresh():
+    assert water([1, 2, 3]) == 0
+    assert water([5, 7, 4, 2, 0, 3, 7, 1, 1, 5]) == 27
+    assert water([7, 5, 6, 0]) == 1
+    assert water([7, 5, 0, 5, 7, 1, 4, 2, 4, 4, 4, 5]) == 22
+    assert water([3, 3, 1, 5]) == 2
+    assert water([1, 2, 3]) == 0
+    assert water([5, 7, 4, 2, 0, 3, 7, 1, 1, 5]) == 27

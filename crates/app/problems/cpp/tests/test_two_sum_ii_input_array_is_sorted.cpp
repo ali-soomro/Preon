@@ -204,3 +204,20 @@ void test_random_25() {
     vector<int> numbers = {-19, -15, -7, -4, 2, 9, 19, 21, 21};
     assert(two_sum(numbers, -6) == vector<int>{2, 6});
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {2, 7, 11, 15};
+    assert(two_sum(numbers, 9) == vector<int>{1, 2});
+    vector<int> numbers2 = {-19, -15, -7, -4, 2, 9, 19, 21, 21};
+    assert(two_sum(numbers2, -6) == vector<int>{2, 6});
+    vector<int> numbers3 = {2, 3, 4};
+    assert(two_sum(numbers3, 6) == vector<int>{1, 3});
+    vector<int> numbers4 = {-20, -16, -11, -10, 9, 16, 17, 21};
+    assert(two_sum(numbers4, 37) == vector<int>{6, 8});
+    vector<int> numbers5 = {1, 3, 3, 8};
+    assert(two_sum(numbers5, 6) == vector<int>{2, 3});
+    vector<int> numbers6 = {2, 7, 11, 15};
+    assert(two_sum(numbers6, 9) == vector<int>{1, 2});
+    vector<int> numbers7 = {-19, -15, -7, -4, 2, 9, 19, 21, 21};
+    assert(two_sum(numbers7, -6) == vector<int>{2, 6});
+}

@@ -146,3 +146,13 @@ def test_random_24():
 
 def test_random_25():
     assert find_single([-13, -13, -15]) == -15
+
+
+def test_every_call_starts_fresh():
+    assert find_single([1, -2_147_483_648, 1]) == -2_147_483_648
+    assert find_single([16, -6, -4, 9, 9, 16, -6, 28, -4]) == 28
+    assert find_single([22, -29, 23, 23, 22, 0, 0]) == -29
+    assert find_single([-2, -2, -20, 13, 13, -20, -23, -25, -23, -25, 24]) == 24
+    assert find_single([15, -9, 15, -9, -28]) == -28
+    assert find_single([1, -2_147_483_648, 1]) == -2_147_483_648
+    assert find_single([16, -6, -4, 9, 9, 16, -6, 28, -4]) == 28

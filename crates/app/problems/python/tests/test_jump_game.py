@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert can_reach_end([1, 2, 2, 2, 1]) == True
+
+
+def test_every_call_starts_fresh():
+    assert can_reach_end([3, 2, 1, 0, 4]) == False
+    assert can_reach_end([2, 3, 1, 1, 4]) == True
+    assert can_reach_end([0, 1]) == False
+    assert can_reach_end([0]) == True
+    assert can_reach_end([1, 1, 0, 1]) == False
+    assert can_reach_end([3, 2, 1, 0, 4]) == False
+    assert can_reach_end([2, 3, 1, 1, 4]) == True

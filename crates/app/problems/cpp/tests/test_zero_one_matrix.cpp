@@ -170,3 +170,20 @@ void test_random_25() {
     vector<vector<int>> grid = {{1, 1, 1, 0}};
     assert(distances(grid) == vector<vector<int>>{{3, 2, 1, 0}});
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> grid = {{1, 1, 0, 1}};
+    assert(distances(grid) == vector<vector<int>>{{2, 1, 0, 1}});
+    vector<vector<int>> grid2 = {{1, 1}, {1, 1}, {0, 1}, {1, 1}, {1, 1}};
+    assert(distances(grid2) == vector<vector<int>>{{2, 3}, {1, 2}, {0, 1}, {1, 2}, {2, 3}});
+    vector<vector<int>> grid3 = {{0, 1, 1, 1, 0}};
+    assert(distances(grid3) == vector<vector<int>>{{0, 1, 2, 1, 0}});
+    vector<vector<int>> grid4 = {{1, 1, 1, 1}, {0, 1, 1, 1}, {1, 1, 1, 0}, {1, 1, 1, 1}, {1, 1, 1, 1}};
+    assert(distances(grid4) == vector<vector<int>>{{1, 2, 3, 2}, {0, 1, 2, 1}, {1, 2, 1, 0}, {2, 3, 2, 1}, {3, 4, 3, 2}});
+    vector<vector<int>> grid5 = {{1, 1, 1, 0}};
+    assert(distances(grid5) == vector<vector<int>>{{3, 2, 1, 0}});
+    vector<vector<int>> grid6 = {{1, 1, 0, 1}};
+    assert(distances(grid6) == vector<vector<int>>{{2, 1, 0, 1}});
+    vector<vector<int>> grid7 = {{1, 1}, {1, 1}, {0, 1}, {1, 1}, {1, 1}};
+    assert(distances(grid7) == vector<vector<int>>{{2, 3}, {1, 2}, {0, 1}, {1, 2}, {2, 3}});
+}

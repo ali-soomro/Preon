@@ -172,3 +172,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::values(middle(test::linked({-5, 14, 4, 4, -7, -3, 4, -11}))) == vector<int>{-7, -3, 4, -11});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::values(middle(test::linked({1}))) == vector<int>{1});
+    assert(test::values(middle(test::linked(test::range(0, 1001)))) == test::range(500, 1001));
+    assert(test::values(middle(test::linked({1, 2}))) == vector<int>{2});
+    assert(test::values(middle(test::linked({-19, 4, 19, 8, -8, 17, -12, -3, -18, 7, 18, -14}))) == vector<int>{-12, -3, -18, 7, 18, -14});
+    assert(test::values(middle(test::linked({8, 6}))) == vector<int>{6});
+    assert(test::values(middle(test::linked({1}))) == vector<int>{1});
+    assert(test::values(middle(test::linked(test::range(0, 1001)))) == test::range(500, 1001));
+}

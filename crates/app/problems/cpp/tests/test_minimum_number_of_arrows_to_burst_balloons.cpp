@@ -198,3 +198,20 @@ void test_random_25() {
     vector<vector<int>> balloons = {{0, 3}, {18, 19}, {20, 23}, {-4, -2}, {3, 8}, {5, 9}};
     assert(fewest_arrows(balloons) == 5);
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> balloons = {{1, 2}};
+    assert(fewest_arrows(balloons) == 1);
+    vector<vector<int>> balloons2 = {{6, 7}, {10, 11}, {-5, -1}, {15, 18}, {12, 14}, {18, 22}};
+    assert(fewest_arrows(balloons2) == 5);
+    vector<vector<int>> balloons3 = {{10, 16}, {2, 8}, {1, 6}, {7, 12}};
+    assert(fewest_arrows(balloons3) == 2);
+    vector<vector<int>> balloons4 = {{1, 2}, {3, 4}, {5, 6}, {7, 8}};
+    assert(fewest_arrows(balloons4) == 4);
+    vector<vector<int>> balloons5 = {{1, 20}, {2, 3}, {5, 6}, {8, 9}};
+    assert(fewest_arrows(balloons5) == 3);
+    vector<vector<int>> balloons6 = {{1, 2}};
+    assert(fewest_arrows(balloons6) == 1);
+    vector<vector<int>> balloons7 = {{6, 7}, {10, 11}, {-5, -1}, {15, 18}, {12, 14}, {18, 22}};
+    assert(fewest_arrows(balloons7) == 5);
+}

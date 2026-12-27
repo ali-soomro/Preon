@@ -158,3 +158,13 @@ def test_random_24():
 
 def test_random_25():
     assert values(remove_from_end(linked(20, 17, 1, 3, 8, 4, -1, -3), 8)) == [17, 1, 3, 8, 4, -1, -3]
+
+
+def test_every_call_starts_fresh():
+    assert values(remove_from_end(linked(1, 2), 2)) == [2]
+    assert values(remove_from_end(linked(10, -9, 19, 16, -15, 10, -19, 11, 3), 2)) == [10, -9, 19, 16, -15, 10, -19, 3]
+    assert values(remove_from_end(linked(1, 2), 1)) == [1]
+    assert values(remove_from_end(linked(19, 0, 3, -6, -2, 14, -19, -20, 11), 3)) == [19, 0, 3, -6, -2, 14, -20, 11]
+    assert values(remove_from_end(linked(5, 16), 2)) == [16]
+    assert values(remove_from_end(linked(1, 2), 2)) == [2]
+    assert values(remove_from_end(linked(10, -9, 19, 16, -15, 10, -19, 11, 3), 2)) == [10, -9, 19, 16, -15, 10, -19, 3]

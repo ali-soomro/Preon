@@ -164,3 +164,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::values(reverse_part(test::linked({9, 16, -5, -2, 13, -1, 2}), 7, 7)) == vector<int>{9, 16, -5, -2, 13, -1, 2});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::values(reverse_part(test::linked({5}), 1, 1)) == vector<int>{5});
+    assert(test::values(reverse_part(test::linked({-7, 5, -16, 14, 17, 12, 15, -7, 1}), 6, 9)) == vector<int>{-7, 5, -16, 14, 17, 1, -7, 15, 12});
+    assert(test::values(reverse_part(test::linked({3, 5}), 1, 2)) == vector<int>{5, 3});
+    assert(test::values(reverse_part(test::linked({14, -4, 0, -15, 8, -13, -11, -14}), 4, 8)) == vector<int>{14, -4, 0, -14, -11, -13, 8, -15});
+    assert(test::values(reverse_part(test::linked({19, 10}), 1, 2)) == vector<int>{10, 19});
+    assert(test::values(reverse_part(test::linked({5}), 1, 1)) == vector<int>{5});
+    assert(test::values(reverse_part(test::linked({-7, 5, -16, 14, 17, 12, 15, -7, 1}), 6, 9)) == vector<int>{-7, 5, -16, 14, 17, 1, -7, 15, 12});
+}

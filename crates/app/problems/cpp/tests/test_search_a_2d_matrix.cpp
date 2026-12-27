@@ -215,3 +215,20 @@ void test_random_25() {
     vector<vector<int>> grid = {{-19, -17, -15, -6}, {-3, 3, 8, 9}, {11, 20, 31, 32}, {47, 50, 55, 58}};
     assert(contains(grid, -3) == true);
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> grid = {{1, 3, 5, 7}, {10, 11, 16, 20}, {23, 30, 34, 60}};
+    assert(contains(grid, 13) == false);
+    vector<vector<int>> grid2 = {{1, 3, 5, 7}, {10, 11, 16, 20}, {23, 30, 34, 60}};
+    assert(contains(grid2, 3) == true);
+    vector<vector<int>> grid3 = {{1, 3}, {10, 11}};
+    assert(contains(grid3, 8) == false);
+    vector<vector<int>> grid4 = {{1, 3}, {10, 11}};
+    assert(contains(grid4, 1) == true);
+    vector<vector<int>> grid5 = {{1, 3}, {10, 11}};
+    assert(contains(grid5, 12) == false);
+    vector<vector<int>> grid6 = {{1, 3, 5, 7}, {10, 11, 16, 20}, {23, 30, 34, 60}};
+    assert(contains(grid6, 13) == false);
+    vector<vector<int>> grid7 = {{1, 3, 5, 7}, {10, 11, 16, 20}, {23, 30, 34, 60}};
+    assert(contains(grid7, 3) == true);
+}

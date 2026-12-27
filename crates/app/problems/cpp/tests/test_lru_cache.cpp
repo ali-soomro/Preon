@@ -276,3 +276,32 @@ void test_random_12() {
     assert(cache.get(5) == 3);
     cache.put(5, 34);
 }
+
+void test_two_at_once() {
+    LRUCache cache(3);
+    cache.put(3, 39);
+    cache.put(5, 97);
+    cache.put(1, 16);
+    assert(cache.get(5) == 97);
+    assert(cache.get(1) == 16);
+    LRUCache other_cache(2);
+    other_cache.put(2, 34);
+    other_cache.put(3, 8);
+    assert(other_cache.get(2) == 34);
+    other_cache.put(2, 91);
+    assert(other_cache.get(3) == 8);
+    assert(other_cache.get(3) == 8);
+    assert(other_cache.get(2) == 91);
+    assert(other_cache.get(2) == 91);
+    other_cache.put(1, 70);
+    other_cache.put(5, 41);
+    assert(other_cache.get(2) == -1);
+    other_cache.put(3, 36);
+    assert(cache.get(5) == 97);
+    assert(cache.get(3) == 39);
+    assert(cache.get(1) == 16);
+    cache.put(2, 60);
+    assert(cache.get(3) == 39);
+    cache.put(3, 19);
+    cache.put(3, 23);
+}

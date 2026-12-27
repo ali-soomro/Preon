@@ -174,3 +174,13 @@ void test_random_24() {
 void test_random_25() {
     assert(find_anagrams("bbbaaba", "ba") == vector<int>{2, 4, 5});
 }
+
+void test_every_call_starts_fresh() {
+    assert(find_anagrams("hello", "xyz") == vector<int>{});
+    assert(find_anagrams("bcabbbaaaacab", "a") == vector<int>{2, 6, 7, 8, 9, 11});
+    assert(find_anagrams("baa", "aa") == vector<int>{1});
+    assert(find_anagrams("abbaabbaba", "b") == vector<int>{1, 2, 5, 6, 8});
+    assert(find_anagrams("accbb", "bbc") == vector<int>{2});
+    assert(find_anagrams("hello", "xyz") == vector<int>{});
+    assert(find_anagrams("bcabbbaaaacab", "a") == vector<int>{2, 6, 7, 8, 9, 11});
+}

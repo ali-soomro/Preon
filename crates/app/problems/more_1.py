@@ -29,11 +29,26 @@ two_numbers: sorted(two_sum([1, 2], 3)) == [0, 1]
 at_both_ends: sorted(two_sum([10, 1, 2, 3, -10], 0)) == [0, 4]
 half_of_the_target_is_there_once: sorted(two_sum([5, 1, 9], 10)) == [1, 2]
 big_numbers: sorted(two_sum([1_000_000_000, 5, -1_000_000_000, 7], 0)) == [0, 2]
+every_call_starts_fresh:
+  assert sorted(two_sum([3, 5, 1], 8)) == [0, 1]
+  assert sorted(two_sum([5, 1, 3], 8)) == [0, 2]
+  assert sorted(two_sum([1, 3, 5], 8)) == [1, 2]
+  assert sorted(two_sum([2, 7, 11, 15], 9)) == [0, 1]
 """, cpp_tests="""
 long_list:
   vector<int> numbers = joined(range(0, 400'000), {1'000'000, 2'000'000});
   assert(sorted(two_sum(numbers, 3'000'000)) == vector<int>{400'000, 400'001});
-""")
+""", wrong=["""
+unordered_map<int, int> seen;
+
+vector<int> two_sum(vector<int>& numbers, int target) {
+    for (int i = 0; i < numbers.size(); i++) {
+        if (seen.count(target - numbers[i])) return {seen[target - numbers[i]], i};
+        seen[numbers[i]] = i;
+    }
+    return {};
+}
+"""])
 
 def make(r):
     def balanced(depth):
@@ -879,7 +894,21 @@ public:
         
     }
 };
-""")
+""", wrong=["""
+#include <set>
+set<string> words;
+
+class Trie {
+public:
+    Trie() { words.clear(); }
+    void insert(string word) { words.insert(word); }
+    bool search(string word) { return words.count(word); }
+    bool starts_with(string prefix) {
+        auto next = words.lower_bound(prefix);
+        return next != words.end() && next->substr(0, prefix.size()) == prefix;
+    }
+};
+"""])
 
 M("coin-change", """
 int coin_change(vector<int>& coins, int amount) {

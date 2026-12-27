@@ -154,3 +154,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(levels(tree(-6, None, -5, 3, -7, 5, None, None, -7, -6, None, None, 2))) == [[-6], [-5], [3, -7], [5, -7], [-6, 2]]
+
+
+def test_every_call_starts_fresh():
+    assert plain(levels(None)) == []
+    assert plain(levels(tree(-4, 7, None, None, -1, 5, None, -7, 9, -6, None, None, None, None, -3))) == [[-4], [7], [-1], [5], [-7, 9], [-6], [-3]]
+    assert plain(levels(tree(1))) == [[1]]
+    assert plain(levels(tree(-8, 4, -1, 4, None, -6, 9, None, None, None, None, 6, None, None, 8, None, -3))) == [[-8], [4, -1], [4, -6, 9], [6], [8], [-3]]
+    assert plain(levels(tree(-1, -2, -3))) == [[-1], [-2, -3]]
+    assert plain(levels(None)) == []
+    assert plain(levels(tree(-4, 7, None, None, -1, 5, None, -7, 9, -6, None, None, None, None, -3))) == [[-4], [7], [-1], [5], [-7, 9], [-6], [-3]]

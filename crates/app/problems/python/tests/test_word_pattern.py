@@ -166,3 +166,13 @@ def test_random_24():
 
 def test_random_25():
     assert follows('caccb', 'green moon green at at') == False
+
+
+def test_every_call_starts_fresh():
+    assert follows("abba", "dog cat cat fish") == False
+    assert follows("abba", "dog cat cat dog") == True
+    assert follows("aaaa", "dog cat cat dog") == False
+    assert follows("a", "a") == True
+    assert follows("abba", "dog dog dog dog") == False
+    assert follows("abba", "dog cat cat fish") == False
+    assert follows("abba", "dog cat cat dog") == True

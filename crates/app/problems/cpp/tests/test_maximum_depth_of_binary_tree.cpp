@@ -173,3 +173,13 @@ void test_random_24() {
 void test_random_25() {
     assert(depth(test::tree({9, 7, -6, null, 6, -4, 1, 4, -8, null, -6, null, null, null, null, null, null, null, 7, 2, null, null, 2})) == 7);
 }
+
+void test_every_call_starts_fresh() {
+    assert(depth(nullptr) == 0);
+    assert(depth(test::tree({-1, 2, -4, null, null, -9, 5, 1, -7, null, 9, null, null, -8, -7, null, 1, null, null, null, null, null, -7, -5, null, null, 8})) == 8);
+    assert(depth(test::tree({1})) == 1);
+    assert(depth(test::tree({5, 7, -5, null, -2, 4, -8, null, null, -7, -3, -7, 2, 7, null, null, null, -9, null, null, null, null, null, -7, null, null, -9})) == 7);
+    assert(depth(test::tree({1, null, 2})) == 2);
+    assert(depth(nullptr) == 0);
+    assert(depth(test::tree({-1, 2, -4, null, null, -9, 5, 1, -7, null, 9, null, null, -8, -7, null, 1, null, null, null, null, null, -7, -5, null, null, 8})) == 8);
+}

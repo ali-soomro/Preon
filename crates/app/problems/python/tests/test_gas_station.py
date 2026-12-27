@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert start_station([4, 0, 9, 5], [2, 6, 5, 2]) == 2
+
+
+def test_every_call_starts_fresh():
+    assert start_station([2, 3, 4], [3, 4, 3]) == -1
+    assert start_station([9, 0, 3, 3, 7, 5, 9], [5, 1, 5, 3, 8, 7, 4]) == 6
+    assert start_station([5], [4]) == 0
+    assert start_station([6, 0, 6, 5, 9], [8, 1, 7, 7, 1]) == 4
+    assert start_station([1, 3], [2, 2]) == 1
+    assert start_station([2, 3, 4], [3, 4, 3]) == -1
+    assert start_station([9, 0, 3, 3, 7, 5, 9], [5, 1, 5, 3, 8, 7, 4]) == 6

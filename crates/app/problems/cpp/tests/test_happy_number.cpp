@@ -163,3 +163,13 @@ void test_random_24() {
 void test_random_25() {
     assert(is_happy(9296) == false);
 }
+
+void test_every_call_starts_fresh() {
+    assert(is_happy(2) == false);
+    assert(is_happy(19) == true);
+    assert(is_happy(4) == false);
+    assert(is_happy(1) == true);
+    assert(is_happy(3) == false);
+    assert(is_happy(2) == false);
+    assert(is_happy(19) == true);
+}

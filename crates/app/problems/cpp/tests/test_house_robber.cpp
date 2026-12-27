@@ -193,3 +193,20 @@ void test_random_25() {
     vector<int> houses = {3, 10, 20, 1, 7, 16, 4, 12};
     assert(best_loot(houses) == 51);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> houses = {0, 0};
+    assert(best_loot(houses) == 0);
+    vector<int> houses2 = {19, 16, 1, 17, 1, 20, 5, 16, 7};
+    assert(best_loot(houses2) == 72);
+    vector<int> houses3 = {2, 1};
+    assert(best_loot(houses3) == 2);
+    vector<int> houses4 = {8, 0, 19, 5, 9, 11, 7, 7, 20};
+    assert(best_loot(houses4) == 63);
+    vector<int> houses5 = {3, 2};
+    assert(best_loot(houses5) == 3);
+    vector<int> houses6 = {0, 0};
+    assert(best_loot(houses6) == 0);
+    vector<int> houses7 = {19, 16, 1, 17, 1, 20, 5, 16, 7};
+    assert(best_loot(houses7) == 72);
+}

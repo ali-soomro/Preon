@@ -146,3 +146,13 @@ def test_random_24():
 
 def test_random_25():
     assert count_ones(52622) == 9
+
+
+def test_every_call_starts_fresh():
+    assert count_ones(0) == 0
+    assert count_ones(2 ** 40 - 1) == 40
+    assert count_ones(128) == 1
+    assert count_ones(943352111596448334) == 34
+    assert count_ones(3) == 2
+    assert count_ones(0) == 0
+    assert count_ones(2 ** 40 - 1) == 40

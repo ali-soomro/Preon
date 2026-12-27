@@ -159,3 +159,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(describe([-5, 6])) == ['-5', '6']
+
+
+def test_every_call_starts_fresh():
+    assert plain(describe([])) == []
+    assert plain(describe([-7, -2, 3, 6, 8, 11, 12, 15])) == ['-7', '-2', '3', '6', '8', '11->12', '15']
+    assert plain(describe([5])) == ["5"]
+    assert plain(describe([-7, -6, -1, 2, 3, 6, 8, 9, 10, 11, 13, 15])) == ['-7->-6', '-1', '2->3', '6', '8->11', '13', '15']
+    assert plain(describe([1, 2, 3])) == ["1->3"]
+    assert plain(describe([])) == []
+    assert plain(describe([-7, -2, 3, 6, 8, 11, 12, 15])) == ['-7', '-2', '3', '6', '8', '11->12', '15']

@@ -179,3 +179,13 @@ void test_random_24() {
 void test_random_25() {
     assert(best_path(test::tree({3, -4, -12, null, null, null, -6, -4, -1})) == 3);
 }
+
+void test_every_call_starts_fresh() {
+    assert(best_path(test::tree({-3})) == -3);
+    assert(best_path(test::tree({5, 4, 8, 11, null, 13, 4, 7, 2, null, null, null, 1})) == 48);
+    assert(best_path(test::tree({-2, -1})) == -1);
+    assert(best_path(test::tree({7, 12, 8, null, -4, -5, 9, null, null, null, null, 10, 8})) == 46);
+    assert(best_path(test::tree({-1, 0, -2})) == 0);
+    assert(best_path(test::tree({-3})) == -3);
+    assert(best_path(test::tree({5, 4, 8, 11, null, 13, 4, 7, 2, null, null, null, 1})) == 48);
+}

@@ -147,3 +147,13 @@ void test_random_24() {
 void test_random_25() {
     assert(reverse_bits(713024488u) == 398982740u);
 }
+
+void test_every_call_starts_fresh() {
+    assert(reverse_bits(0u) == 0u);
+    assert(reverse_bits(4294967295u) == 4294967295u);
+    assert(reverse_bits(2147483648u) == 1u);
+    assert(reverse_bits(255u) == 4278190080u);
+    assert(reverse_bits(4294901760u) == 65535u);
+    assert(reverse_bits(0u) == 0u);
+    assert(reverse_bits(4294967295u) == 4294967295u);
+}

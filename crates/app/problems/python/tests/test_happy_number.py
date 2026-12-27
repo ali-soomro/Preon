@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert is_happy(9296) == False
+
+
+def test_every_call_starts_fresh():
+    assert is_happy(2) == False
+    assert is_happy(19) == True
+    assert is_happy(4) == False
+    assert is_happy(1) == True
+    assert is_happy(3) == False
+    assert is_happy(2) == False
+    assert is_happy(19) == True

@@ -169,3 +169,13 @@ def test_random_24():
 
 def test_random_25():
     assert smallest_gap(tree(33, None, 94, None, 248)) == 61
+
+
+def test_every_call_starts_fresh():
+    assert smallest_gap(tree(4, 2, 6, 1, 3)) == 1
+    assert smallest_gap(tree(251, 23, None, None, 127)) == 104
+    assert smallest_gap(tree(1, None, 5, 3)) == 2
+    assert smallest_gap(tree(99, 17)) == 82
+    assert smallest_gap(tree(50, 10, 80, None, None, 53)) == 3
+    assert smallest_gap(tree(4, 2, 6, 1, 3)) == 1
+    assert smallest_gap(tree(251, 23, None, None, 127)) == 104

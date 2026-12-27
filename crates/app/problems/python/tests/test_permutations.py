@@ -115,3 +115,13 @@ def test_random_19():
 
 def test_random_20():
     assert plain(sorted(permutations([7, -3, -7]))) == [[-7, -3, 7], [-7, 7, -3], [-3, -7, 7], [-3, 7, -7], [7, -7, -3], [7, -3, -7]]
+
+
+def test_every_call_starts_fresh():
+    assert plain(sorted(permutations([1]))) == [[1]]
+    assert plain(sorted(permutations([7, -3, -7]))) == [[-7, -3, 7], [-7, 7, -3], [-3, -7, 7], [-3, 7, -7], [7, -7, -3], [7, -3, -7]]
+    assert plain(sorted(permutations([0, 1]))) == [[0, 1], [1, 0]]
+    assert plain(sorted(permutations([7, 5, -6]))) == [[-6, 5, 7], [-6, 7, 5], [5, -6, 7], [5, 7, -6], [7, -6, 5], [7, 5, -6]]
+    assert plain(sorted(permutations([-1, 1]))) == [[-1, 1], [1, -1]]
+    assert plain(sorted(permutations([1]))) == [[1]]
+    assert plain(sorted(permutations([7, -3, -7]))) == [[-7, -3, 7], [-7, 7, -3], [-3, -7, 7], [-3, 7, -7], [7, -7, -3], [7, -3, -7]]

@@ -209,3 +209,20 @@ void test_random_25() {
     vector<int> numbers = {28, 39, 19, -5, -1, 18, 38, 30, 0};
     assert(has_duplicate(numbers) == false);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {1, 2, 3, 4};
+    assert(has_duplicate(numbers) == false);
+    vector<int> numbers2 = {1, 2, 3, 1};
+    assert(has_duplicate(numbers2) == true);
+    vector<int> numbers3 = {5};
+    assert(has_duplicate(numbers3) == false);
+    vector<int> numbers4 = {1, 1, 1, 3, 3};
+    assert(has_duplicate(numbers4) == true);
+    vector<int> numbers5 = {-1, 0, 1};
+    assert(has_duplicate(numbers5) == false);
+    vector<int> numbers6 = {1, 2, 3, 4};
+    assert(has_duplicate(numbers6) == false);
+    vector<int> numbers7 = {1, 2, 3, 1};
+    assert(has_duplicate(numbers7) == true);
+}

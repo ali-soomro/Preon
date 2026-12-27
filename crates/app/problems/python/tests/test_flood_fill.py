@@ -143,3 +143,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(flood_fill([[1, 1, 0, 1], [0, 1, 0, 1], [1, 1, 1, 0], [1, 1, 0, 1]], 3, 0, 0)) == [[0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 0], [0, 0, 0, 1]]
+
+
+def test_every_call_starts_fresh():
+    assert plain(flood_fill([[3]], 0, 0, 4)) == [[4]]
+    assert plain(flood_fill([[1, 1, 0, 1], [0, 1, 0, 1], [1, 1, 1, 0], [1, 1, 0, 1]], 3, 0, 0)) == [[0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 0], [0, 0, 0, 1]]
+    assert plain(flood_fill([[1, 2, 1]], 0, 0, 2)) == [[2, 2, 1]]
+    assert plain(flood_fill([[1], [1], [1], [1]], 1, 0, 3)) == [[3], [3], [3], [3]]
+    assert plain(flood_fill([[1, 1, 1]], 0, 1, 2)) == [[2, 2, 2]]
+    assert plain(flood_fill([[3]], 0, 0, 4)) == [[4]]
+    assert plain(flood_fill([[1, 1, 0, 1], [0, 1, 0, 1], [1, 1, 1, 0], [1, 1, 0, 1]], 3, 0, 0)) == [[0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 0], [0, 0, 0, 1]]

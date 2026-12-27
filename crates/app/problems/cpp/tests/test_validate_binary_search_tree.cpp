@@ -183,3 +183,13 @@ void test_random_24() {
 void test_random_25() {
     assert(is_search_tree(test::tree({19, 10, null, 7, null, -13, null, null, 2, -8, null, null, 5, -3})) == false);
 }
+
+void test_every_call_starts_fresh() {
+    assert(is_search_tree(test::tree({5, 1, 4, null, null, 3, 6})) == false);
+    assert(is_search_tree(test::tree({2, 1, 3})) == true);
+    assert(is_search_tree(test::tree({5, 4, 6, null, null, 3, 7})) == false);
+    assert(is_search_tree(test::tree({8, 3, 10, 1, 6, null, 14, null, null, 4, 7})) == true);
+    assert(is_search_tree(test::tree({2, 2})) == false);
+    assert(is_search_tree(test::tree({5, 1, 4, null, null, 3, 6})) == false);
+    assert(is_search_tree(test::tree({2, 1, 3})) == true);
+}

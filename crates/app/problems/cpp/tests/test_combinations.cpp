@@ -131,3 +131,13 @@ void test_random_19() {
 void test_random_20() {
     assert(test::groups(combinations(7, 1)) == vector<vector<int>>{{1}, {2}, {3}, {4}, {5}, {6}, {7}});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::groups(combinations(1, 1)) == vector<vector<int>>{{1}});
+    assert(test::groups(combinations(5, 3)) == vector<vector<int>>{{1, 2, 3}, {1, 2, 4}, {1, 2, 5}, {1, 3, 4}, {1, 3, 5}, {1, 4, 5}, {2, 3, 4}, {2, 3, 5}, {2, 4, 5}, {3, 4, 5}});
+    assert(test::groups(combinations(3, 3)) == vector<vector<int>>{{1, 2, 3}});
+    assert(test::groups(combinations(8, 1)) == vector<vector<int>>{{1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}});
+    assert(test::groups(combinations(2, 2)) == vector<vector<int>>{{1, 2}});
+    assert(test::groups(combinations(1, 1)) == vector<vector<int>>{{1}});
+    assert(test::groups(combinations(5, 3)) == vector<vector<int>>{{1, 2, 3}, {1, 2, 4}, {1, 2, 5}, {1, 3, 4}, {1, 3, 5}, {1, 4, 5}, {2, 3, 4}, {2, 3, 5}, {2, 4, 5}, {3, 4, 5}});
+}

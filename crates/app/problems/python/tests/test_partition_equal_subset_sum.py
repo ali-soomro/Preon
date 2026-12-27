@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert can_partition([8, 14, 6, 1, 1]) == True
+
+
+def test_every_call_starts_fresh():
+    assert can_partition([1, 2, 3, 5]) == False
+    assert can_partition([1, 5, 11, 5]) == True
+    assert can_partition([2]) == False
+    assert can_partition([4, 4]) == True
+    assert can_partition([1, 1, 4]) == False
+    assert can_partition([1, 2, 3, 5]) == False
+    assert can_partition([1, 5, 11, 5]) == True

@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert most_on_a_line([[1, 1], [3, 2], [0, 2], [3, 3], [1, 2], [2, 0], [3, 0], [0, 1], [0, 3]]) == 3
+
+
+def test_every_call_starts_fresh():
+    assert most_on_a_line([[0, 0]]) == 1
+    assert most_on_a_line([[1, 3], [1, 2], [1, 0], [1, 1], [4, 4], [1, 4]]) == 5
+    assert most_on_a_line([[0, 0], [5, 7]]) == 2
+    assert most_on_a_line([[1, 1], [3, 2], [5, 3], [4, 1], [2, 3], [1, 4]]) == 4
+    assert most_on_a_line([[1, 1], [2, 2], [3, 3]]) == 3
+    assert most_on_a_line([[0, 0]]) == 1
+    assert most_on_a_line([[1, 3], [1, 2], [1, 0], [1, 1], [4, 4], [1, 4]]) == 5

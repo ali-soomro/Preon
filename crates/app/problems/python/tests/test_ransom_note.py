@@ -146,3 +146,13 @@ def test_random_24():
 
 def test_random_25():
     assert can_write('b', 'aaaba') == True
+
+
+def test_every_call_starts_fresh():
+    assert can_write("aa", "ab") == False
+    assert can_write("aa", "aab") == True
+    assert can_write("a", "b") == False
+    assert can_write("abc", "cba") == True
+    assert can_write("aaa", "a") == False
+    assert can_write("aa", "ab") == False
+    assert can_write("aa", "aab") == True

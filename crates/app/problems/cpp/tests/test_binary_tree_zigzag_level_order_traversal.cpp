@@ -168,3 +168,13 @@ void test_random_24() {
 void test_random_25() {
     assert(zigzag_levels(test::tree({17, 5, 10})) == vector<vector<int>>{{17}, {10, 5}});
 }
+
+void test_every_call_starts_fresh() {
+    assert(zigzag_levels(nullptr) == vector<vector<int>>{});
+    assert(zigzag_levels(test::tree({4, -4, -1, 5, null, null, -6, -6, null, -4, null, 2, 14, null, null, null, -5, null, null, 5})) == vector<vector<int>>{{4}, {-1, -4}, {5, -6}, {-4, -6}, {2, 14}, {-5}, {5}});
+    assert(zigzag_levels(test::tree({1})) == vector<vector<int>>{{1}});
+    assert(zigzag_levels(test::tree({-6, 19, 5, null, 14, 19, null, null, 16, null, null, null, -7, null, 16, -1})) == vector<vector<int>>{{-6}, {5, 19}, {14, 19}, {16}, {-7}, {16}, {-1}});
+    assert(zigzag_levels(test::tree({1, 2, 3})) == vector<vector<int>>{{1}, {3, 2}});
+    assert(zigzag_levels(nullptr) == vector<vector<int>>{});
+    assert(zigzag_levels(test::tree({4, -4, -1, 5, null, null, -6, -6, null, -4, null, 2, 14, null, null, null, -5, null, null, 5})) == vector<vector<int>>{{4}, {-1, -4}, {5, -6}, {-4, -6}, {2, 14}, {-5}, {5}});
+}

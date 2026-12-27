@@ -183,3 +183,20 @@ void test_random_25() {
     vector<vector<int>> grid = {{1, 2, 2, 1}};
     assert(minutes(grid) == 1);
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> grid = {{2, 1, 1}, {0, 1, 1}, {1, 0, 1}};
+    assert(minutes(grid) == -1);
+    vector<vector<int>> grid2 = {{2, 0, 1}, {1, 0, 1}, {1, 1, 1}};
+    assert(minutes(grid2) == 6);
+    vector<vector<int>> grid3 = {{0, 2}};
+    assert(minutes(grid3) == 0);
+    vector<vector<int>> grid4 = {{1, 1}, {0, 1}, {1, 1}, {2, 1}, {2, 1}};
+    assert(minutes(grid4) == 5);
+    vector<vector<int>> grid5 = {{1}, {2}};
+    assert(minutes(grid5) == 1);
+    vector<vector<int>> grid6 = {{2, 1, 1}, {0, 1, 1}, {1, 0, 1}};
+    assert(minutes(grid6) == -1);
+    vector<vector<int>> grid7 = {{2, 0, 1}, {1, 0, 1}, {1, 1, 1}};
+    assert(minutes(grid7) == 6);
+}

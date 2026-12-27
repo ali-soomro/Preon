@@ -158,3 +158,13 @@ def test_random_24():
 
 def test_random_25():
     assert best_capital(5, 1, [9], [2]) == 1
+
+
+def test_every_call_starts_fresh():
+    assert best_capital(2, 0, [5], [1]) == 0
+    assert best_capital(5, 1, [6, 5, 8, 9, 1], [11, 5, 0, 11, 1]) == 30
+    assert best_capital(5, 1, [5, 1], [3, 7]) == 1
+    assert best_capital(5, 4, [8, 2, 9], [6, 14, 1]) == 23
+    assert best_capital(10, 1, [1], [0]) == 2
+    assert best_capital(2, 0, [5], [1]) == 0
+    assert best_capital(5, 1, [6, 5, 8, 9, 1], [11, 5, 0, 11, 1]) == 30

@@ -167,3 +167,13 @@ void test_random_24() {
 void test_random_25() {
     assert(diameter(test::tree({7, 0, 8, null, 2, null, null, 3, 2, 5, null, null, 6, null, 8, null, 3, null, 1})) == 7);
 }
+
+void test_every_call_starts_fresh() {
+    assert(diameter(test::tree({1})) == 0);
+    assert(diameter(test::tree({6, 8, 3, null, 4, 3, 2, null, 9, 4, null, null, null, 5, null, 2, 2, 1, 9, null, null, null, 1})) == 10);
+    assert(diameter(test::tree({1, 2})) == 1);
+    assert(diameter(test::tree({1, 6, 4, null, 5, 3, null, null, null, 9, 4, 8, null, 1, 6, null, null, null, null, null, 3})) == 7);
+    assert(diameter(test::tree({1, null, 2, null, 3})) == 2);
+    assert(diameter(test::tree({1})) == 0);
+    assert(diameter(test::tree({6, 8, 3, null, 4, 3, 2, null, 9, 4, null, null, null, 5, null, 2, 2, 1, 9, null, null, null, 1})) == 10);
+}

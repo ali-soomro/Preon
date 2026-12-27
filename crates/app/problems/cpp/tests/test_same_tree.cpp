@@ -179,3 +179,13 @@ void test_random_24() {
 void test_random_25() {
     assert(same_tree(test::tree({4, 8, null, 2, null, null, 1, null, 5}), test::tree({4, 1, 8, null, 5, null, 2})) == false);
 }
+
+void test_every_call_starts_fresh() {
+    assert(same_tree(test::tree({1, 2}), test::tree({1, null, 2})) == false);
+    assert(same_tree(test::tree({1, 2, 3}), test::tree({1, 2, 3})) == true);
+    assert(same_tree(test::tree({1, 2, 1}), test::tree({1, 1, 2})) == false);
+    assert(same_tree(nullptr, nullptr) == true);
+    assert(same_tree(test::tree({1}), nullptr) == false);
+    assert(same_tree(test::tree({1, 2}), test::tree({1, null, 2})) == false);
+    assert(same_tree(test::tree({1, 2, 3}), test::tree({1, 2, 3})) == true);
+}

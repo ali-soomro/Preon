@@ -146,3 +146,13 @@ def test_random_24():
 
 def test_random_25():
     assert can_finish(5, [[2, 4], [2, 1]]) == True
+
+
+def test_every_call_starts_fresh():
+    assert can_finish(2, [[1, 0], [0, 1]]) == False
+    assert can_finish(2, [[1, 0]]) == True
+    assert can_finish(4, [[1, 0], [2, 1], [3, 2], [1, 3]]) == False
+    assert can_finish(3, []) == True
+    assert can_finish(5, [[1, 0], [3, 4], [4, 3]]) == False
+    assert can_finish(2, [[1, 0], [0, 1]]) == False
+    assert can_finish(2, [[1, 0]]) == True

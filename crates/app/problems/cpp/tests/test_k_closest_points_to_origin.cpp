@@ -182,3 +182,20 @@ void test_random_25() {
     vector<vector<int>> points = {{-6, 0}, {7, 6}};
     assert(test::sorted(closest(points, 1)) == vector<vector<int>>{{-6, 0}});
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> points = {{1, 3}, {-2, 2}};
+    assert(test::sorted(closest(points, 1)) == vector<vector<int>>{{-2, 2}});
+    vector<vector<int>> points2 = {{-1, -6}, {8, -9}, {8, 5}, {2, 4}, {-1, -3}, {-6, 1}, {-5, -6}};
+    assert(test::sorted(closest(points2, 7)) == vector<vector<int>>{{-6, 1}, {-5, -6}, {-1, -6}, {-1, -3}, {2, 4}, {8, -9}, {8, 5}});
+    vector<vector<int>> points3 = {{3, 3}, {0, 5}};
+    assert(test::sorted(closest(points3, 1)) == vector<vector<int>>{{3, 3}});
+    vector<vector<int>> points4 = {{3, 6}, {6, -9}, {-2, -2}, {-9, 9}, {3, 1}, {-2, 9}, {6, 8}};
+    assert(test::sorted(closest(points4, 6)) == vector<vector<int>>{{-2, -2}, {-2, 9}, {3, 1}, {3, 6}, {6, -9}, {6, 8}});
+    vector<vector<int>> points5 = {{4, 4}, {0, 5}};
+    assert(test::sorted(closest(points5, 1)) == vector<vector<int>>{{0, 5}});
+    vector<vector<int>> points6 = {{1, 3}, {-2, 2}};
+    assert(test::sorted(closest(points6, 1)) == vector<vector<int>>{{-2, 2}});
+    vector<vector<int>> points7 = {{-1, -6}, {8, -9}, {8, 5}, {2, 4}, {-1, -3}, {-6, 1}, {-5, -6}};
+    assert(test::sorted(closest(points7, 7)) == vector<vector<int>>{{-6, 1}, {-5, -6}, {-1, -6}, {-1, -3}, {2, 4}, {8, -9}, {8, 5}});
+}

@@ -163,3 +163,13 @@ def test_random_24():
 
 def test_random_25():
     assert groups(group_anagrams(['c', 'b', 'aaa', 'bc'])) == [['aaa'], ['b'], ['bc'], ['c']]
+
+
+def test_every_call_starts_fresh():
+    assert groups(group_anagrams(["a"])) == [["a"]]
+    assert groups(group_anagrams(['ba', 'ca', 'bcb', 'aaa', 'bb', 'b', 'a', 'c'])) == [['a'], ['aaa'], ['b'], ['ba'], ['bb'], ['bcb'], ['c'], ['ca']]
+    assert groups(group_anagrams([""])) == [[""]]
+    assert groups(group_anagrams(['ab', 'xyz', 'bcb', 'abb', 'aca', 'yy', 'b', 'cca'])) == [['ab'], ['abb'], ['aca'], ['b'], ['bcb'], ['cca'], ['xyz'], ['yy']]
+    assert groups(group_anagrams(["abc", "cab", "bca"])) == [["abc", "bca", "cab"]]
+    assert groups(group_anagrams(["a"])) == [["a"]]
+    assert groups(group_anagrams(['ba', 'ca', 'bcb', 'aaa', 'bb', 'b', 'a', 'c'])) == [['a'], ['aaa'], ['b'], ['ba'], ['bb'], ['bcb'], ['c'], ['ca']]

@@ -224,3 +224,20 @@ void test_random_25() {
     vector<vector<int>> grid = {{0, 0, 0, 1, 0}, {0, 0, 0, 0, 0}, {1, 0, 0, 0, 0}, {0, 0, 0, 0, 0}};
     assert(count_paths(grid) == 26);
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> grid = {{1, 0}, {0, 0}};
+    assert(count_paths(grid) == 0);
+    vector<vector<int>> grid2 = vector<vector<int>>(30, test::repeated(vector<int>{0}, 30));
+    assert(count_paths(grid2) == 30067266499541040LL);
+    vector<vector<int>> grid3 = {{0, 1}, {0, 0}};
+    assert(count_paths(grid3) == 1);
+    vector<vector<int>> grid4 = vector<vector<int>>(18, test::repeated(vector<int>{0}, 18));
+    assert(count_paths(grid4) == 2333606220LL);
+    vector<vector<int>> grid5 = {{0, 0, 0}, {0, 1, 0}, {0, 0, 0}};
+    assert(count_paths(grid5) == 2);
+    vector<vector<int>> grid6 = {{1, 0}, {0, 0}};
+    assert(count_paths(grid6) == 0);
+    vector<vector<int>> grid7 = vector<vector<int>>(30, test::repeated(vector<int>{0}, 30));
+    assert(count_paths(grid7) == 30067266499541040LL);
+}

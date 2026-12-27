@@ -171,3 +171,13 @@ void test_random_24() {
 void test_random_25() {
     assert(is_balanced(test::tree({5, 5, 2, null, 3, 5, 8, null, null, null, null, null, 8})) == true);
 }
+
+void test_every_call_starts_fresh() {
+    assert(is_balanced(test::tree({1, 2, 2, 3, 3, null, null, 4, 4})) == false);
+    assert(is_balanced(test::tree({3, 9, 20, null, null, 15, 7})) == true);
+    assert(is_balanced(test::tree({1, 2, 2, 3, null, null, 3, 4, null, null, 4})) == false);
+    assert(is_balanced(nullptr) == true);
+    assert(is_balanced(test::tree({1, 2, 3, 4, 5, null, 6, 7, null, null, null, null, 8})) == false);
+    assert(is_balanced(test::tree({1, 2, 2, 3, 3, null, null, 4, 4})) == false);
+    assert(is_balanced(test::tree({3, 9, 20, null, null, 15, 7})) == true);
+}

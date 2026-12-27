@@ -216,3 +216,13 @@ def test_random_24():
 
 def test_random_25():
     assert smallest([39, 38]) == 38
+
+
+def test_every_call_starts_fresh():
+    assert smallest([0, 2_147_483_647, -2_147_483_648]) == -2_147_483_648
+    assert smallest([39, 38]) == 38
+    assert smallest([-6, 23, 26, 30, -20, -16]) == -20
+    assert smallest([11, 13, 15, 17]) == 11
+    assert smallest([23, 28, 36, -19, 20]) == -19
+    assert smallest([0, 2_147_483_647, -2_147_483_648]) == -2_147_483_648
+    assert smallest([39, 38]) == 38

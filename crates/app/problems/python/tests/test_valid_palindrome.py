@@ -150,3 +150,13 @@ def test_random_24():
 
 def test_random_25():
     assert is_palindrome(',b ay B,') == False
+
+
+def test_every_call_starts_fresh():
+    assert is_palindrome("race a car") == False
+    assert is_palindrome("A man, a plan, a canal: Panama") == True
+    assert is_palindrome("0P") == False
+    assert is_palindrome(" ,.") == True
+    assert is_palindrome("abcxba") == False
+    assert is_palindrome("race a car") == False
+    assert is_palindrome("A man, a plan, a canal: Panama") == True

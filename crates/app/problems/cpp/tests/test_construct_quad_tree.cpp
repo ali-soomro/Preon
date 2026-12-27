@@ -200,3 +200,20 @@ void test_random_25() {
     vector<vector<int>> grid = {{0, 1, 0, 1}, {0, 0, 1, 1}, {1, 1, 1, 0}, {0, 0, 0, 1}};
     assert(test::described(build(grid)) == "[[0, 1, 0, 0], [0, 1, 1, 1], [1, 1, 0, 0], [1, 0, 0, 1]]");
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> grid = {{1}};
+    assert(test::described(build(grid)) == "1");
+    vector<vector<int>> grid2 = {{0, 1, 0, 1}, {0, 0, 1, 1}, {1, 1, 1, 0}, {0, 0, 0, 1}};
+    assert(test::described(build(grid2)) == "[[0, 1, 0, 0], [0, 1, 1, 1], [1, 1, 0, 0], [1, 0, 0, 1]]");
+    vector<vector<int>> grid3 = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
+    assert(test::described(build(grid3)) == "0");
+    vector<vector<int>> grid4 = {{1, 1, 1, 1}, {0, 0, 0, 0}, {0, 0, 0, 0}, {1, 1, 1, 1}};
+    assert(test::described(build(grid4)) == "[[1, 1, 0, 0], [1, 1, 0, 0], [0, 0, 1, 1], [0, 0, 1, 1]]");
+    vector<vector<int>> grid5 = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
+    assert(test::described(build(grid5)) == "0");
+    vector<vector<int>> grid6 = {{1}};
+    assert(test::described(build(grid6)) == "1");
+    vector<vector<int>> grid7 = {{0, 1, 0, 1}, {0, 0, 1, 1}, {1, 1, 1, 0}, {0, 0, 0, 1}};
+    assert(test::described(build(grid7)) == "[[0, 1, 0, 0], [0, 1, 1, 1], [1, 1, 0, 0], [1, 0, 0, 1]]");
+}

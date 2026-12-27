@@ -179,3 +179,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::values(sort_list(test::linked({-9, 12, 4, -11, -11, -2, 9, 1, 14, 9}))) == vector<int>{-11, -11, -9, -2, 1, 4, 9, 9, 12, 14});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::values(sort_list(test::linked({1}))) == vector<int>{1});
+    assert(test::values(sort_list(test::linked({-17, -18, 7, 6, -10, 8, 18, -11, -12, 20, -11}))) == vector<int>{-18, -17, -12, -11, -11, -10, 6, 7, 8, 18, 20});
+    assert(test::values(sort_list(test::linked({2, 1}))) == vector<int>{1, 2});
+    assert(test::values(sort_list(test::linked({-9, 12, 4, -11, -11, -2, 9, 1, 14, 9}))) == vector<int>{-11, -11, -9, -2, 1, 4, 9, 9, 12, 14});
+    assert(test::values(sort_list(test::linked({9, 3}))) == vector<int>{3, 9});
+    assert(test::values(sort_list(test::linked({1}))) == vector<int>{1});
+    assert(test::values(sort_list(test::linked({-17, -18, 7, 6, -10, 8, 18, -11, -12, 20, -11}))) == vector<int>{-18, -17, -12, -11, -11, -10, 6, 7, 8, 18, 20});
+}

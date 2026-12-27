@@ -146,3 +146,13 @@ def test_random_24():
 
 def test_random_25():
     assert max_sum([-12, 7, 8, -8, 2, -2, -2, 3, -5]) == 15
+
+
+def test_every_call_starts_fresh():
+    assert max_sum([-4]) == -4
+    assert max_sum([5, 4, -1, 7, 8]) == 23
+    assert max_sum([-3, -1, -2]) == -1
+    assert max_sum([8, 3, 5, 2, -8, -3, 4, -6, 1, 0]) == 18
+    assert max_sum([0, 0]) == 0
+    assert max_sum([-4]) == -4
+    assert max_sum([5, 4, -1, 7, 8]) == 23

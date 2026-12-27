@@ -160,3 +160,13 @@ def test_random_24():
 
 def test_random_25():
     assert values(reverse_part(linked(9, 16, -5, -2, 13, -1, 2), 7, 7)) == [9, 16, -5, -2, 13, -1, 2]
+
+
+def test_every_call_starts_fresh():
+    assert values(reverse_part(linked(5), 1, 1)) == [5]
+    assert values(reverse_part(linked(-7, 5, -16, 14, 17, 12, 15, -7, 1), 6, 9)) == [-7, 5, -16, 14, 17, 1, -7, 15, 12]
+    assert values(reverse_part(linked(3, 5), 1, 2)) == [5, 3]
+    assert values(reverse_part(linked(14, -4, 0, -15, 8, -13, -11, -14), 4, 8)) == [14, -4, 0, -14, -11, -13, 8, -15]
+    assert values(reverse_part(linked(19, 10), 1, 2)) == [10, 19]
+    assert values(reverse_part(linked(5), 1, 1)) == [5]
+    assert values(reverse_part(linked(-7, 5, -16, 14, 17, 12, 15, -7, 1), 6, 9)) == [-7, 5, -16, 14, 17, 1, -7, 15, 12]

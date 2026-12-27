@@ -143,3 +143,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(products([3, -4, -1, 6, -6, -3, 3])) == [1296, -972, -3888, 648, -648, -1296, 1296]
+
+
+def test_every_call_starts_fresh():
+    assert plain(products([5, 7])) == [7, 5]
+    assert plain(products([3, -4, -1, 6, -6, -3, 3])) == [1296, -972, -3888, 648, -648, -1296, 1296]
+    assert plain(products([-1, -4])) == [-4, -1]
+    assert plain(products([1, 4, -2, -3, 3, -6, -2])) == [864, 216, -432, -288, 288, -144, -432]
+    assert plain(products([1, 2])) == [2, 1]
+    assert plain(products([5, 7])) == [7, 5]
+    assert plain(products([3, -4, -1, 6, -6, -3, 3])) == [1296, -972, -3888, 648, -648, -1296, 1296]

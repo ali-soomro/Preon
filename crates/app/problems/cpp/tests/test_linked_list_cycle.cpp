@@ -176,3 +176,13 @@ void test_random_24() {
 void test_random_25() {
     assert(has_cycle(test::looped({-4, 2}, 0)) == true);
 }
+
+void test_every_call_starts_fresh() {
+    assert(has_cycle(test::linked({1, 2, 3})) == false);
+    assert(has_cycle(test::looped({1, 2}, 0)) == true);
+    assert(has_cycle(test::linked({1})) == false);
+    assert(has_cycle(test::looped({1, 2, 3, 4}, 3)) == true);
+    assert(has_cycle(nullptr) == false);
+    assert(has_cycle(test::linked({1, 2, 3})) == false);
+    assert(has_cycle(test::looped({1, 2}, 0)) == true);
+}

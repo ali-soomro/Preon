@@ -154,3 +154,13 @@ def test_random_24():
 
 def test_random_25():
     assert best_profit([10, 8, 5, 1], [16, 13, 10, 5], [28, 33, 7, 15]) == 50
+
+
+def test_every_call_starts_fresh():
+    assert best_profit([10, 7], [14, 12], [4, 2]) == 4
+    assert best_profit([1, 2, 3, 4, 6], [3, 5, 10, 6, 9], [20, 20, 100, 70, 60]) == 150
+    assert best_profit([1, 1, 1], [2, 3, 4], [5, 6, 4]) == 6
+    assert best_profit([1, 2, 3, 3], [3, 4, 5, 6], [50, 10, 40, 70]) == 120
+    assert best_profit([5, 1], [6, 2], [3, 4]) == 7
+    assert best_profit([10, 7], [14, 12], [4, 2]) == 4
+    assert best_profit([1, 2, 3, 4, 6], [3, 5, 10, 6, 9], [20, 20, 100, 70, 60]) == 150

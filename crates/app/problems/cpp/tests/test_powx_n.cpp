@@ -168,3 +168,13 @@ void test_random_24() {
 void test_random_25() {
     assert(power(-3.0, 3) == -27.0);
 }
+
+void test_every_call_starts_fresh() {
+    assert(power(-0.5, -5) == -32.0);
+    assert(power(7.0, 9) == 40353607.0);
+    assert(power(-3.0, 3) == -27.0);
+    assert(power(10.0, 5) == 100000.0);
+    assert(power(-2.0, 3) == -8.0);
+    assert(power(-0.5, -5) == -32.0);
+    assert(power(7.0, 9) == 40353607.0);
+}

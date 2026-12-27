@@ -173,3 +173,13 @@ def test_random_24():
 
 def test_random_25():
     assert is_search_tree(tree(19, 10, None, 7, None, -13, None, None, 2, -8, None, None, 5, -3)) == False
+
+
+def test_every_call_starts_fresh():
+    assert is_search_tree(tree(5, 1, 4, None, None, 3, 6)) == False
+    assert is_search_tree(tree(2, 1, 3)) == True
+    assert is_search_tree(tree(5, 4, 6, None, None, 3, 7)) == False
+    assert is_search_tree(tree(8, 3, 10, 1, 6, None, 14, None, None, 4, 7)) == True
+    assert is_search_tree(tree(2, 2)) == False
+    assert is_search_tree(tree(5, 1, 4, None, None, 3, 6)) == False
+    assert is_search_tree(tree(2, 1, 3)) == True

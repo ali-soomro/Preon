@@ -209,3 +209,20 @@ void test_random_25() {
     vector<vector<int>> grid = {{5, 2, 1}};
     assert(cheapest_path(grid) == 8);
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> grid = {{0, 0}, {0, 0}};
+    assert(cheapest_path(grid) == 0);
+    vector<vector<int>> grid2 = vector<vector<int>>(20, test::repeated(vector<int>{1}, 20));
+    assert(cheapest_path(grid2) == 39);
+    vector<vector<int>> grid3 = {{1, 9}, {1, 1}};
+    assert(cheapest_path(grid3) == 3);
+    vector<vector<int>> grid4 = {{2, 8, 8, 7}, {5, 6, 9, 7}};
+    assert(cheapest_path(grid4) == 29);
+    vector<vector<int>> grid5 = {{4}};
+    assert(cheapest_path(grid5) == 4);
+    vector<vector<int>> grid6 = {{0, 0}, {0, 0}};
+    assert(cheapest_path(grid6) == 0);
+    vector<vector<int>> grid7 = vector<vector<int>>(20, test::repeated(vector<int>{1}, 20));
+    assert(cheapest_path(grid7) == 39);
+}

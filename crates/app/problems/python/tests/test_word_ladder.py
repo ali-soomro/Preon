@@ -158,3 +158,13 @@ def test_random_24():
 
 def test_random_25():
     assert ladder('baa', 'cbb', ['ccb', 'cbb', 'aac', 'aab', 'bab', 'abb', 'bcb']) == 5
+
+
+def test_every_call_starts_fresh():
+    assert ladder("hit", "cog", ["hot", "dot", "dog", "lot", "log"]) == 0
+    assert ladder('cba', 'bcc', ['bcb', 'bcc', 'aac', 'bba', 'caa', 'bab', 'acc', 'aaa']) == 6
+    assert ladder("a", "c", ["a", "b", "c"]) == 2
+    assert ladder("hit", "cog", ["hot", "dot", "dog", "lot", "log", "cog"]) == 5
+    assert ladder("aa", "bb", ["ac", "cc", "cb", "ab", "bb"]) == 3
+    assert ladder("hit", "cog", ["hot", "dot", "dog", "lot", "log"]) == 0
+    assert ladder('cba', 'bcc', ['bcb', 'bcc', 'aac', 'bba', 'caa', 'bab', 'acc', 'aaa']) == 6

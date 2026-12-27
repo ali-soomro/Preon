@@ -163,3 +163,13 @@ void test_random_24() {
 void test_random_25() {
     assert(is_subsequence("da", "cbbab") == false);
 }
+
+void test_every_call_starts_fresh() {
+    assert(is_subsequence("axc", "ahbgdc") == false);
+    assert(is_subsequence("abc", "ahbgdc") == true);
+    assert(is_subsequence("ba", "ab") == false);
+    assert(is_subsequence("", "abc") == true);
+    assert(is_subsequence("aa", "ab") == false);
+    assert(is_subsequence("axc", "ahbgdc") == false);
+    assert(is_subsequence("abc", "ahbgdc") == true);
+}

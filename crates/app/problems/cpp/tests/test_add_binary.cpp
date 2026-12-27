@@ -168,3 +168,13 @@ void test_random_24() {
 void test_random_25() {
     assert(add_binary("1111001011", "110111111011") == "1000111000110");
 }
+
+void test_every_call_starts_fresh() {
+    assert(add_binary("0", "0") == "0");
+    assert(add_binary(test::repeated(string("1"), 300), "1") == test::joined(string("1"), test::repeated(string("0"), 300)));
+    assert(add_binary("1", "0") == "1");
+    assert(add_binary(test::repeated(string("1"), 200), test::repeated(string("1"), 200)) == test::joined(test::repeated(string("1"), 200), string("0")));
+    assert(add_binary("1", "1") == "10");
+    assert(add_binary("0", "0") == "0");
+    assert(add_binary(test::repeated(string("1"), 300), "1") == test::joined(string("1"), test::repeated(string("0"), 300)));
+}

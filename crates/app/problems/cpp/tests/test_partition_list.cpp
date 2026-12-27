@@ -168,3 +168,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::values(partition(test::linked({9, 0, 6, -4, 9}), -5)) == vector<int>{9, 0, 6, -4, 9});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::values(partition(test::linked({1}), 0)) == vector<int>{1});
+    assert(test::values(partition(test::linked({4, -5, 4, -3, 0, 4, 6, -1, 2}), -5)) == vector<int>{4, -5, 4, -3, 0, 4, 6, -1, 2});
+    assert(test::values(partition(test::linked({2, 1}), 2)) == vector<int>{1, 2});
+    assert(test::values(partition(test::linked({-6, 4, 2, 9, -2, 0, 7, -9, 9}), 7)) == vector<int>{-6, 4, 2, -2, 0, -9, 9, 7, 9});
+    assert(test::values(partition(test::linked({2, 1}), 9)) == vector<int>{2, 1});
+    assert(test::values(partition(test::linked({1}), 0)) == vector<int>{1});
+    assert(test::values(partition(test::linked({4, -5, 4, -3, 0, 4, 6, -1, 2}), -5)) == vector<int>{4, -5, 4, -3, 0, 4, 6, -1, 2});
+}

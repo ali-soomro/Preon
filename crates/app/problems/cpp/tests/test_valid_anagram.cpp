@@ -160,3 +160,13 @@ void test_random_24() {
 void test_random_25() {
     assert(is_anagram("aacbaac", "aaaaccd") == false);
 }
+
+void test_every_call_starts_fresh() {
+    assert(is_anagram("rat", "car") == false);
+    assert(is_anagram("anagram", "nagaram") == true);
+    assert(is_anagram("aacc", "ccac") == false);
+    assert(is_anagram("x", "x") == true);
+    assert(is_anagram("ab", "a") == false);
+    assert(is_anagram("rat", "car") == false);
+    assert(is_anagram("anagram", "nagaram") == true);
+}

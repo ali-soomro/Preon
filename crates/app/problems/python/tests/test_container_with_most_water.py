@@ -150,3 +150,13 @@ def test_random_24():
 
 def test_random_25():
     assert most_water([10, 2, 7]) == 14
+
+
+def test_every_call_starts_fresh():
+    assert most_water([0, 5]) == 0
+    assert most_water([11, 19, 12, 0, 3, 2, 16, 2, 19, 6]) == 133
+    assert most_water([1, 1]) == 1
+    assert most_water([5, 10, 18, 3, 9, 17, 7, 18, 15, 16]) == 112
+    assert most_water([2, 9]) == 2
+    assert most_water([0, 5]) == 0
+    assert most_water([11, 19, 12, 0, 3, 2, 16, 2, 19, 6]) == 133

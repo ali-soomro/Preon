@@ -182,3 +182,13 @@ void test_random_24() {
 void test_random_25() {
     test::check_copy({4, 1, 3, 1, 9}, {0, 3, 4, 1, 1});
 }
+
+void test_every_call_starts_fresh() {
+    test::check_copy({1}, {0});
+    test::check_copy({7, 4, 3, 7, 6, 2, 1}, {null, 5, 6, 1, 1, 2, 6});
+    test::check_copy({8}, {0});
+    test::check_copy({2, 3, 1, 8, 5, 5, 3}, {2, 0, 1, 2, 3, null, 6});
+    test::check_copy({4}, {null});
+    test::check_copy({1}, {0});
+    test::check_copy({7, 4, 3, 7, 6, 2, 1}, {null, 5, 6, 1, 1, 2, 6});
+}

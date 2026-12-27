@@ -181,3 +181,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(levels(connect(build(1, 3, 2, None, None, None, 4, 5, None, None, 6)))) == [[1], [3, 2], [4], [5], [6]]
+
+
+def test_every_call_starts_fresh():
+    assert plain(levels(connect(build(1)))) == [[1]]
+    assert plain(levels(connect(build(1, 2, None, 3, None, 7, 4, None, 10, 5, 8, None, None, 6, None, None, None, 9)))) == [[1], [2], [3], [7, 4], [10, 5, 8], [6], [9]]
+    assert plain(levels(connect(build(1, None, 2)))) == [[1], [2]]
+    assert plain(levels(connect(build(1, None, 2, 4, 3, 7, 9, 5, None, None, None, None, None, None, 6, 8)))) == [[1], [2], [4, 3], [7, 9, 5], [6], [8]]
+    assert plain(levels(connect(build(1, 3, 2)))) == [[1], [3, 2]]
+    assert plain(levels(connect(build(1)))) == [[1]]
+    assert plain(levels(connect(build(1, 2, None, 3, None, 7, 4, None, 10, 5, 8, None, None, 6, None, None, None, 9)))) == [[1], [2], [3], [7, 4], [10, 5, 8], [6], [9]]

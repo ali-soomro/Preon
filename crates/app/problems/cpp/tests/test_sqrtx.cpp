@@ -163,3 +163,13 @@ void test_random_24() {
 void test_random_25() {
     assert(whole_root(1614352041) == 40179);
 }
+
+void test_every_call_starts_fresh() {
+    assert(whole_root(0) == 0);
+    assert(whole_root(4611686018427387904LL) == 2147483648LL);
+    assert(whole_root(1) == 1);
+    assert(whole_root(4611686018427387903LL) == 2147483647);
+    assert(whole_root(8) == 2);
+    assert(whole_root(0) == 0);
+    assert(whole_root(4611686018427387904LL) == 2147483648LL);
+}

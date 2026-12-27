@@ -146,3 +146,13 @@ def test_random_24():
 
 def test_random_25():
     assert minutes([[1, 2, 2, 1]]) == 1
+
+
+def test_every_call_starts_fresh():
+    assert minutes([[2, 1, 1], [0, 1, 1], [1, 0, 1]]) == -1
+    assert minutes([[2, 0, 1], [1, 0, 1], [1, 1, 1]]) == 6
+    assert minutes([[0, 2]]) == 0
+    assert minutes([[1, 1], [0, 1], [1, 1], [2, 1], [2, 1]]) == 5
+    assert minutes([[1], [2]]) == 1
+    assert minutes([[2, 1, 1], [0, 1, 1], [1, 0, 1]]) == -1
+    assert minutes([[2, 0, 1], [1, 0, 1], [1, 1, 1]]) == 6

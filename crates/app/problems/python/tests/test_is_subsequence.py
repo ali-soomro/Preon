@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert is_subsequence('da', 'cbbab') == False
+
+
+def test_every_call_starts_fresh():
+    assert is_subsequence("axc", "ahbgdc") == False
+    assert is_subsequence("abc", "ahbgdc") == True
+    assert is_subsequence("ba", "ab") == False
+    assert is_subsequence("", "abc") == True
+    assert is_subsequence("aa", "ab") == False
+    assert is_subsequence("axc", "ahbgdc") == False
+    assert is_subsequence("abc", "ahbgdc") == True

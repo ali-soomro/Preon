@@ -208,3 +208,20 @@ void test_random_25() {
     vector<string> words = {"ba", "acb", "", "a", "c"};
     assert(common_prefix(words) == "");
 }
+
+void test_every_call_starts_fresh() {
+    vector<string> words = {"dog", "racecar", "car"};
+    assert(common_prefix(words) == "");
+    vector<string> words2 = {"acaaca", "acaac"};
+    assert(common_prefix(words2) == "acaac");
+    vector<string> words3 = {"b", "c", "bab", "b"};
+    assert(common_prefix(words3) == "");
+    vector<string> words4 = {"interview", "inter", "internet"};
+    assert(common_prefix(words4) == "inter");
+    vector<string> words5 = {"a", "ab"};
+    assert(common_prefix(words5) == "a");
+    vector<string> words6 = {"dog", "racecar", "car"};
+    assert(common_prefix(words6) == "");
+    vector<string> words7 = {"acaaca", "acaac"};
+    assert(common_prefix(words7) == "acaac");
+}

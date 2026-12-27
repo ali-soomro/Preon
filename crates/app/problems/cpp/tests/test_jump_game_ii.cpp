@@ -209,3 +209,20 @@ void test_random_25() {
     vector<int> jumps = {1, 2, 1, 2, 2, 0, 4, 3};
     assert(fewest_jumps(jumps) == 5);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> jumps = {0};
+    assert(fewest_jumps(jumps) == 0);
+    vector<int> jumps2 = {1, 1, 1, 3, 4, 1, 0, 3, 4, 0, 4};
+    assert(fewest_jumps(jumps2) == 6);
+    vector<int> jumps3 = {1, 2};
+    assert(fewest_jumps(jumps3) == 1);
+    vector<int> jumps4 = {3, 3, 2, 1, 2, 2, 2, 3, 0, 3, 1};
+    assert(fewest_jumps(jumps4) == 5);
+    vector<int> jumps5 = {2, 3, 1, 1, 4};
+    assert(fewest_jumps(jumps5) == 2);
+    vector<int> jumps6 = {0};
+    assert(fewest_jumps(jumps6) == 0);
+    vector<int> jumps7 = {1, 1, 1, 3, 4, 1, 0, 3, 4, 0, 4};
+    assert(fewest_jumps(jumps7) == 6);
+}

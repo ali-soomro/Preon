@@ -163,3 +163,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(justify(['dwekml', 'exisa'], 9)) == ['dwekml   ', 'exisa    ']
+
+
+def test_every_call_starts_fresh():
+    assert plain(justify(["a"], 3)) == ["a  "]
+    assert plain(justify(['f', 'iwgu', 'oszl', 'qilj', 'tfmi'], 5)) == ['f    ', 'iwgu ', 'oszl ', 'qilj ', 'tfmi ']
+    assert plain(justify(["ab", "cd"], 5)) == ["ab cd"]
+    assert plain(justify(['ygw', 'nqpeidm', 'tqcknmg', 'gauthy', 'puelmyn', 'y'], 9)) == ['ygw      ', 'nqpeidm  ', 'tqcknmg  ', 'gauthy   ', 'puelmyn y']
+    assert plain(justify(["a", "b", "c"], 9)) == ["a b c    "]
+    assert plain(justify(["a"], 3)) == ["a  "]
+    assert plain(justify(['f', 'iwgu', 'oszl', 'qilj', 'tfmi'], 5)) == ['f    ', 'iwgu ', 'oszl ', 'qilj ', 'tfmi ']

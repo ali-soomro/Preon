@@ -42,3 +42,13 @@ def test_nine():
 
 def test_one_after_the_other():
     assert [count_queens(n) for n in [4, 1, 5, 2, 4]] == [2, 1, 10, 0, 2]
+
+
+def test_every_call_starts_fresh():
+    assert count_queens(3) == 0
+    assert count_queens(9) == 352
+    assert count_queens(1) == 1
+    assert count_queens(8) == 92
+    assert count_queens(4) == 2
+    assert count_queens(3) == 0
+    assert count_queens(9) == 352

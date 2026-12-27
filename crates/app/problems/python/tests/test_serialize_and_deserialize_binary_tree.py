@@ -186,3 +186,13 @@ def test_random_24():
 
 def test_random_25():
     round_trip(12, -112, -51, -94, -90, -82, None, None, None, -84, 29, None, None, None, None, 93, None, None, -118)
+
+
+def test_every_call_starts_fresh():
+    round_trip()
+    round_trip(12, -112, -51, -94, -90, -82, None, None, None, -84, 29, None, None, None, None, 93, None, None, -118)
+    round_trip(7)
+    round_trip(117, 44, 110, 3, 118, 53, None, None, -82, 11, 7, None, None, None, None, None, 41)
+    round_trip(-37, 7)
+    round_trip()
+    round_trip(12, -112, -51, -94, -90, -82, None, None, None, -84, 29, None, None, None, None, 93, None, None, -118)

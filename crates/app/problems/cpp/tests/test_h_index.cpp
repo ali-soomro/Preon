@@ -198,3 +198,20 @@ void test_random_25() {
     vector<int> citations = {1, 1, 5, 6, 6, 7, 7};
     assert(h_index(citations) == 5);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> citations = {0, 0};
+    assert(h_index(citations) == 0);
+    vector<int> citations2 = {1, 3, 6, 0, 6, 7, 6, 6, 6};
+    assert(h_index(citations2) == 6);
+    vector<int> citations3 = {1, 3, 1};
+    assert(h_index(citations3) == 1);
+    vector<int> citations4 = {1, 3, 7, 3, 7, 7, 5, 5, 1};
+    assert(h_index(citations4) == 5);
+    vector<int> citations5 = {2, 2, 2, 2, 2};
+    assert(h_index(citations5) == 2);
+    vector<int> citations6 = {0, 0};
+    assert(h_index(citations6) == 0);
+    vector<int> citations7 = {1, 3, 6, 0, 6, 7, 6, 6, 6};
+    assert(h_index(citations7) == 6);
+}

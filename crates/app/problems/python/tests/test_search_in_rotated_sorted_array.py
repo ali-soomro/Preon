@@ -163,3 +163,13 @@ def test_random_24():
 
 def test_random_25():
     assert search([22, 30, 31, 38, -14], 22) == 0
+
+
+def test_every_call_starts_fresh():
+    assert search([4, 5, 6, 7, 0, 1, 2], 3) == -1
+    assert search([30, 31, -18, -5, 6, 10, 23, 26], 23) == 6
+    assert search([1], 1) == 0
+    assert search([-7, 4, 25, 35, 37, -15], -15) == 5
+    assert search([3, 1], 1) == 1
+    assert search([4, 5, 6, 7, 0, 1, 2], 3) == -1
+    assert search([30, 31, -18, -5, 6, 10, 23, 26], 23) == 6

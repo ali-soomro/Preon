@@ -169,3 +169,13 @@ def test_random_24():
 
 def test_random_25():
     assert best_path(tree(3, -4, -12, None, None, None, -6, -4, -1)) == 3
+
+
+def test_every_call_starts_fresh():
+    assert best_path(tree(-3)) == -3
+    assert best_path(tree(5, 4, 8, 11, None, 13, 4, 7, 2, None, None, None, 1)) == 48
+    assert best_path(tree(-2, -1)) == -1
+    assert best_path(tree(7, 12, 8, None, -4, -5, 9, None, None, None, None, 10, 8)) == 46
+    assert best_path(tree(-1, 0, -2)) == 0
+    assert best_path(tree(-3)) == -3
+    assert best_path(tree(5, 4, 8, 11, None, 13, 4, 7, 2, None, None, None, 1)) == 48

@@ -199,3 +199,20 @@ void test_random_25() {
     vector<int> numbers = {-12, 7, 8, -8, 2, -2, -2, 3, -5};
     assert(max_sum(numbers) == 15);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {-4};
+    assert(max_sum(numbers) == -4);
+    vector<int> numbers2 = {5, 4, -1, 7, 8};
+    assert(max_sum(numbers2) == 23);
+    vector<int> numbers3 = {-3, -1, -2};
+    assert(max_sum(numbers3) == -1);
+    vector<int> numbers4 = {8, 3, 5, 2, -8, -3, 4, -6, 1, 0};
+    assert(max_sum(numbers4) == 18);
+    vector<int> numbers5 = {0, 0};
+    assert(max_sum(numbers5) == 0);
+    vector<int> numbers6 = {-4};
+    assert(max_sum(numbers6) == -4);
+    vector<int> numbers7 = {5, 4, -1, 7, 8};
+    assert(max_sum(numbers7) == 23);
+}

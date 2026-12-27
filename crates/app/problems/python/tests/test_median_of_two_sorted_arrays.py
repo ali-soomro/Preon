@@ -229,3 +229,13 @@ def test_random_24():
 
 def test_random_25():
     assert median([19], [3, 24]) == 19
+
+
+def test_every_call_starts_fresh():
+    assert median([-15, 9, 27], [-17, -14]) == -14
+    assert median([2_147_483_647], [2_147_483_645]) == 2_147_483_646
+    assert median([-14, -11], [-7]) == -11
+    assert median([26], [-15, 27]) == 26
+    assert median([], [-20, -5, 26]) == -5
+    assert median([-15, 9, 27], [-17, -14]) == -14
+    assert median([2_147_483_647], [2_147_483_645]) == 2_147_483_646

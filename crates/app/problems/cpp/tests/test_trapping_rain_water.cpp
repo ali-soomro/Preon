@@ -207,3 +207,20 @@ void test_random_25() {
     vector<int> heights = {7, 2, 2, 7, 4, 1};
     assert(water(heights) == 10);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> heights = {1, 2, 3};
+    assert(water(heights) == 0);
+    vector<int> heights2 = {5, 7, 4, 2, 0, 3, 7, 1, 1, 5};
+    assert(water(heights2) == 27);
+    vector<int> heights3 = {7, 5, 6, 0};
+    assert(water(heights3) == 1);
+    vector<int> heights4 = {7, 5, 0, 5, 7, 1, 4, 2, 4, 4, 4, 5};
+    assert(water(heights4) == 22);
+    vector<int> heights5 = {3, 3, 1, 5};
+    assert(water(heights5) == 2);
+    vector<int> heights6 = {1, 2, 3};
+    assert(water(heights6) == 0);
+    vector<int> heights7 = {5, 7, 4, 2, 0, 3, 7, 1, 1, 5};
+    assert(water(heights7) == 27);
+}

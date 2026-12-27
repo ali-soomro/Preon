@@ -159,3 +159,13 @@ void test_random_24() {
 void test_random_25() {
     assert(is_palindrome(23228232) == false);
 }
+
+void test_every_call_starts_fresh() {
+    assert(is_palindrome(-121) == false);
+    assert(is_palindrome(121) == true);
+    assert(is_palindrome(10) == false);
+    assert(is_palindrome(0) == true);
+    assert(is_palindrome(1231) == false);
+    assert(is_palindrome(-121) == false);
+    assert(is_palindrome(121) == true);
+}

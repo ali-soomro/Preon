@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert best_circle([-7, 3, 7, -4]) == 10
+
+
+def test_every_call_starts_fresh():
+    assert best_circle([-5]) == -5
+    assert best_circle([-5, -3, -8, 8, 8, 0, 1, 9]) == 26
+    assert best_circle([-9, -9, -4, -4]) == -4
+    assert best_circle([7, -7, 1, 3, 4, 9]) == 24
+    assert best_circle([-3, -2, -3]) == -2
+    assert best_circle([-5]) == -5
+    assert best_circle([-5, -3, -8, 8, 8, 0, 1, 9]) == 26

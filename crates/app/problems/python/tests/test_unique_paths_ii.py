@@ -170,3 +170,13 @@ def test_random_24():
 
 def test_random_25():
     assert count_paths([[0, 0, 0, 1, 0], [0, 0, 0, 0, 0], [1, 0, 0, 0, 0], [0, 0, 0, 0, 0]]) == 26
+
+
+def test_every_call_starts_fresh():
+    assert count_paths([[1, 0], [0, 0]]) == 0
+    assert count_paths([[0] * 30 for _ in range(30)]) == 30_067_266_499_541_040
+    assert count_paths([[0, 1], [0, 0]]) == 1
+    assert count_paths([[0] * 18 for _ in range(18)]) == 2_333_606_220
+    assert count_paths([[0, 0, 0], [0, 1, 0], [0, 0, 0]]) == 2
+    assert count_paths([[1, 0], [0, 0]]) == 0
+    assert count_paths([[0] * 30 for _ in range(30)]) == 30_067_266_499_541_040

@@ -167,3 +167,13 @@ void test_random_24() {
 void test_random_25() {
     assert(calculate("8+( (10))- 24 ") == -6);
 }
+
+void test_every_call_starts_fresh() {
+    assert(calculate("( 16 - 17 - ( 18 + 30 ) ) - ( - ( 0 ) - 13 + 25 ) ") == -61);
+    assert(calculate("- ( - 18-7 - 24 -1 )+6- 6+24") == 74);
+    assert(calculate("((23-30+18)-23-(-7+26-1)-5)") == -35);
+    assert(calculate("((-3)+(1+23-13)+(24+15))") == 47);
+    assert(calculate("11 - 13 - ( 27 ) - ( 1 + 29 - 26 ) ") == -33);
+    assert(calculate("( 16 - 17 - ( 18 + 30 ) ) - ( - ( 0 ) - 13 + 25 ) ") == -61);
+    assert(calculate("- ( - 18-7 - 24 -1 )+6- 6+24") == 74);
+}

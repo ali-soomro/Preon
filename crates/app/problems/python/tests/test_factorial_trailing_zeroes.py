@@ -154,3 +154,13 @@ def test_random_24():
 
 def test_random_25():
     assert trailing_zeros(12) == 2
+
+
+def test_every_call_starts_fresh():
+    assert trailing_zeros(3) == 0
+    assert trailing_zeros(2871) == 714
+    assert trailing_zeros(5) == 1
+    assert trailing_zeros(2812) == 700
+    assert trailing_zeros(10) == 2
+    assert trailing_zeros(3) == 0
+    assert trailing_zeros(2871) == 714

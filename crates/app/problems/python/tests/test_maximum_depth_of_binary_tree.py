@@ -164,3 +164,13 @@ def test_random_24():
 
 def test_random_25():
     assert depth(tree(9, 7, -6, None, 6, -4, 1, 4, -8, None, -6, None, None, None, None, None, None, None, 7, 2, None, None, 2)) == 7
+
+
+def test_every_call_starts_fresh():
+    assert depth(None) == 0
+    assert depth(tree(-1, 2, -4, None, None, -9, 5, 1, -7, None, 9, None, None, -8, -7, None, 1, None, None, None, None, None, -7, -5, None, None, 8)) == 8
+    assert depth(tree(1)) == 1
+    assert depth(tree(5, 7, -5, None, -2, 4, -8, None, None, -7, -3, -7, 2, 7, None, None, None, -9, None, None, None, None, None, -7, None, None, -9)) == 7
+    assert depth(tree(1, None, 2)) == 2
+    assert depth(None) == 0
+    assert depth(tree(-1, 2, -4, None, None, -9, 5, 1, -7, None, 9, None, None, -8, -7, None, 1, None, None, None, None, None, -7, -5, None, None, 8)) == 8

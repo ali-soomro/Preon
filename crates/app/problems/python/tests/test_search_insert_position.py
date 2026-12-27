@@ -212,3 +212,13 @@ def test_random_24():
 
 def test_random_25():
     assert insert_position([-40, -34], 21) == 2
+
+
+def test_every_call_starts_fresh():
+    assert insert_position([1, 3, 5, 6], 0) == 0
+    assert insert_position([-39, -23, -11, 5, 9, 13, 15, 31, 33, 36], 36) == 9
+    assert insert_position([1, 3, 5, 6], 2) == 1
+    assert insert_position([-35, -29, -28, -16, -9, 0, 12, 15, 34], 23) == 8
+    assert insert_position([1, 3, 5, 6], 5) == 2
+    assert insert_position([1, 3, 5, 6], 0) == 0
+    assert insert_position([-39, -23, -11, 5, 9, 13, 15, 31, 33, 36], 36) == 9

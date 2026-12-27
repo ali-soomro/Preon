@@ -151,3 +151,13 @@ void test_random_24() {
 void test_random_25() {
     assert(is_palindrome(",b ay B,") == false);
 }
+
+void test_every_call_starts_fresh() {
+    assert(is_palindrome("race a car") == false);
+    assert(is_palindrome("A man, a plan, a canal: Panama") == true);
+    assert(is_palindrome("0P") == false);
+    assert(is_palindrome(" ,.") == true);
+    assert(is_palindrome("abcxba") == false);
+    assert(is_palindrome("race a car") == false);
+    assert(is_palindrome("A man, a plan, a canal: Panama") == true);
+}

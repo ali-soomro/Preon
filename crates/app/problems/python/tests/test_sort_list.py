@@ -166,3 +166,13 @@ def test_random_24():
 
 def test_random_25():
     assert values(sort_list(linked(-9, 12, 4, -11, -11, -2, 9, 1, 14, 9))) == [-11, -11, -9, -2, 1, 4, 9, 9, 12, 14]
+
+
+def test_every_call_starts_fresh():
+    assert values(sort_list(linked(1))) == [1]
+    assert values(sort_list(linked(-17, -18, 7, 6, -10, 8, 18, -11, -12, 20, -11))) == [-18, -17, -12, -11, -11, -10, 6, 7, 8, 18, 20]
+    assert values(sort_list(linked(2, 1))) == [1, 2]
+    assert values(sort_list(linked(-9, 12, 4, -11, -11, -2, 9, 1, 14, 9))) == [-11, -11, -9, -2, 1, 4, 9, 9, 12, 14]
+    assert values(sort_list(linked(9, 3))) == [3, 9]
+    assert values(sort_list(linked(1))) == [1]
+    assert values(sort_list(linked(-17, -18, 7, 6, -10, 8, 18, -11, -12, 20, -11))) == [-18, -17, -12, -11, -11, -10, 6, 7, 8, 18, 20]

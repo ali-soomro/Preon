@@ -203,3 +203,20 @@ void test_random_25() {
     vector<int> numbers = {6, 6, 3, 4, 8, 8, 3, 4, 6, 7};
     assert(shortest_run(31, numbers) == 6);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {1, 1, 1, 1, 1, 1, 1, 1};
+    assert(shortest_run(11, numbers) == 0);
+    vector<int> numbers2 = {6, 6, 3, 4, 8, 8, 3, 4, 6, 7};
+    assert(shortest_run(31, numbers2) == 6);
+    vector<int> numbers3 = {1, 4, 4};
+    assert(shortest_run(4, numbers3) == 1);
+    vector<int> numbers4 = {1, 2, 3, 4, 5};
+    assert(shortest_run(15, numbers4) == 5);
+    vector<int> numbers5 = {2, 3, 1, 2, 4, 3};
+    assert(shortest_run(7, numbers5) == 2);
+    vector<int> numbers6 = {1, 1, 1, 1, 1, 1, 1, 1};
+    assert(shortest_run(11, numbers6) == 0);
+    vector<int> numbers7 = {6, 6, 3, 4, 8, 8, 3, 4, 6, 7};
+    assert(shortest_run(31, numbers7) == 6);
+}

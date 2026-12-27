@@ -180,3 +180,13 @@ void test_random_24() {
 void test_random_25() {
     assert(longest_palindrome("baaaccdccaaadc") == "aaaccdccaaa");
 }
+
+void test_every_call_starts_fresh() {
+    assert(longest_palindrome("a") == "a");
+    assert(longest_palindrome(test::joined(test::joined(test::repeated(string("ab"), 400), string("c")), test::repeated(string("ba"), 400))) == test::joined(test::joined(test::repeated(string("ab"), 400), string("c")), test::repeated(string("ba"), 400)));
+    assert((int)longest_palindrome(test::repeated(string("abc"), 700)).size() == 1);
+    assert(longest_palindrome("baaaccdccaaadc") == "aaaccdccaaa");
+    assert(longest_palindrome("cbbd") == "bb");
+    assert(longest_palindrome("a") == "a");
+    assert(longest_palindrome(test::joined(test::joined(test::repeated(string("ab"), 400), string("c")), test::repeated(string("ba"), 400))) == test::joined(test::joined(test::repeated(string("ab"), 400), string("c")), test::repeated(string("ba"), 400)));
+}

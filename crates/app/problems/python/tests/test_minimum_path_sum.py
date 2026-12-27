@@ -158,3 +158,13 @@ def test_random_24():
 
 def test_random_25():
     assert cheapest_path([[5, 2, 1]]) == 8
+
+
+def test_every_call_starts_fresh():
+    assert cheapest_path([[0, 0], [0, 0]]) == 0
+    assert cheapest_path([[1] * 20 for _ in range(20)]) == 39
+    assert cheapest_path([[1, 9], [1, 1]]) == 3
+    assert cheapest_path([[2, 8, 8, 7], [5, 6, 9, 7]]) == 29
+    assert cheapest_path([[4]]) == 4
+    assert cheapest_path([[0, 0], [0, 0]]) == 0
+    assert cheapest_path([[1] * 20 for _ in range(20)]) == 39

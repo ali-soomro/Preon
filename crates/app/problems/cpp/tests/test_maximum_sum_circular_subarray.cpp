@@ -214,3 +214,20 @@ void test_random_25() {
     vector<int> numbers = {-7, 3, 7, -4};
     assert(best_circle(numbers) == 10);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {-5};
+    assert(best_circle(numbers) == -5);
+    vector<int> numbers2 = {-5, -3, -8, 8, 8, 0, 1, 9};
+    assert(best_circle(numbers2) == 26);
+    vector<int> numbers3 = {-9, -9, -4, -4};
+    assert(best_circle(numbers3) == -4);
+    vector<int> numbers4 = {7, -7, 1, 3, 4, 9};
+    assert(best_circle(numbers4) == 24);
+    vector<int> numbers5 = {-3, -2, -3};
+    assert(best_circle(numbers5) == -2);
+    vector<int> numbers6 = {-5};
+    assert(best_circle(numbers6) == -5);
+    vector<int> numbers7 = {-5, -3, -8, 8, 8, 0, 1, 9};
+    assert(best_circle(numbers7) == 26);
+}

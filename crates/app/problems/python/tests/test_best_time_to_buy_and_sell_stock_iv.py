@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert max_profit(4, [20, 11, 12, 2, 20, 19, 2, 11, 10, 12, 20]) == 38
+
+
+def test_every_call_starts_fresh():
+    assert max_profit(0, [1, 9]) == 0
+    assert max_profit(4, [5, 4, 19, 1, 17, 13, 1, 1, 2, 18]) == 48
+    assert max_profit(2, [2, 4, 1]) == 2
+    assert max_profit(4, [5, 2, 11, 1, 7, 19, 4, 16, 15, 6, 13]) == 46
+    assert max_profit(100, [1, 2, 1, 2, 1, 2]) == 3
+    assert max_profit(0, [1, 9]) == 0
+    assert max_profit(4, [5, 4, 19, 1, 17, 13, 1, 1, 2, 18]) == 48

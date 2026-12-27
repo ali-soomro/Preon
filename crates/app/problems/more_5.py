@@ -1094,7 +1094,21 @@ wall_across: count_paths([[0, 0, 0], [1, 1, 1], [0, 0, 0]]) == 0
 one_gap_in_the_wall: count_paths([[0, 0, 0], [1, 0, 1], [0, 0, 0]]) == 1
 only_the_edge: count_paths([[0, 0, 0], [0, 1, 1], [0, 0, 0]]) == 1
 huge_grid: count_paths([[0] * 30 for _ in range(30)]) == 30_067_266_499_541_040
-""")
+""", wrong=["""
+unordered_map<int, long long> known;
+
+long long count_from(vector<vector<int>>& grid, int r, int c) {
+    if (r == grid.size() || c == grid[0].size() || grid[r][c]) return 0;
+    if (r == grid.size() - 1 && c == grid[0].size() - 1) return 1;
+    int place = r * 1000 + c;
+    if (known.count(place)) return known[place];
+    return known[place] = count_from(grid, r + 1, c) + count_from(grid, r, c + 1);
+}
+
+long long count_paths(vector<vector<int>>& grid) {
+    return count_from(grid, 0, 0);
+}
+"""])
 
 def make(r):
     letters = r.choice(["ab", "abc"])

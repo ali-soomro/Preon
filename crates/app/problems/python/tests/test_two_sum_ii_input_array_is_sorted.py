@@ -155,3 +155,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(two_sum([-19, -15, -7, -4, 2, 9, 19, 21, 21], -6)) == [2, 6]
+
+
+def test_every_call_starts_fresh():
+    assert plain(two_sum([2, 7, 11, 15], 9)) == [1, 2]
+    assert plain(two_sum([-19, -15, -7, -4, 2, 9, 19, 21, 21], -6)) == [2, 6]
+    assert plain(two_sum([2, 3, 4], 6)) == [1, 3]
+    assert plain(two_sum([-20, -16, -11, -10, 9, 16, 17, 21], 37)) == [6, 8]
+    assert plain(two_sum([1, 3, 3, 8], 6)) == [2, 3]
+    assert plain(two_sum([2, 7, 11, 15], 9)) == [1, 2]
+    assert plain(two_sum([-19, -15, -7, -4, 2, 9, 19, 21, 21], -6)) == [2, 6]

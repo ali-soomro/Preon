@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert fewest_edits('ddbcb', 'adaddab') == 4
+
+
+def test_every_call_starts_fresh():
+    assert fewest_edits("same", "same") == 0
+    assert fewest_edits("a" * 100, "b" * 100) == 100
+    assert fewest_edits("a", "b") == 1
+    assert fewest_edits("intention", "execution") == 5
+    assert fewest_edits("ab", "") == 2
+    assert fewest_edits("same", "same") == 0
+    assert fewest_edits("a" * 100, "b" * 100) == 100

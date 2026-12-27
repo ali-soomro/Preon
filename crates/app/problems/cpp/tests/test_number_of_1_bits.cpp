@@ -147,3 +147,13 @@ void test_random_24() {
 void test_random_25() {
     assert(count_ones(52622) == 9);
 }
+
+void test_every_call_starts_fresh() {
+    assert(count_ones(0) == 0);
+    assert(count_ones(1099511627775LL) == 40);
+    assert(count_ones(128) == 1);
+    assert(count_ones(943352111596448334LL) == 34);
+    assert(count_ones(3) == 2);
+    assert(count_ones(0) == 0);
+    assert(count_ones(1099511627775LL) == 40);
+}

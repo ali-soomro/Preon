@@ -206,3 +206,20 @@ void test_random_25() {
     vector<int> numbers = {6, 2, 5, -5};
     assert(test::groups(three_sum(numbers)) == vector<vector<int>>{});
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {0, 1, 1};
+    assert(test::groups(three_sum(numbers)) == vector<vector<int>>{});
+    vector<int> numbers2 = {5, 1, 4, -1, -6, 1, -3, 6, 0};
+    assert(test::groups(three_sum(numbers2)) == vector<vector<int>>{{-6, 0, 6}, {-6, 1, 5}, {-3, -1, 4}, {-1, 0, 1}});
+    vector<int> numbers3 = {0, 0, 0, 0};
+    assert(test::groups(three_sum(numbers3)) == vector<vector<int>>{{0, 0, 0}});
+    vector<int> numbers4 = {-6, -5, 4, -4, 0, 5, -4, -3, 1};
+    assert(test::groups(three_sum(numbers4)) == vector<vector<int>>{{-6, 1, 5}, {-5, 0, 5}, {-5, 1, 4}, {-4, 0, 4}});
+    vector<int> numbers5 = {-2, 0, 0, 2, 2};
+    assert(test::groups(three_sum(numbers5)) == vector<vector<int>>{{-2, 0, 2}});
+    vector<int> numbers6 = {0, 1, 1};
+    assert(test::groups(three_sum(numbers6)) == vector<vector<int>>{});
+    vector<int> numbers7 = {5, 1, 4, -1, -6, 1, -3, 6, 0};
+    assert(test::groups(three_sum(numbers7)) == vector<vector<int>>{{-6, 0, 6}, {-6, 1, 5}, {-3, -1, 4}, {-1, 0, 1}});
+}

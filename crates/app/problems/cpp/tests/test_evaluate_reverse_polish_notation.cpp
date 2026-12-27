@@ -188,3 +188,20 @@ void test_random_25() {
     vector<string> tokens = {"20", "5", "0", "-", "14", "5", "-", "*", "+"};
     assert(evaluate(tokens) == 65);
 }
+
+void test_every_call_starts_fresh() {
+    vector<string> tokens = {"5", "3", "+", "20", "-", "3", "-15", "6", "-", "-", "*"};
+    assert(evaluate(tokens) == -288);
+    vector<string> tokens2 = {"4", "14", "/", "-16", "-", "12", "-13", "*", "17", "11", "*", "*", "-"};
+    assert(evaluate(tokens2) == 29188);
+    vector<string> tokens3 = {"16", "0", "*", "7", "-17", "/", "*", "-9", "-14", "+", "-15", "9", "*", "+", "+"};
+    assert(evaluate(tokens3) == -158);
+    vector<string> tokens4 = {"20", "12", "*", "-11", "17", "+", "18", "17", "/", "*", "+"};
+    assert(evaluate(tokens4) == 246);
+    vector<string> tokens5 = {"-1", "14", "9", "*", "*"};
+    assert(evaluate(tokens5) == -126);
+    vector<string> tokens6 = {"5", "3", "+", "20", "-", "3", "-15", "6", "-", "-", "*"};
+    assert(evaluate(tokens6) == -288);
+    vector<string> tokens7 = {"4", "14", "/", "-16", "-", "12", "-13", "*", "17", "11", "*", "*", "-"};
+    assert(evaluate(tokens7) == 29188);
+}

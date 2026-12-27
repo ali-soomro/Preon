@@ -141,3 +141,13 @@ def test_random_24():
 
 def test_random_25():
     assert first_bad(246, lambda version: version >= 143) == 143
+
+
+def test_every_call_starts_fresh():
+    assert first_bad(1, lambda version: True) == 1
+    assert first_bad(275, lambda version: version >= 213) == 213
+    assert first_bad(2, lambda version: version >= 2) == 2
+    assert first_bad(201, lambda version: version >= 178) == 178
+    assert first_bad(5, lambda version: version >= 4) == 4
+    assert first_bad(1, lambda version: True) == 1
+    assert first_bad(275, lambda version: version >= 213) == 213

@@ -71,3 +71,13 @@ void test_seven() {
 void test_nine() {
     test::check(9, 4862);
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::sorted(brackets(1)) == vector<string>{"()"});
+    test::check(9, 4862);
+    assert(test::sorted(brackets(2)) == vector<string>{"(())", "()()"});
+    assert(test::sorted(brackets(4)) == vector<string>{"(((())))", "((()()))", "((())())", "((()))()", "(()(()))", "(()()())", "(()())()", "(())(())", "(())()()", "()((()))", "()(()())", "()(())()", "()()(())", "()()()()"});
+    assert(test::sorted(brackets(3)) == vector<string>{"((()))", "(()())", "(())()", "()(())", "()()()"});
+    assert(test::sorted(brackets(1)) == vector<string>{"()"});
+    test::check(9, 4862);
+}

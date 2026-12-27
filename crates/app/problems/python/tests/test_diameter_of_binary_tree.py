@@ -157,3 +157,13 @@ def test_random_24():
 
 def test_random_25():
     assert diameter(tree(7, 0, 8, None, 2, None, None, 3, 2, 5, None, None, 6, None, 8, None, 3, None, 1)) == 7
+
+
+def test_every_call_starts_fresh():
+    assert diameter(tree(1)) == 0
+    assert diameter(tree(6, 8, 3, None, 4, 3, 2, None, 9, 4, None, None, None, 5, None, 2, 2, 1, 9, None, None, None, 1)) == 10
+    assert diameter(tree(1, 2)) == 1
+    assert diameter(tree(1, 6, 4, None, 5, 3, None, None, None, 9, 4, 8, None, 1, 6, None, None, None, None, None, 3)) == 7
+    assert diameter(tree(1, None, 2, None, 3)) == 2
+    assert diameter(tree(1)) == 0
+    assert diameter(tree(6, 8, 3, None, 4, 3, 2, None, 9, 4, None, None, None, 5, None, 2, 2, 1, 9, None, None, None, 1)) == 10

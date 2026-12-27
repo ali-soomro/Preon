@@ -161,3 +161,13 @@ def test_random_24():
 
 def test_random_25():
     assert is_balanced(tree(5, 5, 2, None, 3, 5, 8, None, None, None, None, None, 8)) == True
+
+
+def test_every_call_starts_fresh():
+    assert is_balanced(tree(1, 2, 2, 3, 3, None, None, 4, 4)) == False
+    assert is_balanced(tree(3, 9, 20, None, None, 15, 7)) == True
+    assert is_balanced(tree(1, 2, 2, 3, None, None, 3, 4, None, None, 4)) == False
+    assert is_balanced(None) == True
+    assert is_balanced(tree(1, 2, 3, 4, 5, None, 6, 7, None, None, None, None, 8)) == False
+    assert is_balanced(tree(1, 2, 2, 3, 3, None, None, 4, 4)) == False
+    assert is_balanced(tree(3, 9, 20, None, None, 15, 7)) == True

@@ -169,3 +169,13 @@ def test_random_24():
 
 def test_random_25():
     assert values(rotate_list(linked(3, -11, 15, 14, -12, 12, -5), 20)) == [-11, 15, 14, -12, 12, -5, 3]
+
+
+def test_every_call_starts_fresh():
+    assert values(rotate_list(linked(1), 99)) == [1]
+    assert values(rotate_list(linked(11, 4, 16, -13, 8, 10, -3, -10), 14)) == [16, -13, 8, 10, -3, -10, 11, 4]
+    assert values(rotate_list(linked(1, 2), 2)) == [1, 2]
+    assert values(rotate_list(linked(-2, -9, -1, 1, -10, 8, 8, 5), 18)) == [8, 5, -2, -9, -1, 1, -10, 8]
+    assert values(rotate_list(linked(1, 2), 2_147_483_647)) == [2, 1]
+    assert values(rotate_list(linked(1), 99)) == [1]
+    assert values(rotate_list(linked(11, 4, 16, -13, 8, 10, -3, -10), 14)) == [16, -13, 8, 10, -3, -10, 11, 4]

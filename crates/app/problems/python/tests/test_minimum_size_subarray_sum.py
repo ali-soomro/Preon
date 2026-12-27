@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert shortest_run(31, [6, 6, 3, 4, 8, 8, 3, 4, 6, 7]) == 6
+
+
+def test_every_call_starts_fresh():
+    assert shortest_run(11, [1, 1, 1, 1, 1, 1, 1, 1]) == 0
+    assert shortest_run(31, [6, 6, 3, 4, 8, 8, 3, 4, 6, 7]) == 6
+    assert shortest_run(4, [1, 4, 4]) == 1
+    assert shortest_run(15, [1, 2, 3, 4, 5]) == 5
+    assert shortest_run(7, [2, 3, 1, 2, 4, 3]) == 2
+    assert shortest_run(11, [1, 1, 1, 1, 1, 1, 1, 1]) == 0
+    assert shortest_run(31, [6, 6, 3, 4, 8, 8, 3, 4, 6, 7]) == 6

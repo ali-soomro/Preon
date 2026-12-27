@@ -198,3 +198,20 @@ void test_random_25() {
     vector<vector<int>> links = {{1, 6}, {3, 1}, {3, 5}, {0, 2}, {5, 4}, {0, 3}};
     assert(test::sorted(best_roots(7, links)) == vector<int>{3});
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> links = {{1, 0}, {1, 2}, {1, 3}};
+    assert(test::sorted(best_roots(4, links)) == vector<int>{1});
+    vector<vector<int>> links2 = {{5, 8}, {6, 0}, {1, 8}, {7, 4}, {7, 3}, {5, 2}, {3, 2}, {8, 6}};
+    assert(test::sorted(best_roots(9, links2)) == vector<int>{2, 5});
+    vector<vector<int>> links3 = {};
+    assert(test::sorted(best_roots(1, links3)) == vector<int>{0});
+    vector<vector<int>> links4 = {{5, 2}, {2, 3}, {4, 0}, {4, 3}, {5, 1}};
+    assert(test::sorted(best_roots(6, links4)) == vector<int>{2, 3});
+    vector<vector<int>> links5 = {{0, 1}, {1, 2}, {2, 3}, {3, 4}};
+    assert(test::sorted(best_roots(5, links5)) == vector<int>{2});
+    vector<vector<int>> links6 = {{1, 0}, {1, 2}, {1, 3}};
+    assert(test::sorted(best_roots(4, links6)) == vector<int>{1});
+    vector<vector<int>> links7 = {{5, 8}, {6, 0}, {1, 8}, {7, 4}, {7, 3}, {5, 2}, {3, 2}, {8, 6}};
+    assert(test::sorted(best_roots(9, links7)) == vector<int>{2, 5});
+}

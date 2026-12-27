@@ -167,3 +167,13 @@ def test_random_24():
 
 def test_random_25():
     assert after(tree(12, 18, 8, None, None, 9, 7, None, None, 17, None, 14)) == [12, 18, 8, 9, 7, 17, 14]
+
+
+def test_every_call_starts_fresh():
+    assert after(tree(1, 2)) == [1, 2]
+    assert after(tree(6, 17, 16, 14, 5, None, None, 3, 16, None, 1, None, None, None, None, 18)) == [6, 17, 14, 3, 16, 5, 1, 18, 16]
+    assert after(tree(11, 8)) == [11, 8]
+    assert after(tree(5, 11, 13, 12, 0, None, 20, 12, None, None, None, None, 14)) == [5, 11, 12, 12, 0, 13, 20, 14]
+    assert after(tree(1, 2, None, 3)) == [1, 2, 3]
+    assert after(tree(1, 2)) == [1, 2]
+    assert after(tree(6, 17, 16, 14, 5, None, None, 3, 16, None, 1, None, None, None, None, 18)) == [6, 17, 14, 3, 16, 5, 1, 18, 16]

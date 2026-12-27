@@ -166,3 +166,13 @@ def test_random_24():
 
 def test_random_25():
     assert fewest_sweets([6, 1]) == 3
+
+
+def test_every_call_starts_fresh():
+    assert fewest_sweets([3]) == 1
+    assert fewest_sweets([3, 4, 1, 2, 3, 4, 6]) == 18
+    assert fewest_sweets([2, 2, 2]) == 3
+    assert fewest_sweets([4, 3, 4, 6, 5, 1, 0, 4]) == 17
+    assert fewest_sweets([1, 2, 2]) == 4
+    assert fewest_sweets([3]) == 1
+    assert fewest_sweets([3, 4, 1, 2, 3, 4, 6]) == 18

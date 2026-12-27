@@ -158,3 +158,13 @@ def test_random_24():
 
 def test_random_25():
     assert sorted(find_words(['aa', 'ab', 'ab', 'bb'], ['aab', 'abba', 'bab', 'bbaaa', 'babb'])) == ['aab', 'abba', 'bab', 'babb', 'bbaaa']
+
+
+def test_every_call_starts_fresh():
+    assert sorted(find_words(["ab", "cd"], ["aba", "abdb"])) == []
+    assert sorted(find_words(['aa', 'ab', 'ab', 'bb'], ['aab', 'abba', 'bab', 'bbaaa', 'babb'])) == ['aab', 'abba', 'bab', 'babb', 'bbaaa']
+    assert sorted(find_words(["a"], ["a", "aa"])) == ["a"]
+    assert sorted(find_words(['dbcd', 'bccb', 'ccab'], ['bbacc', 'ccc', 'bc', 'bcb', 'ccccb'])) == ['bbacc', 'bc', 'bcb', 'ccc', 'ccccb']
+    assert sorted(find_words(["abc"], ["cba"])) == ["cba"]
+    assert sorted(find_words(["ab", "cd"], ["aba", "abdb"])) == []
+    assert sorted(find_words(['aa', 'ab', 'ab', 'bb'], ['aab', 'abba', 'bab', 'bbaaa', 'babb'])) == ['aab', 'abba', 'bab', 'babb', 'bbaaa']

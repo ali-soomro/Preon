@@ -252,3 +252,27 @@ void test_random_25() {
     vector<int> cost = {2, 6, 5, 2};
     assert(start_station(gas, cost) == 2);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> gas = {2, 3, 4};
+    vector<int> cost = {3, 4, 3};
+    assert(start_station(gas, cost) == -1);
+    vector<int> gas2 = {9, 0, 3, 3, 7, 5, 9};
+    vector<int> cost2 = {5, 1, 5, 3, 8, 7, 4};
+    assert(start_station(gas2, cost2) == 6);
+    vector<int> gas3 = {5};
+    vector<int> cost3 = {4};
+    assert(start_station(gas3, cost3) == 0);
+    vector<int> gas4 = {6, 0, 6, 5, 9};
+    vector<int> cost4 = {8, 1, 7, 7, 1};
+    assert(start_station(gas4, cost4) == 4);
+    vector<int> gas5 = {1, 3};
+    vector<int> cost5 = {2, 2};
+    assert(start_station(gas5, cost5) == 1);
+    vector<int> gas6 = {2, 3, 4};
+    vector<int> cost6 = {3, 4, 3};
+    assert(start_station(gas6, cost6) == -1);
+    vector<int> gas7 = {9, 0, 3, 3, 7, 5, 9};
+    vector<int> cost7 = {5, 1, 5, 3, 8, 7, 4};
+    assert(start_station(gas7, cost7) == 6);
+}

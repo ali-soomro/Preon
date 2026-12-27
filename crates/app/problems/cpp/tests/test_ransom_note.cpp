@@ -147,3 +147,13 @@ void test_random_24() {
 void test_random_25() {
     assert(can_write("b", "aaaba") == true);
 }
+
+void test_every_call_starts_fresh() {
+    assert(can_write("aa", "ab") == false);
+    assert(can_write("aa", "aab") == true);
+    assert(can_write("a", "b") == false);
+    assert(can_write("abc", "cba") == true);
+    assert(can_write("aaa", "a") == false);
+    assert(can_write("aa", "ab") == false);
+    assert(can_write("aa", "aab") == true);
+}

@@ -165,3 +165,13 @@ def test_random_24():
 
 def test_random_25():
     assert after("XXXOX", "XXOXX", "XXXXO") == ['XXXOX', 'XXXXX', 'XXXXO']
+
+
+def test_every_call_starts_fresh():
+    assert after("XXX", "XOX", "XXX") == ["XXX", "XXX", "XXX"]
+    assert after("XOXOX", "XOOOX", "XOXXO", "XXOXX", "XOXOO", "XXOXX") == ['XOXOX', 'XOOOX', 'XOXXO', 'XXXXX', 'XXXOO', 'XXOXX']
+    assert after("OXX", "XOX", "XXX") == ["OXX", "XXX", "XXX"]
+    assert after("XOO", "OOX", "OXO", "XOX", "XOX", "XXX") == ['XOO', 'OOX', 'OXO', 'XXX', 'XXX', 'XXX']
+    assert after("XXXX", "XOOX", "XXXX") == ["XXXX", "XXXX", "XXXX"]
+    assert after("XXX", "XOX", "XXX") == ["XXX", "XXX", "XXX"]
+    assert after("XOXOX", "XOOOX", "XOXXO", "XXOXX", "XOXOO", "XXOXX") == ['XOXOX', 'XOOOX', 'XOXXO', 'XXXXX', 'XXXOO', 'XXOXX']

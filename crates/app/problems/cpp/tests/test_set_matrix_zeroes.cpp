@@ -170,3 +170,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::after({{2}, {0}, {0}}) == vector<vector<int>>{{0}, {0}, {0}});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::after({{1, 0, 3}}) == vector<vector<int>>{{0, 0, 0}});
+    assert(test::after({{3, 0, 4, -1}, {4, 0, 5, 0}, {5, 5, 1, 4}, {-1, 1, 0, -1}}) == vector<vector<int>>{{0, 0, 0, 0}, {0, 0, 0, 0}, {5, 0, 0, 0}, {0, 0, 0, 0}});
+    assert(test::after({{2, 0, 3, -1, 2}}) == vector<vector<int>>{{0, 0, 0, 0, 0}});
+    assert(test::after({{5, 3}, {3, 0}, {-1, -1}, {6, 0}}) == vector<vector<int>>{{5, 0}, {0, 0}, {-1, 0}, {0, 0}});
+    assert(test::after({{1}, {0}}) == vector<vector<int>>{{0}, {0}});
+    assert(test::after({{1, 0, 3}}) == vector<vector<int>>{{0, 0, 0}});
+    assert(test::after({{3, 0, 4, -1}, {4, 0, 5, 0}, {5, 5, 1, 4}, {-1, 1, 0, -1}}) == vector<vector<int>>{{0, 0, 0, 0}, {0, 0, 0, 0}, {5, 0, 0, 0}, {0, 0, 0, 0}});
+}

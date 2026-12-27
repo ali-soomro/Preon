@@ -159,3 +159,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(find_anagrams('bbbaaba', 'ba')) == [2, 4, 5]
+
+
+def test_every_call_starts_fresh():
+    assert plain(find_anagrams("hello", "xyz")) == []
+    assert plain(find_anagrams('bcabbbaaaacab', 'a')) == [2, 6, 7, 8, 9, 11]
+    assert plain(find_anagrams("baa", "aa")) == [1]
+    assert plain(find_anagrams('abbaabbaba', 'b')) == [1, 2, 5, 6, 8]
+    assert plain(find_anagrams("accbb", "bbc")) == [2]
+    assert plain(find_anagrams("hello", "xyz")) == []
+    assert plain(find_anagrams('bcabbbaaaacab', 'a')) == [2, 6, 7, 8, 9, 11]

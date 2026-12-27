@@ -123,3 +123,13 @@ def test_random_19():
 
 def test_random_20():
     assert groups(combinations([2, 7, 9, 5], 8)) == [[2, 2, 2, 2]]
+
+
+def test_every_call_starts_fresh():
+    assert groups(combinations([2], 1)) == []
+    assert groups(combinations([4, 3, 2], 14)) == [[2, 2, 2, 2, 2, 2, 2], [2, 2, 2, 2, 2, 4], [2, 2, 2, 2, 3, 3], [2, 2, 2, 4, 4], [2, 2, 3, 3, 4], [2, 3, 3, 3, 3], [2, 4, 4, 4], [3, 3, 4, 4]]
+    assert groups(combinations([1], 3)) == [[1, 1, 1]]
+    assert groups(combinations([4, 2, 8, 5], 13)) == [[2, 2, 2, 2, 5], [2, 2, 4, 5], [4, 4, 5], [5, 8]]
+    assert groups(combinations([4, 9], 4)) == [[4]]
+    assert groups(combinations([2], 1)) == []
+    assert groups(combinations([4, 3, 2], 14)) == [[2, 2, 2, 2, 2, 2, 2], [2, 2, 2, 2, 2, 4], [2, 2, 2, 2, 3, 3], [2, 2, 2, 4, 4], [2, 2, 3, 3, 4], [2, 3, 3, 3, 3], [2, 4, 4, 4], [3, 3, 4, 4]]

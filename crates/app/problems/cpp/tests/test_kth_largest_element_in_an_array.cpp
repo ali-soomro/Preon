@@ -189,3 +189,20 @@ void test_random_25() {
     vector<int> numbers = {-1, -6, -4, 17, 9};
     assert(kth_largest(numbers, 3) == -1);
 }
+
+void test_every_call_starts_fresh() {
+    vector<int> numbers = {INT_MIN, 2147483647};
+    assert(kth_largest(numbers, 2) == INT_MIN);
+    vector<int> numbers2 = {8, 19, -8, 6, -3, 4, -5, 0, 19};
+    assert(kth_largest(numbers2, 2) == 19);
+    vector<int> numbers3 = {-6, 14, -8, 5, 18, 17, -9};
+    assert(kth_largest(numbers3, 7) == -9);
+    vector<int> numbers4 = {1, 18, 13};
+    assert(kth_largest(numbers4, 1) == 18);
+    vector<int> numbers5 = {-8, -2, 9, 19, 1, -8};
+    assert(kth_largest(numbers5, 6) == -8);
+    vector<int> numbers6 = {INT_MIN, 2147483647};
+    assert(kth_largest(numbers6, 2) == INT_MIN);
+    vector<int> numbers7 = {8, 19, -8, 6, -3, 4, -5, 0, 19};
+    assert(kth_largest(numbers7, 2) == 19);
+}

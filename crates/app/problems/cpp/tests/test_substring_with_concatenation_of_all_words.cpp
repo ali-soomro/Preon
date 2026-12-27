@@ -219,3 +219,20 @@ void test_random_25() {
     vector<string> words = {"baa", "aab"};
     assert(test::sorted(find_all_words("baaaab", words)) == vector<int>{0});
 }
+
+void test_every_call_starts_fresh() {
+    vector<string> words = {"word", "good", "best", "word"};
+    assert(test::sorted(find_all_words("wordgoodgoodgoodbestword", words)) == vector<int>{});
+    vector<string> words2 = {"a", "a", "a"};
+    assert(test::sorted(find_all_words("baaaaaaaaaaac", words2)) == vector<int>{1, 2, 3, 4, 5, 6, 7, 8, 9});
+    vector<string> words3 = {"cd", "ab"};
+    assert(test::sorted(find_all_words("xabcd", words3)) == vector<int>{1});
+    vector<string> words4 = {"bb", "bb"};
+    assert(test::sorted(find_all_words("cbbbbbabbbbbbbbbc", words4)) == vector<int>{1, 2, 7, 8, 9, 10, 11, 12});
+    vector<string> words5 = {"ab", "cd"};
+    assert(test::sorted(find_all_words("cdab", words5)) == vector<int>{0});
+    vector<string> words6 = {"word", "good", "best", "word"};
+    assert(test::sorted(find_all_words("wordgoodgoodgoodbestword", words6)) == vector<int>{});
+    vector<string> words7 = {"a", "a", "a"};
+    assert(test::sorted(find_all_words("baaaaaaaaaaac", words7)) == vector<int>{1, 2, 3, 4, 5, 6, 7, 8, 9});
+}

@@ -179,3 +179,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::after(test::tree({12, 18, 8, null, null, 9, 7, null, null, 17, null, 14})) == vector<int>{12, 18, 8, 9, 7, 17, 14});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::after(test::tree({1, 2})) == vector<int>{1, 2});
+    assert(test::after(test::tree({6, 17, 16, 14, 5, null, null, 3, 16, null, 1, null, null, null, null, 18})) == vector<int>{6, 17, 14, 3, 16, 5, 1, 18, 16});
+    assert(test::after(test::tree({11, 8})) == vector<int>{11, 8});
+    assert(test::after(test::tree({5, 11, 13, 12, 0, null, 20, 12, null, null, null, null, 14})) == vector<int>{5, 11, 12, 12, 0, 13, 20, 14});
+    assert(test::after(test::tree({1, 2, null, 3})) == vector<int>{1, 2, 3});
+    assert(test::after(test::tree({1, 2})) == vector<int>{1, 2});
+    assert(test::after(test::tree({6, 17, 16, 14, 5, null, null, 3, 16, null, 1, null, null, null, null, 18})) == vector<int>{6, 17, 14, 3, 16, 5, 1, 18, 16});
+}

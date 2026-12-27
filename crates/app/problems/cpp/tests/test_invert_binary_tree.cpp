@@ -170,3 +170,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::level_order(invert(test::tree({9, 4, null, -5}))) == vector<optional<int>>{9, null, 4, null, -5});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::level_order(invert(test::tree({5}))) == vector<optional<int>>{5});
+    assert(test::level_order(invert(test::tree({4, 6, null, -3, 9, null, -9, -2, 8, null, null, null, null, 4, null, -6}))) == vector<optional<int>>{4, null, 6, 9, -3, 8, -2, -9, null, null, 4, null, null, null, null, null, -6});
+    assert(test::level_order(invert(test::tree({2, 1, 3}))) == vector<optional<int>>{2, 3, 1});
+    assert(test::level_order(invert(test::tree({7, -8, -4, -2, null, null, -3, null, null, 2, 8, -5, -9}))) == vector<optional<int>>{7, -4, -8, -3, null, null, -2, 8, 2, null, null, null, null, -9, -5});
+    assert(test::level_order(invert(test::tree({-7, 4}))) == vector<optional<int>>{-7, null, 4});
+    assert(test::level_order(invert(test::tree({5}))) == vector<optional<int>>{5});
+    assert(test::level_order(invert(test::tree({4, 6, null, -3, 9, null, -9, -2, 8, null, null, null, null, 4, null, -6}))) == vector<optional<int>>{4, null, 6, 9, -3, 8, -2, -9, null, null, 4, null, null, null, null, null, -6});
+}

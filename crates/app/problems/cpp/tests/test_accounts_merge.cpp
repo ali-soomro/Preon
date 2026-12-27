@@ -187,3 +187,20 @@ void test_random_25() {
     vector<vector<string>> accounts = {{"Ann", "a3@x"}, {"Bob", "b2@x", "b6@x", "b7@x"}, {"Bob", "b4@x"}};
     assert(test::sorted(merge_accounts(accounts)) == vector<vector<string>>{{"Ann", "a3@x"}, {"Bob", "b2@x", "b6@x", "b7@x"}, {"Bob", "b4@x"}});
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<string>> accounts = {{"A", "1@x", "2@x"}, {"A", "3@x", "4@x"}, {"A", "2@x", "3@x"}};
+    assert(test::sorted(merge_accounts(accounts)) == vector<vector<string>>{{"A", "1@x", "2@x", "3@x", "4@x"}});
+    vector<vector<string>> accounts2 = {{"Ann", "a3@x"}, {"Bob", "b2@x", "b6@x", "b7@x"}, {"Bob", "b4@x"}};
+    assert(test::sorted(merge_accounts(accounts2)) == vector<vector<string>>{{"Ann", "a3@x"}, {"Bob", "b2@x", "b6@x", "b7@x"}, {"Bob", "b4@x"}});
+    vector<vector<string>> accounts3 = {{"A", "b@x", "a@x", "b@x"}};
+    assert(test::sorted(merge_accounts(accounts3)) == vector<vector<string>>{{"A", "a@x", "b@x"}});
+    vector<vector<string>> accounts4 = {{"Ann", "a3@x"}, {"Bob", "b5@x"}, {"Ann", "a5@x"}};
+    assert(test::sorted(merge_accounts(accounts4)) == vector<vector<string>>{{"Ann", "a3@x"}, {"Ann", "a5@x"}, {"Bob", "b5@x"}});
+    vector<vector<string>> accounts5 = {{"A", "1@x", "5@x"}, {"A", "2@x"}, {"A", "3@x"}, {"A", "1@x", "2@x", "3@x"}, {"A", "4@x", "5@x"}};
+    assert(merge_accounts(accounts5) == vector<vector<string>>{{"A", "1@x", "2@x", "3@x", "4@x", "5@x"}});
+    vector<vector<string>> accounts6 = {{"A", "1@x", "2@x"}, {"A", "3@x", "4@x"}, {"A", "2@x", "3@x"}};
+    assert(test::sorted(merge_accounts(accounts6)) == vector<vector<string>>{{"A", "1@x", "2@x", "3@x", "4@x"}});
+    vector<vector<string>> accounts7 = {{"Ann", "a3@x"}, {"Bob", "b2@x", "b6@x", "b7@x"}, {"Bob", "b4@x"}};
+    assert(test::sorted(merge_accounts(accounts7)) == vector<vector<string>>{{"Ann", "a3@x"}, {"Bob", "b2@x", "b6@x", "b7@x"}, {"Bob", "b4@x"}});
+}

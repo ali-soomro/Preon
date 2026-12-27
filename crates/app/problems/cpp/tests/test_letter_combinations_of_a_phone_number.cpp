@@ -163,3 +163,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::sorted(combinations("567")) == vector<string>{"jmp", "jmq", "jmr", "jms", "jnp", "jnq", "jnr", "jns", "jop", "joq", "jor", "jos", "kmp", "kmq", "kmr", "kms", "knp", "knq", "knr", "kns", "kop", "koq", "kor", "kos", "lmp", "lmq", "lmr", "lms", "lnp", "lnq", "lnr", "lns", "lop", "loq", "lor", "los"});
 }
+
+void test_every_call_starts_fresh() {
+    assert(combinations("") == vector<string>{});
+    assert(test::sorted(combinations("797")) == vector<string>{"pwp", "pwq", "pwr", "pws", "pxp", "pxq", "pxr", "pxs", "pyp", "pyq", "pyr", "pys", "pzp", "pzq", "pzr", "pzs", "qwp", "qwq", "qwr", "qws", "qxp", "qxq", "qxr", "qxs", "qyp", "qyq", "qyr", "qys", "qzp", "qzq", "qzr", "qzs", "rwp", "rwq", "rwr", "rws", "rxp", "rxq", "rxr", "rxs", "ryp", "ryq", "ryr", "rys", "rzp", "rzq", "rzr", "rzs", "swp", "swq", "swr", "sws", "sxp", "sxq", "sxr", "sxs", "syp", "syq", "syr", "sys", "szp", "szq", "szr", "szs"});
+    assert(test::sorted(combinations("2")) == vector<string>{"a", "b", "c"});
+    assert(test::sorted(combinations("97")) == vector<string>{"wp", "wq", "wr", "ws", "xp", "xq", "xr", "xs", "yp", "yq", "yr", "ys", "zp", "zq", "zr", "zs"});
+    assert(test::sorted(combinations("8")) == vector<string>{"t", "u", "v"});
+    assert(combinations("") == vector<string>{});
+    assert(test::sorted(combinations("797")) == vector<string>{"pwp", "pwq", "pwr", "pws", "pxp", "pxq", "pxr", "pxs", "pyp", "pyq", "pyr", "pys", "pzp", "pzq", "pzr", "pzs", "qwp", "qwq", "qwr", "qws", "qxp", "qxq", "qxr", "qxs", "qyp", "qyq", "qyr", "qys", "qzp", "qzq", "qzr", "qzs", "rwp", "rwq", "rwr", "rws", "rxp", "rxq", "rxr", "rxs", "ryp", "ryq", "ryr", "rys", "rzp", "rzq", "rzr", "rzs", "swp", "swq", "swr", "sws", "sxp", "sxq", "sxr", "sxs", "syp", "syq", "syr", "sys", "szp", "szq", "szr", "szs"});
+}

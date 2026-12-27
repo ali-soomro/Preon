@@ -198,3 +198,20 @@ void test_random_25() {
     vector<vector<int>> intervals = {{13, 18}, {29, 33}, {9, 10}, {14, 14}, {23, 28}, {3, 11}};
     assert(merge(intervals) == vector<vector<int>>{{3, 11}, {13, 18}, {23, 28}, {29, 33}});
 }
+
+void test_every_call_starts_fresh() {
+    vector<vector<int>> intervals = {{1, 4}, {4, 5}};
+    assert(merge(intervals) == vector<vector<int>>{{1, 5}});
+    vector<vector<int>> intervals2 = {{13, 18}, {29, 33}, {9, 10}, {14, 14}, {23, 28}, {3, 11}};
+    assert(merge(intervals2) == vector<vector<int>>{{3, 11}, {13, 18}, {23, 28}, {29, 33}});
+    vector<vector<int>> intervals3 = {{1, 9}, {2, 3}};
+    assert(merge(intervals3) == vector<vector<int>>{{1, 9}});
+    vector<vector<int>> intervals4 = {{6, 7}, {20, 25}, {18, 21}, {28, 34}, {17, 24}, {12, 12}};
+    assert(merge(intervals4) == vector<vector<int>>{{6, 7}, {12, 12}, {17, 25}, {28, 34}});
+    vector<vector<int>> intervals5 = {{3, 3}};
+    assert(merge(intervals5) == vector<vector<int>>{{3, 3}});
+    vector<vector<int>> intervals6 = {{1, 4}, {4, 5}};
+    assert(merge(intervals6) == vector<vector<int>>{{1, 5}});
+    vector<vector<int>> intervals7 = {{13, 18}, {29, 33}, {9, 10}, {14, 14}, {23, 28}, {3, 11}};
+    assert(merge(intervals7) == vector<vector<int>>{{3, 11}, {13, 18}, {23, 28}, {29, 33}});
+}

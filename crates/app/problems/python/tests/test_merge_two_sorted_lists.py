@@ -165,3 +165,13 @@ def test_random_24():
 
 def test_random_25():
     assert values(merge(None, linked(-4, 2))) == [-4, 2]
+
+
+def test_every_call_starts_fresh():
+    assert values(merge(None, linked(0))) == [0]
+    assert values(merge(linked(*range(0, 400, 2)), linked(*range(1, 400, 2)))) == list(range(400))
+    assert values(merge(linked(-8), None)) == [-8]
+    assert values(merge(linked(-10, 0, 15, 16, 20), linked(-17, -15, -10, 14, 15))) == [-17, -15, -10, -10, 0, 14, 15, 15, 16, 20]
+    assert values(merge(linked(-15), None)) == [-15]
+    assert values(merge(None, linked(0))) == [0]
+    assert values(merge(linked(*range(0, 400, 2)), linked(*range(1, 400, 2)))) == list(range(400))

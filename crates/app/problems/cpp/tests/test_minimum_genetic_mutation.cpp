@@ -188,3 +188,20 @@ void test_random_25() {
     vector<string> bank = {"TCTTAACC", "TAATAAGC", "TAATAACC", "TAATAACA", "TAATCACC", "TAATCACA"};
     assert(fewest_changes("TATTAACC", "TAATCACC", bank) == 2);
 }
+
+void test_every_call_starts_fresh() {
+    vector<string> bank = {};
+    assert(fewest_changes("AACCGGTT", "AACCGGTA", bank) == -1);
+    vector<string> bank2 = {"CAAAAAAA", "CCAAAAAA", "CCCAAAAA", "CCCCAAAA", "CCCCCAAA", "CCCCCCAA", "CCCCCCCA", "CCCCCCCC"};
+    assert(fewest_changes("AAAAAAAA", "CCCCCCCC", bank2) == 8);
+    vector<string> bank3 = {"AACCGGTA"};
+    assert(fewest_changes("AACCGGTT", "AACCGGTA", bank3) == 1);
+    vector<string> bank4 = {"CTCGTATA", "CTCTTTTA", "GTCTTTTA", "CTCTTATA", "CTAGTATA"};
+    assert(fewest_changes("TTAGTATA", "GTCTTTTA", bank4) == 5);
+    vector<string> bank5 = {"AACCGGTA", "AACCGCTA", "AAACGGTA"};
+    assert(fewest_changes("AACCGGTT", "AAACGGTA", bank5) == 2);
+    vector<string> bank6 = {};
+    assert(fewest_changes("AACCGGTT", "AACCGGTA", bank6) == -1);
+    vector<string> bank7 = {"CAAAAAAA", "CCAAAAAA", "CCCAAAAA", "CCCCAAAA", "CCCCCAAA", "CCCCCCAA", "CCCCCCCA", "CCCCCCCC"};
+    assert(fewest_changes("AAAAAAAA", "CCCCCCCC", bank7) == 8);
+}

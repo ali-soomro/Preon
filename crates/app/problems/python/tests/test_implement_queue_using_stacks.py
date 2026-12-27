@@ -231,3 +231,31 @@ def test_random_12():
     queue.push(3)
     queue.push(8)
     queue.push(19)
+
+
+def test_two_at_once():
+    queue = MyQueue()
+    queue.push(11)
+    assert queue.pop() == 11
+    assert queue.empty() == True
+    assert queue.empty() == True
+    queue.push(62)
+    queue.push(43)
+    other_queue = MyQueue()
+    other_queue.push(66)
+    assert other_queue.peek() == 66
+    assert other_queue.pop() == 66
+    other_queue.push(40)
+    other_queue.push(55)
+    assert other_queue.peek() == 40
+    assert other_queue.empty() == False
+    assert other_queue.peek() == 40
+    other_queue.push(67)
+    assert queue.peek() == 62
+    assert queue.pop() == 62
+    queue.push(78)
+    assert queue.empty() == False
+    assert queue.empty() == False
+    assert queue.empty() == False
+    queue.push(60)
+    assert queue.pop() == 43

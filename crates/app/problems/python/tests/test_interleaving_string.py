@@ -162,3 +162,13 @@ def test_random_24():
 
 def test_random_25():
     assert is_woven('b', 'cabab', 'cbbbaa') == False
+
+
+def test_every_call_starts_fresh():
+    assert is_woven("aabcc", "dbbca", "aadbbbaccc") == False
+    assert is_woven("aabcc", "dbbca", "aadbbcbcac") == True
+    assert is_woven("a", "b", "a") == False
+    assert is_woven("", "", "") == True
+    assert is_woven("ab", "cd", "bacd") == False
+    assert is_woven("aabcc", "dbbca", "aadbbbaccc") == False
+    assert is_woven("aabcc", "dbbca", "aadbbcbcac") == True

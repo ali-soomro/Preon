@@ -171,3 +171,13 @@ void test_random_24() {
 void test_random_25() {
     assert(is_valid("{[]}[]") == true);
 }
+
+void test_every_call_starts_fresh() {
+    assert(is_valid("([)]") == false);
+    assert(is_valid("()[]{}") == true);
+    assert(is_valid("(]") == false);
+    assert(is_valid("([{}])") == true);
+    assert(is_valid("(((") == false);
+    assert(is_valid("([)]") == false);
+    assert(is_valid("()[]{}") == true);
+}

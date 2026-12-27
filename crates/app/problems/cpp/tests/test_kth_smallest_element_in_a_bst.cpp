@@ -175,3 +175,13 @@ void test_random_24() {
 void test_random_25() {
     assert(kth_smallest(test::tree({6, -15, 33, null, -7, 19, null, null, -6, null, 32, null, 1}), 7) == 32);
 }
+
+void test_every_call_starts_fresh() {
+    assert(kth_smallest(test::tree({21, 3, 22, -9, null, null, null, -18, -5, -20}), 1) == -20);
+    assert(kth_smallest(test::tree({37, -4, 40, null, 10, null, null, 9}), 5) == 40);
+    assert(kth_smallest(test::tree({-9, null, 39}), 1) == -9);
+    assert(kth_smallest(test::tree({-10, -18, 16, null, null, 9, 37, 7, null, 30}), 7) == 37);
+    assert(kth_smallest(test::tree({20, 11, 39, -7, null, null, null, -8}), 2) == -7);
+    assert(kth_smallest(test::tree({21, 3, 22, -9, null, null, null, -18, -5, -20}), 1) == -20);
+    assert(kth_smallest(test::tree({37, -4, 40, null, 10, null, null, 9}), 5) == 40);
+}

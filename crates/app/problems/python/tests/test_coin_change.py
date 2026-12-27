@@ -146,3 +146,13 @@ def test_random_24():
 
 def test_random_25():
     assert coin_change([3, 15, 11], 60) == 4
+
+
+def test_every_call_starts_fresh():
+    assert coin_change([2], 3) == -1
+    assert coin_change([1], 25) == 25
+    assert coin_change([1], 0) == 0
+    assert coin_change([186, 419, 83, 408], 6_249) == 20
+    assert coin_change([3, 7], 7) == 1
+    assert coin_change([2], 3) == -1
+    assert coin_change([1], 25) == 25

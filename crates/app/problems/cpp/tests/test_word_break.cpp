@@ -219,3 +219,20 @@ void test_random_25() {
     vector<string> words = {"ccc", "c", "bca"};
     assert(can_split("bc", words) == false);
 }
+
+void test_every_call_starts_fresh() {
+    vector<string> words = {"cats", "dog", "sand", "and", "cat"};
+    assert(can_split("catsandog", words) == false);
+    vector<string> words2 = {"apple", "pen"};
+    assert(can_split("applepenapple", words2) == true);
+    vector<string> words3 = {"a"};
+    assert(can_split("ab", words3) == false);
+    vector<string> words4 = {"leet", "code"};
+    assert(can_split("leetcode", words4) == true);
+    vector<string> words5 = {"a", "aa", "aaa", "aaaa"};
+    assert(can_split(test::joined(test::repeated(string("a"), 150), string("b")), words5) == false);
+    vector<string> words6 = {"cats", "dog", "sand", "and", "cat"};
+    assert(can_split("catsandog", words6) == false);
+    vector<string> words7 = {"apple", "pen"};
+    assert(can_split("applepenapple", words7) == true);
+}

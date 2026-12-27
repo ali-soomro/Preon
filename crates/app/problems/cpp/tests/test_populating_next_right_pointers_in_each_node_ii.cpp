@@ -192,3 +192,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::levels(connect(test::build({1, 3, 2, null, null, null, 4, 5, null, null, 6}))) == vector<vector<int>>{{1}, {3, 2}, {4}, {5}, {6}});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::levels(connect(test::build({1}))) == vector<vector<int>>{{1}});
+    assert(test::levels(connect(test::build({1, 2, null, 3, null, 7, 4, null, 10, 5, 8, null, null, 6, null, null, null, 9}))) == vector<vector<int>>{{1}, {2}, {3}, {7, 4}, {10, 5, 8}, {6}, {9}});
+    assert(test::levels(connect(test::build({1, null, 2}))) == vector<vector<int>>{{1}, {2}});
+    assert(test::levels(connect(test::build({1, null, 2, 4, 3, 7, 9, 5, null, null, null, null, null, null, 6, 8}))) == vector<vector<int>>{{1}, {2}, {4, 3}, {7, 9, 5}, {6}, {8}});
+    assert(test::levels(connect(test::build({1, 3, 2}))) == vector<vector<int>>{{1}, {3, 2}});
+    assert(test::levels(connect(test::build({1}))) == vector<vector<int>>{{1}});
+    assert(test::levels(connect(test::build({1, 2, null, 3, null, 7, 4, null, 10, 5, 8, null, null, 6, null, null, null, 9}))) == vector<vector<int>>{{1}, {2}, {3}, {7, 4}, {10, 5, 8}, {6}, {9}});
+}

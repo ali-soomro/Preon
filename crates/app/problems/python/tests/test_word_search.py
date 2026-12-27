@@ -174,3 +174,13 @@ def test_random_24():
 
 def test_random_25():
     assert exists(cells(['ABBB', 'BBAA', 'BAAB']), 'ACABAB') == False
+
+
+def test_every_call_starts_fresh():
+    assert exists(cells(["ABCE", "SFCS", "ADEE"]), "ABCB") == False
+    assert exists(cells(["ABCE", "SFCS", "ADEE"]), "ABCCED") == True
+    assert exists(cells(["AB", "CD"]), "AD") == False
+    assert exists(cells(["ABCE", "SFCS", "ADEE"]), "SEE") == True
+    assert exists(cells(["AAB", "CAA"]), "CAAAAAB") == False
+    assert exists(cells(["ABCE", "SFCS", "ADEE"]), "ABCB") == False
+    assert exists(cells(["ABCE", "SFCS", "ADEE"]), "ABCCED") == True

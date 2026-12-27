@@ -167,3 +167,13 @@ void test_random_24() {
 void test_random_25() {
     assert(follows("caccb", "green moon green at at") == false);
 }
+
+void test_every_call_starts_fresh() {
+    assert(follows("abba", "dog cat cat fish") == false);
+    assert(follows("abba", "dog cat cat dog") == true);
+    assert(follows("aaaa", "dog cat cat dog") == false);
+    assert(follows("a", "a") == true);
+    assert(follows("abba", "dog dog dog dog") == false);
+    assert(follows("abba", "dog cat cat fish") == false);
+    assert(follows("abba", "dog cat cat dog") == true);
+}

@@ -155,3 +155,13 @@ void test_random_24() {
 void test_random_25() {
     assert(last_word_length("  day  elephant  moon   elephant") == 8);
 }
+
+void test_every_call_starts_fresh() {
+    assert(last_word_length("a") == 1);
+    assert(last_word_length("incomprehensibilities") == 21);
+    assert(last_word_length("at   ") == 2);
+    assert(last_word_length("day sun  elephant") == 8);
+    assert(last_word_length("another day") == 3);
+    assert(last_word_length("a") == 1);
+    assert(last_word_length("incomprehensibilities") == 21);
+}

@@ -188,3 +188,13 @@ void test_random_24() {
 void test_random_25() {
     test::check({-6, 1, -4, -2, 18, 19, -3, 20});
 }
+
+void test_every_call_starts_fresh() {
+    test::check({1});
+    test::check({INT_MIN, -2147483647, INT_MIN});
+    test::check({1, 2});
+    test::check({20, -1, 15, 20, 14, 17, 10, 7, 19, 13});
+    test::check({2, 1});
+    test::check({1});
+    test::check({INT_MIN, -2147483647, INT_MIN});
+}

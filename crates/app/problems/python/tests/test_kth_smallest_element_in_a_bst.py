@@ -165,3 +165,13 @@ def test_random_24():
 
 def test_random_25():
     assert kth_smallest(tree(6, -15, 33, None, -7, 19, None, None, -6, None, 32, None, 1), 7) == 32
+
+
+def test_every_call_starts_fresh():
+    assert kth_smallest(tree(21, 3, 22, -9, None, None, None, -18, -5, -20), 1) == -20
+    assert kth_smallest(tree(37, -4, 40, None, 10, None, None, 9), 5) == 40
+    assert kth_smallest(tree(-9, None, 39), 1) == -9
+    assert kth_smallest(tree(-10, -18, 16, None, None, 9, 37, 7, None, 30), 7) == 37
+    assert kth_smallest(tree(20, 11, 39, -7, None, None, None, -8), 2) == -7
+    assert kth_smallest(tree(21, 3, 22, -9, None, None, None, -18, -5, -20), 1) == -20
+    assert kth_smallest(tree(37, -4, 40, None, 10, None, None, 9), 5) == 40

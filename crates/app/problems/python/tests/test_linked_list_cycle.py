@@ -173,3 +173,13 @@ def test_random_24():
 
 def test_random_25():
     assert has_cycle(looped([-4, 2], 0)) == True
+
+
+def test_every_call_starts_fresh():
+    assert has_cycle(linked(1, 2, 3)) == False
+    assert has_cycle(looped([1, 2], 0)) == True
+    assert has_cycle(linked(1)) == False
+    assert has_cycle(looped([1, 2, 3, 4], 3)) == True
+    assert has_cycle(None) == False
+    assert has_cycle(linked(1, 2, 3)) == False
+    assert has_cycle(looped([1, 2], 0)) == True

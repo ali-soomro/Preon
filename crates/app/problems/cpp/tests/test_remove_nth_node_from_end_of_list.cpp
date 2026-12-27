@@ -162,3 +162,13 @@ void test_random_24() {
 void test_random_25() {
     assert(test::values(remove_from_end(test::linked({20, 17, 1, 3, 8, 4, -1, -3}), 8)) == vector<int>{17, 1, 3, 8, 4, -1, -3});
 }
+
+void test_every_call_starts_fresh() {
+    assert(test::values(remove_from_end(test::linked({1, 2}), 2)) == vector<int>{2});
+    assert(test::values(remove_from_end(test::linked({10, -9, 19, 16, -15, 10, -19, 11, 3}), 2)) == vector<int>{10, -9, 19, 16, -15, 10, -19, 3});
+    assert(test::values(remove_from_end(test::linked({1, 2}), 1)) == vector<int>{1});
+    assert(test::values(remove_from_end(test::linked({19, 0, 3, -6, -2, 14, -19, -20, 11}), 3)) == vector<int>{19, 0, 3, -6, -2, 14, -20, 11});
+    assert(test::values(remove_from_end(test::linked({5, 16}), 2)) == vector<int>{16});
+    assert(test::values(remove_from_end(test::linked({1, 2}), 2)) == vector<int>{2});
+    assert(test::values(remove_from_end(test::linked({10, -9, 19, 16, -15, 10, -19, 11, 3}), 2)) == vector<int>{10, -9, 19, 16, -15, 10, -19, 3});
+}

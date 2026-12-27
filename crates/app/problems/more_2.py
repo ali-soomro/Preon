@@ -476,7 +476,21 @@ three_nodes: diameter(tree(1, 2, 3)) == 2
 full: diameter(tree(1, 2, 3, 4, 5, 6, 7)) == 4
 equal_values: diameter(tree(1, 1, 1, 1)) == 3
 long_arm_and_short_arm: diameter(tree(1, 2, 3, 4, None, None, None, 5)) == 4
-""")
+""", wrong=["""
+int best = 0;
+
+int height(TreeNode* node) {
+    if (!node) return 0;
+    int left = height(node->left), right = height(node->right);
+    best = max(best, left + right);
+    return max(left, right) + 1;
+}
+
+int diameter(TreeNode* root) {
+    height(root);
+    return best;
+}
+"""])
 
 M("middle-of-the-linked-list", """
 ListNode* middle(ListNode* head) {
@@ -688,7 +702,26 @@ ten_numbers:
   auto found = groups(subsets(numbers));
   assert(found.size() == 1024);
   assert(unique(found.begin(), found.end()) == found.end());
-""")
+""", wrong=["""
+vector<vector<int>> answer;
+vector<int> chosen;
+
+void choose(vector<int>& numbers, int i) {
+    if (i == numbers.size()) {
+        answer.push_back(chosen);
+        return;
+    }
+    choose(numbers, i + 1);
+    chosen.push_back(numbers[i]);
+    choose(numbers, i + 1);
+    chosen.pop_back();
+}
+
+vector<vector<int>> subsets(vector<int>& numbers) {
+    choose(numbers, 0);
+    return answer;
+}
+"""])
 
 M("binary-tree-right-side-view", """
 void look(TreeNode* node, int level, vector<int>& answer) {
@@ -1489,4 +1522,18 @@ only_right: kth_smallest(tree(1, None, 2, None, 3), 2) == 2
 smallest_isnt_a_leaf: kth_smallest(tree(9, 1, None, None, 5), 1) == 1
 just_after_the_root: kth_smallest(tree(5, 2, 9, 1, 3, 7), 5) == 7
 all_negative: kth_smallest(tree(-5, -8, -2), 3) == -2
-""")
+""", wrong=["""
+vector<int> found;
+
+void collect(TreeNode* node) {
+    if (!node) return;
+    collect(node->left);
+    found.push_back(node->val);
+    collect(node->right);
+}
+
+int kth_smallest(TreeNode* root, int k) {
+    collect(root);
+    return found[k - 1];
+}
+"""])

@@ -226,3 +226,13 @@ def test_random_24():
 
 def test_random_25():
     assert is_valid(changed(4, 8, "2")) == True
+
+
+def test_every_call_starts_fresh():
+    assert is_valid(changed(0, 6, "5")) == False
+    assert is_valid(changed(0, 2, "4")) == True
+    assert is_valid(changed(8, 0, "5")) == False
+    assert is_valid(changed(4, 7, "9")) == True
+    assert is_valid(changed(2, 0, "3")) == False
+    assert is_valid(changed(0, 6, "5")) == False
+    assert is_valid(changed(0, 2, "4")) == True

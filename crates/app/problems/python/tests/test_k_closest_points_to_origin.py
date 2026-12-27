@@ -143,3 +143,13 @@ def test_random_24():
 
 def test_random_25():
     assert plain(sorted(closest([[-6, 0], [7, 6]], 1))) == [[-6, 0]]
+
+
+def test_every_call_starts_fresh():
+    assert plain(sorted(closest([[1, 3], [-2, 2]], 1))) == [[-2, 2]]
+    assert plain(sorted(closest([[-1, -6], [8, -9], [8, 5], [2, 4], [-1, -3], [-6, 1], [-5, -6]], 7))) == [[-6, 1], [-5, -6], [-1, -6], [-1, -3], [2, 4], [8, -9], [8, 5]]
+    assert plain(sorted(closest([[3, 3], [0, 5]], 1))) == [[3, 3]]
+    assert plain(sorted(closest([[3, 6], [6, -9], [-2, -2], [-9, 9], [3, 1], [-2, 9], [6, 8]], 6))) == [[-2, -2], [-2, 9], [3, 1], [3, 6], [6, -9], [6, 8]]
+    assert plain(sorted(closest([[4, 4], [0, 5]], 1))) == [[0, 5]]
+    assert plain(sorted(closest([[1, 3], [-2, 2]], 1))) == [[-2, 2]]
+    assert plain(sorted(closest([[-1, -6], [8, -9], [8, 5], [2, 4], [-1, -3], [-6, 1], [-5, -6]], 7))) == [[-6, 1], [-5, -6], [-1, -6], [-1, -3], [2, 4], [8, -9], [8, 5]]

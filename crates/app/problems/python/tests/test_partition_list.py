@@ -164,3 +164,13 @@ def test_random_24():
 
 def test_random_25():
     assert values(partition(linked(9, 0, 6, -4, 9), -5)) == [9, 0, 6, -4, 9]
+
+
+def test_every_call_starts_fresh():
+    assert values(partition(linked(1), 0)) == [1]
+    assert values(partition(linked(4, -5, 4, -3, 0, 4, 6, -1, 2), -5)) == [4, -5, 4, -3, 0, 4, 6, -1, 2]
+    assert values(partition(linked(2, 1), 2)) == [1, 2]
+    assert values(partition(linked(-6, 4, 2, 9, -2, 0, 7, -9, 9), 7)) == [-6, 4, 2, -2, 0, -9, 9, 7, 9]
+    assert values(partition(linked(2, 1), 9)) == [2, 1]
+    assert values(partition(linked(1), 0)) == [1]
+    assert values(partition(linked(4, -5, 4, -3, 0, 4, 6, -1, 2), -5)) == [4, -5, 4, -3, 0, 4, 6, -1, 2]

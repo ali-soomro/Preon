@@ -155,3 +155,13 @@ void test_random_24() {
 void test_random_25() {
     assert(and_range(58, 59) == 58);
 }
+
+void test_every_call_starts_fresh() {
+    assert(and_range(0, 0) == 0);
+    assert(and_range(2147483647, 2147483647) == 2147483647);
+    assert(and_range(5, 7) == 4);
+    assert(and_range(2147483646, 2147483647) == 2147483646);
+    assert(and_range(6, 6) == 6);
+    assert(and_range(0, 0) == 0);
+    assert(and_range(2147483647, 2147483647) == 2147483647);
+}
