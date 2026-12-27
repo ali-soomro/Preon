@@ -23,7 +23,8 @@ TreeNode* tree(const vector<optional<int>>& items) {
 }
 
 vector<int> after(TreeNode* root) {
-    vector<TreeNode*> nodes = {root};
+    vector<TreeNode*> nodes;
+    if (root) nodes.push_back(root);
     for (size_t i = 0; i < nodes.size(); i++) {
         for (TreeNode* child : {nodes[i]->left, nodes[i]->right}) if (child) nodes.push_back(child);
     }
@@ -58,6 +59,11 @@ void test_left_and_then_right() {
 
 void test_left_goes_deep() {
     assert(preon_test::after(preon_test::tree({1, 2, 6, 3, 5, null, null, null, 4})) == vector<int>{1, 2, 3, 4, 5, 6});
+}
+
+void test_empty_tree() {
+    assert(preon_test::after(nullptr) == vector<int>{});
+    assert(preon_test::after(preon_test::tree({1, 2})) == vector<int>{1, 2});
 }
 
 void test_two_nodes() {

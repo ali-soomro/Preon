@@ -32,6 +32,6 @@ void collect(TreeNode* node, vector<int>& found) {
 void flatten(TreeNode* root) {
     vector<int> found;
     collect(root, found);
-    root->left = root->right = nullptr;
+    if (root) root->left = root->right = nullptr;
     for (int i = 1; i < found.size(); i++) root = root->right = new TreeNode(found[i]);
 }

@@ -20,5 +20,5 @@ def flatten(root):
     def go(node):
         if node: found.append(node.val); go(node.left); go(node.right)
     go(root)
-    root.left = root.right = None
+    if root: root.left = root.right = None
     for value in found[1:]: root.right = TreeNode(value); root = root.right

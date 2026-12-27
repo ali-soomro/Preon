@@ -315,6 +315,9 @@ only_left: after(tree(1, 2, None, 3)) == [1, 2, 3]
 three_nodes: after(tree(1, 2, 3)) == [1, 2, 3]
 left_and_then_right: after(tree(1, 2, None, None, 3)) == [1, 2, 3]
 left_goes_deep: after(tree(1, 2, 6, 3, 5, None, None, None, 4)) == [1, 2, 3, 4, 5, 6]
+empty_tree:
+  assert after(None) == []
+  assert after(tree(1, 2)) == [1, 2]
 """, """
 node = root
 while node:
@@ -325,7 +328,7 @@ while node:
     node = node.right
 """, uses="tree", helpers="""
 def after(root):
-    nodes = [root]
+    nodes = [root] if root else []
     for node in nodes: nodes += [child for child in (node.left, node.right) if child]
     flatten(root)
     found, node = [], root
@@ -338,7 +341,7 @@ def after(root):
     return found
 """, wrong=["if root:\n    now = [root]\n    for n in now: now += [c for c in (n.left, n.right) if c]\n    for a, b in zip(now, now[1:] + [None]): a.left, a.right = None, b",
             "node = root\nwhile node:\n    if node.left:\n        node.left.right, node.right, node.left = node.right, node.left, None\n    node = node.right",
-            "found = []\ndef go(node):\n    if node: found.append(node.val); go(node.left); go(node.right)\ngo(root)\nroot.left = root.right = None\nfor value in found[1:]: root.right = TreeNode(value); root = root.right"])
+            "found = []\ndef go(node):\n    if node: found.append(node.val); go(node.left); go(node.right)\ngo(root)\nif root: root.left = root.right = None\nfor value in found[1:]: root.right = TreeNode(value); root = root.right"])
 
 P("path-sum", "has_path(root, target)", """
 Return True if there's a way from the root down to a leaf whose values add up to the target. A leaf is a node with nothing below it. An empty tree has no ways at all.

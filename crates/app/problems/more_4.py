@@ -389,7 +389,8 @@ void flatten(TreeNode* root) {
 }
 """, lambda r: (shape(r, ints(r, 0, 20, 2, 10)),), ask="after({args})", helpers="""
 vector<int> after(TreeNode* root) {
-    vector<TreeNode*> nodes = {root};
+    vector<TreeNode*> nodes;
+    if (root) nodes.push_back(root);
     for (size_t i = 0; i < nodes.size(); i++) {
         for (TreeNode* child : {nodes[i]->left, nodes[i]->right}) if (child) nodes.push_back(child);
     }
@@ -420,7 +421,7 @@ void collect(TreeNode* node, vector<int>& found) {
 void flatten(TreeNode* root) {
     vector<int> found;
     collect(root, found);
-    root->left = root->right = nullptr;
+    if (root) root->left = root->right = nullptr;
     for (int i = 1; i < found.size(); i++) root = root->right = new TreeNode(found[i]);
 }
 """])

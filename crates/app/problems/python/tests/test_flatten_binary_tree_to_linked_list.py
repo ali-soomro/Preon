@@ -16,7 +16,7 @@ def tree(*items):
 
 
 def after(root):
-    nodes = [root]
+    nodes = [root] if root else []
     for node in nodes: nodes += [child for child in (node.left, node.right) if child]
     flatten(root)
     found, node = [], root
@@ -47,6 +47,11 @@ def test_left_and_then_right():
 
 def test_left_goes_deep():
     assert after(tree(1, 2, 6, 3, 5, None, None, None, 4)) == [1, 2, 3, 4, 5, 6]
+
+
+def test_empty_tree():
+    assert after(None) == []
+    assert after(tree(1, 2)) == [1, 2]
 
 
 def test_two_nodes():
