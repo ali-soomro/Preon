@@ -20,8 +20,8 @@ def check_copy(values, links):
     for i, (node, link) in enumerate(zip(copies, links)):
         expected = None if link is None else copies[link]
         assert node.random is expected, f"random is wrong in the copy at position {i}"
-    for node, after, link in zip(nodes, nodes[1:] + [None], links):
-        assert node.next is after and node.random is (None if link is None else nodes[link]), "the original was changed"
+    for node, value, after, link in zip(nodes, values, nodes[1:] + [None], links):
+        assert node.val == value and node.next is after and node.random is (None if link is None else nodes[link]), "the original was changed"
 
 
 def test_example():

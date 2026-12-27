@@ -28,10 +28,12 @@ def level_order(root):
 
 
 def round_trip(*items):
-    text = serialize(tree(*items))
+    text, other = serialize(tree(*items)), serialize(tree(3, None, 5))
     assert isinstance(text, str), "serialize should return text"
-    copy = deserialize(text)
-    assert level_order(copy) == list(items)
+    assert level_order(deserialize(text)) == list(items)
+    assert level_order(deserialize(other)) == [3, None, 5]
+    # The same text again gives the same tree.
+    assert level_order(deserialize(text)) == list(items)
 
 
 def test_example():

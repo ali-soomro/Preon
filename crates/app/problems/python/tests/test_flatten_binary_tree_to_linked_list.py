@@ -16,9 +16,12 @@ def tree(*items):
 
 
 def after(root):
+    nodes = [root]
+    for node in nodes: nodes += [child for child in (node.left, node.right) if child]
     flatten(root)
     found, node = [], root
     while node:
+        assert any(node is other for other in nodes), "part of the chain is a new node, not one of the tree's"
         assert node.left is None, f"node {node.val} still has something on its left"
         found.append(node.val)
         assert len(found) <= 100, "the chain goes round in a loop"

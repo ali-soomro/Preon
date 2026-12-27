@@ -184,11 +184,21 @@ def deserialize(text):
     pass
 """, helpers="""
 def round_trip(*items):
-    text = serialize(tree(*items))
+    text, other = serialize(tree(*items)), serialize(tree(3, None, 5))
     assert isinstance(text, str), "serialize should return text"
-    copy = deserialize(text)
-    assert level_order(copy) == list(items)
-""")
+    assert level_order(deserialize(text)) == list(items)
+    assert level_order(deserialize(other)) == [3, None, 5]
+    # The same text again gives the same tree.
+    assert level_order(deserialize(text)) == list(items)
+""", wrong=["""
+def serialize(root):
+    global kept
+    kept = root
+    return ""
+
+def deserialize(text):
+    return kept
+"""])
 
 P("trapping-rain-water", "water(heights)", """
 Each number is the height of a wall that's 1 wide. After it rains, water stays wherever there's something higher on both sides. Return how much stays in total. It must be quick for long lists too.

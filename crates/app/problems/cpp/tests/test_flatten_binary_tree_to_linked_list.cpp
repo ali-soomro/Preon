@@ -23,9 +23,14 @@ TreeNode* tree(const vector<optional<int>>& items) {
 }
 
 vector<int> after(TreeNode* root) {
+    vector<TreeNode*> nodes = {root};
+    for (size_t i = 0; i < nodes.size(); i++) {
+        for (TreeNode* child : {nodes[i]->left, nodes[i]->right}) if (child) nodes.push_back(child);
+    }
     flatten(root);
     vector<int> found;
     for (TreeNode* node = root; node; node = node->right) {
+        assert(count(nodes.begin(), nodes.end(), node) && "part of the chain is a new node, not one of the tree's");
         assert(node->left == nullptr && "a node still has something on its left");
         found.push_back(node->val);
         assert(found.size() <= 100 && "the chain goes round in a loop");

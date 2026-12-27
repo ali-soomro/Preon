@@ -7,7 +7,7 @@ from remove_element import remove_element
 def after(numbers, value):
     count = remove_element(numbers, value)
     assert isinstance(count, int), "return how many are left"
-    assert count <= len(numbers), "that's more than there were"
+    assert 0 <= count <= len(numbers), "that can't be how many are left"
     return sorted(numbers[:count])
 
 

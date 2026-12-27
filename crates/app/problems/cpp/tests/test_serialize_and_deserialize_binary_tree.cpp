@@ -44,9 +44,11 @@ vector<optional<int>> level_order(TreeNode* root) {
 }
 
 void round_trip(const vector<optional<int>>& items) {
-    string text = serialize(test::tree(items));
-    TreeNode* copy = deserialize(text);
-    assert(test::level_order(copy) == items);
+    string text = serialize(test::tree(items)), other = serialize(test::tree({3, null, 5}));
+    assert(test::level_order(deserialize(text)) == items);
+    assert((test::level_order(deserialize(other)) == vector<optional<int>>{3, null, 5}));
+    // The same text again gives the same tree.
+    assert(test::level_order(deserialize(text)) == items);
 }
 
 }  // namespace test

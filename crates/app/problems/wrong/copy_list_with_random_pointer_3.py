@@ -17,10 +17,10 @@ class Node:
 
 
 def copy_list(head):
-    olds=[];n=head
-    while n: olds.append(n); n=n.next
-    vals=[o.val for o in olds]; new=[Node(v) for v in vals]
-    for i,o in enumerate(olds):
-        if i+1<len(new): new[i].next=new[i+1]
-        if o.random: new[i].random=new[vals.index(o.random.val)]
-    return new[0]
+    copies, node = [], head
+    while node:
+        copies.append(Node(node.val)); node.val = len(copies) - 1; node = node.next
+    node = head
+    for copy, after in zip(copies, copies[1:] + [None]):
+        copy.next, copy.random = after, node.random and copies[node.random.val]; node = node.next
+    return copies[0]

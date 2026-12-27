@@ -7,7 +7,7 @@ from remove_duplicates_from_sorted_array_ii import remove_extras
 def after(numbers):
     count = remove_extras(numbers)
     assert isinstance(count, int), "return how many are left"
-    assert count <= len(numbers), "that's more than there were"
+    assert 0 <= count <= len(numbers), "that can't be how many are left"
     return numbers[:count]
 
 

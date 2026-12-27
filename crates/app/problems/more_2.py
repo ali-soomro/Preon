@@ -236,9 +236,11 @@ TreeNode* deserialize(string text) {
 }
 """, helpers="""
 void round_trip(const vector<optional<int>>& items) {
-    string text = serialize(tree(items));
-    TreeNode* copy = deserialize(text);
-    assert(level_order(copy) == items);
+    string text = serialize(tree(items)), other = serialize(tree({3, null, 5}));
+    assert(level_order(deserialize(text)) == items);
+    assert((level_order(deserialize(other)) == vector<optional<int>>{3, null, 5}));
+    // The same text again gives the same tree.
+    assert(level_order(deserialize(text)) == items);
 }
 """, tests="""
 biggest_and_smallest_numbers: round_trip(0, 2_147_483_647, -2_147_483_648)
@@ -251,7 +253,24 @@ many_nodes: round_trip(*range(1_000))
 many_nodes:
   vector<int> items = range(0, 1'000);
   round_trip(vector<optional<int>>(items.begin(), items.end()));
-""")
+""", wrong=["""
+string serialize(TreeNode* root) {
+    if (!root) return "#,";
+    return to_string(root->val) + "," + serialize(root->left) + serialize(root->right);
+}
+
+TreeNode* deserialize(string text) {
+    static size_t at = 0;
+    size_t comma = text.find(',', at);
+    string item = text.substr(at, comma - at);
+    at = comma + 1;
+    if (item == "#") return nullptr;
+    TreeNode* node = new TreeNode(stoi(item));
+    node->left = deserialize(text);
+    node->right = deserialize(text);
+    return node;
+}
+"""])
 
 M("trapping-rain-water", """
 int water(vector<int>& heights) {

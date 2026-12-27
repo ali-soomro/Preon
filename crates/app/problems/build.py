@@ -90,7 +90,7 @@ def P(slug, head, about, tests, solution, uses="", before="", helpers="", starte
     ALL[slug] = dict(slug=slug, head=head, about=about.strip("\n"), tests=tests.strip("\n"), solution=solution.strip("\n"), uses=uses,
                      before=before.strip("\n"), helpers=(helpers + wrap_helper).strip("\n"), starter=starter.strip("\n"), slow=slow.strip("\n"), wrap=wrap, wrong=[body.strip("\n") for body in wrong])
 
-def M(slug, answer, make=None, count=None, ask=None, tests="", cpp_tests="", helpers="", before="", starter="", slow="", name="", python="", note=""):
+def M(slug, answer, make=None, count=None, ask=None, tests="", cpp_tests="", helpers="", before="", starter="", slow="", name="", python="", note="", wrong=(), right=()):
     """The rest of a problem.
 
     answer     The whole C++ answer, including the function's first line. For a class, the whole class.
@@ -109,10 +109,13 @@ def M(slug, answer, make=None, count=None, ask=None, tests="", cpp_tests="", hel
     name       What random tests call an object of the class.
     python     Further Python helpers, for new tests.
     note       A sentence that only the C++ description needs.
+    wrong      C++ answers that the tests must reject. Most wrong answers are in Python, so these are for mistakes that
+               only show in C++.
+    right      C++ answers that the tests must accept.
     """
     assert slug not in MORE, slug
     MORE[slug] = dict(answer=answer.strip("\n"), make=make, count=count, ask=ask, tests=tests.strip("\n"), cpp_tests=cpp_tests.strip("\n"),
-                      helpers=helpers.strip("\n"), before=before.strip("\n"), starter=starter.strip("\n"), slow=slow.strip("\n"), name=name, python=python.strip("\n"), note=note)
+                      helpers=helpers.strip("\n"), before=before.strip("\n"), starter=starter.strip("\n"), slow=slow.strip("\n"), name=name, python=python.strip("\n"), note=note, wrong=[body.strip("\n") for body in wrong], right=[body.strip("\n") for body in right])
 
 # ---- What random tests are made of ----
 
@@ -486,6 +489,8 @@ if __name__ == "__main__":
         for folder, answers in (("wrong", wrong), ("right", right)):
             for i, answer in enumerate(answers, 1):
                 checks[folder, f"{info['stem']}_{i}.py"] = python_file(p, info, answer)
+            for i, answer in enumerate(MORE[slug][folder], 1):
+                checks[folder, f"{info['stem']}_{i}.cpp"] = cpp_file(p, info, answer)
     earlier = remember(here, files) if not only else {}
     for folder in ("python", "cpp", "solutions", "slow", "wrong", "right"):
         shutil.rmtree(os.path.join(out, folder), ignore_errors=True)

@@ -15,9 +15,10 @@ class TreeNode:
         self.right = right
 
 
-def flatten(r):
-    while r:
-        if r.left:
-            if not r.left.right: r.left.right=r.right
-            r.right=r.left; r.left=None
-        r=r.right
+def flatten(root):
+    found = []
+    def go(node):
+        if node: found.append(node.val); go(node.left); go(node.right)
+    go(root)
+    root.left = root.right = None
+    for value in found[1:]: root.right = TreeNode(value); root = root.right

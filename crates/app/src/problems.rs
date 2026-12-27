@@ -846,15 +846,18 @@ mod tests {
     }
 
     /// Every problem's tests accept correct answers, reject an empty one completely, and
-    /// reject the wrong ones that people often give. In both languages.
+    /// reject the wrong ones that people often give. In both languages, but most of the wrong
+    /// ones are in Python. Those in C++ are for mistakes that only show there.
     #[test]
     fn every_problem_has_working_tests() {
         assert_eq!((PROBLEMS.len(), LISTS.iter().map(|list| list.problems.len()).collect::<Vec<_>>()), (177, vec![75, 150]));
         let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("problems");
         // Files such as candy_1.py, for candy.py.
-        let answers = |kind: &str, stem: &str| {
+        let answers = |kind: &str, file: &str| {
+            let (stem, extension) = file.rsplit_once('.').unwrap();
             let names = std::fs::read_dir(own.join(kind)).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap());
-            names.filter(|name| name.trim_end_matches(".py").rsplit_once('_').is_some_and(|(of, _)| of == stem)).map(|name| own.join(kind).join(name)).collect::<Vec<_>>()
+            let fits = |name: &String| name.rsplit_once('.').is_some_and(|(name, end)| end == extension && name.rsplit_once('_').is_some_and(|(of, _)| of == stem));
+            names.filter(fits).map(|name| own.join(kind).join(name)).collect::<Vec<_>>()
         };
         let folder = std::env::temp_dir().join(format!("editor-problems-{}", std::process::id()));
         let place = |version: &Version, kind: &str, answer: &str| {
@@ -887,15 +890,12 @@ mod tests {
                     assert!(failed.iter().all(|result| result.status == Status::Failed), "{name}: {failed:#?}");
                     assert!(matches!(version.beginning(), Then::GoTo(..)), "{name}: there's a place to start");
                     assert!(!version.start.contains("def test_") && !version.start.contains("void test_"), "{name}");
-                    if version.language == Language::Python {
-                        let stem = name.trim_end_matches(".py");
-                        for file in answers("right", stem) {
-                            assert!(version.is_solved_by(&run(place(version, "right", &read(&file)))), "{} was rejected", file.display());
-                        }
-                        for file in answers("wrong", stem) {
-                            let results = run_until(place(version, "wrong", &read(&file)), Duration::from_secs(10), |result| result.status != Status::Passed);
-                            assert!(results.last().is_some_and(|result| result.status != Status::Passed), "{} was accepted", file.display());
-                        }
+                    for file in answers("right", name) {
+                        assert!(version.is_solved_by(&run(place(version, "right", &read(&file)))), "{} was rejected", file.display());
+                    }
+                    for file in answers("wrong", name) {
+                        let results = run_until(place(version, "wrong", &read(&file)), Duration::from_secs(10), |result| result.status != Status::Passed);
+                        assert!(results.last().is_some_and(|result| result.status != Status::Passed && result.name.starts_with("test_")), "{} wasn't rejected by a test", file.display());
                     }
                     assert!(version.has_its_tests(&(version.tests.to_string() + "\ndef test_mine():\n    pass\n")));
                     assert!(!version.has_its_tests(&version.tests.replacen("test_", "test_my_", 2)), "{name}");

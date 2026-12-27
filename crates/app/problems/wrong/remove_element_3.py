@@ -10,7 +10,8 @@
 # Press Cmd+B to run the tests, which are in tests/test_remove_element.py.
 
 
-def remove_element(n,v):
-    for x in n:
-        if x==v: n.remove(x)
-    return len(n)
+def remove_element(numbers, value):
+    k = 0
+    for n in numbers:
+        if n != value: numbers[k] = n; k += 1
+    return k - len(numbers) if k < len(numbers) else k
