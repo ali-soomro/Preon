@@ -307,9 +307,11 @@ fn normalize(keys: &str) -> String {
             return lowercase(key);
         }
         let key = lowercase(key);
-        let parts: Vec<&str> = key.split('+').collect();
+        // The key itself can be a plus.
+        let (held, plus) = key.strip_suffix("++").map_or((&*key, ""), |held| (held, "-+"));
+        let parts: Vec<&str> = held.split('+').collect();
         parts.iter().map(|part| match *part { "super" | "command" => "cmd", "option" => "alt", "control" => "ctrl", part => part })
-            .collect::<Vec<_>>().join("-")
+            .collect::<Vec<_>>().join("-") + plus
     };
     keys.split_whitespace().map(one).collect::<Vec<_>>().join(" ")
 }
@@ -667,6 +669,9 @@ mod tests {
         assert_eq!(canonical("shift-cmd-d"), canonical("super+shift+D"));
         assert_eq!(canonical("cmd-shift-]"), Some("cmd-}".into()), "as a real keyboard reports it");
         assert_eq!(canonical("cmd--"), Some("cmd--".into()));
+        for (keys, wanted) in [("super++", "cmd-+"), ("ctrl++", "ctrl-+"), ("super+alt++", "alt-cmd-+"), ("super+k super++", "cmd-k cmd-+"), ("super+-", "cmd--"), ("cmd-+", "cmd-+"), ("+", "+")] {
+            assert_eq!(canonical(keys).as_deref(), Some(wanted), "{keys}");
+        }
         assert_eq!(canonical("cmd-nonsense-x"), None);
         assert_eq!(pretty("ctrl-alt-cmd-shift-up"), "⌃⌥⇧⌘↑");
         assert_eq!(pretty("cmd-k cmd-i"), "⌘K ⌘I");
