@@ -406,6 +406,12 @@ fn shows_what_led_to_a_failure() {
     fs::write(&file, format!("#include \"../solve.cpp\"\n#include <cassert>\nvoid test_long() {{\n    solve(3);\n{}}}\n", "    assert(solve(0) == 1);\n".repeat(30))).unwrap();
     let (results, _) = run(&file);
     assert_eq!((results[0].code.as_str(), results[0].place.clone()), ("solve(3);", Some((main.clone(), 3))), "{results:?}");
+    // Also if your code prints something that looks like a list of calls.
+    fs::write(&main, "#include <cstdio>\n#include <vector>\nint solve(int x) {\n    fputs(\"# visiting\\n#0 0x12 (/run:arm64+0x1)\\n\\n\", stderr);\n    std::vector<int> v = {1};\n    return v.data()[x];\n}\n").unwrap();
+    let (results, _) = run(&file);
+    assert_eq!((results[0].code.as_str(), results[0].place.clone()), ("solve(3);", Some((main.clone(), 6))), "{results:?}");
+    assert!(results[0].output.starts_with("# visiting"), "{results:?}");
+    fs::write(&main, "int solve(int x) {\n    int* p = new int[1]{1};\n    int found = p[x];\n    delete[] p;\n    return found;\n}\n").unwrap();
     // Through helpers in the file with the tests, for both kinds of crash.
     for (helper, code) in [("solve(x)", "help(3);"), ("*(new int[1]{1} + 1 + x / 9)", "help(3);")] {
         let fine = "    help(0);\n".replace("0", if helper.starts_with('s') { "0" } else { "-9" }).repeat(20);

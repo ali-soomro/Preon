@@ -671,9 +671,12 @@ impl Job {
 
     /// The calls that led to a crash, with their files and lines, the last one first.
     fn calls(&self, errors: &str, program: &Path) -> Vec<String> {
-        let is_call = |line: &&str| line.trim_start().starts_with('#');
-        // Other lists can follow, such as where memory was allocated.
-        let calls: Vec<&str> = errors.lines().skip_while(|line| !is_call(line)).take_while(is_call).collect();
+        static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*#\d+ 0x[0-9a-f]+ ").unwrap());
+        let is_call = |line: &&str| CALL.is_match(line);
+        // Your code may have printed anything before it. Other lists can follow, such as where
+        // memory was allocated.
+        let report = errors.find("ERROR: AddressSanitizer: ").or_else(|| errors.find("runtime error: ")).map_or("", |at| &errors[at..]);
+        let calls: Vec<&str> = report.lines().skip_while(|line| !is_call(line)).take_while(is_call).collect();
         if !cfg!(target_os = "macos") {
             return calls.into_iter().map(str::to_string).collect();
         }
