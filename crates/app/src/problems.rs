@@ -103,7 +103,22 @@ const CLANGD: &str = "CompileFlags:\n  Add: [-std=c++20]\nDiagnostics:\n  Unused
 /// Tests used to be in the same file as the answer, below this.
 const OLD_TESTS: &str = "# ---- Tests ----";
 
-static OLD_SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\bnamespace\s+(?:\w+\s*=\s*(?:::\s*)?)?)test\b|((?:^|[^\w:])(?:::)?)test(::)").unwrap());
+/// What can be C++ code with a name in it: text and numbers, which are left alone, then a use of a
+/// namespace, then any other name with all of its parts.
+static CPP_NAMES: LazyLock<Regex> = LazyLock::new(|| {
+    let text = r#"//[^\n]*|/\*[\s\S]*?\*/|R"\([\s\S]*?\)"|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b\d[\w']*"#;
+    Regex::new(&format!(r"{text}|(\bnamespace\s+(?:\w+\s*=\s*)?(?:::\s*)?)(\w+)|((?:::\s*)?)\b(\w+)((?:\s*::\s*\w+)*)")).unwrap()
+});
+
+/// The helpers for C++ used to be in a namespace called `test`, and your own tests may use them.
+fn in_new_space(code: &str) -> String {
+    let renamed = CPP_NAMES.replace_all(code, |found: &regex::Captures| match (found.get(2), found.get(4)) {
+        (Some(name), _) if name.as_str() == "test" => format!("{}preon_test", &found[1]),
+        (_, Some(name)) if name.as_str() == "test" && !found[5].is_empty() => format!("{}preon_test{}", &found[3], &found[5]),
+        _ => found[0].to_string(),
+    });
+    renamed.into_owned()
+}
 
 /// The same as in build.py (FNV-1a).
 fn fingerprint(text: &str) -> String {
@@ -294,8 +309,7 @@ impl Version {
             self.tests.to_string()
         } else if let Some(end) = known_part(text, &self.earlier_tests, self.tests).filter(|_| !text.starts_with(latest)) {
             let own = &text[end..];
-            // The helpers for C++ used to be in a namespace called `test`, and yours may use them.
-            let moved = text[..end].contains("namespace test {").then(|| OLD_SPACE.replace_all(own, "${1}${2}preon_test${3}"));
+            let moved = text[..end].contains("namespace test {").then(|| in_new_space(own));
             format!("{latest}{}", moved.as_deref().unwrap_or(own))
         } else {
             text.to_string()
@@ -852,8 +866,8 @@ mod tests {
         // Your C++ tests follow the helpers to their new namespace.
         let (old, tests) = ("namespace test {\nint two();\n}\n\nvoid test_a() {}", "namespace preon_test {\nint two();\n}\n\nvoid test_a() {}\n");
         let version = Version { language: Language::Cpp, file: "sum.cpp".into(), start: "", tests, earlier: vec![], earlier_tests: vec![fingerprint(old)] };
-        let own = "\n\nnamespace test { int three(); }\nusing test::two;\nnamespace helpers = test;\nnamespace h2=::test ;\nusing namespace test;\nint test = 1, x = test;\nvoid test_mine() { assert(test::two() + ::test::two(my::test::x) == a_test::y); }\nstruct test {};\n";
-        let new = "\n\nnamespace preon_test { int three(); }\nusing preon_test::two;\nnamespace helpers = preon_test;\nnamespace h2=::preon_test ;\nusing namespace preon_test;\nint test = 1, x = test;\nvoid test_mine() { assert(preon_test::two() + ::preon_test::two(my::test::x) == a_test::y); }\nstruct test {};\n";
+        let own = "\n\nnamespace test { int three(); }\nusing test::two;\nnamespace helpers = test;\nnamespace h2=::test ;\nusing namespace test;\nusing namespace ::test;\nauto t = test :: tree(1'000); int test = 1, x = test;\nf(\"test::\", '\"', R\"(\"test::)\", \"\\\"test::\"); // test::two\n/* test::two */ test::two();\nvoid test_mine() { assert(test::two() + ::test::two(my::test::x) == a_test::y); }\nstruct test {};\n";
+        let new = "\n\nnamespace preon_test { int three(); }\nusing preon_test::two;\nnamespace helpers = preon_test;\nnamespace h2=::preon_test ;\nusing namespace preon_test;\nusing namespace ::preon_test;\nauto t = preon_test :: tree(1'000); int test = 1, x = test;\nf(\"test::\", '\"', R\"(\"test::)\", \"\\\"test::\"); // test::two\n/* test::two */ preon_test::two();\nvoid test_mine() { assert(preon_test::two() + ::preon_test::two(my::test::x) == a_test::y); }\nstruct test {};\n";
         assert_eq!(version.renewed_tests(&format!("{old}{own}")), format!("{}{new}", tests.trim_end()));
         assert_eq!(version.renewed_tests(&format!("{tests}{own}")), format!("{tests}{own}"));
     }
