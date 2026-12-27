@@ -384,6 +384,11 @@ impl Sync {
         self
     }
 
+    /// Whether something may have been sent from here, ever.
+    pub fn has_tried(&self) -> bool {
+        self.memory_file().is_file()
+    }
+
     /// Writes down what you changed, and when. Needs no connection, and can be called at any
     /// time. The more often, the better it's known when each setting was changed.
     pub fn notice(&self, store: &mut dyn Store) -> Result<(), Error> {

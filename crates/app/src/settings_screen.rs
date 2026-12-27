@@ -354,9 +354,10 @@ impl Workspace {
 
     // ---- Sync ----
 
-    /// Whether changes to the settings matter to a sync, also to the very first one.
+    /// Whether changes to the settings matter to a sync, also to the very first one. That can have
+    /// sent something before it failed, and sync can also be turned on again.
     pub(crate) fn is_synced(&self) -> bool {
-        self.sync.remote.is_some() || self.sync.running
+        self.sync.remote.is_some() || self.sync.running || engine().has_tried()
     }
 
     pub(crate) fn start_sync(&mut self) {

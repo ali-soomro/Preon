@@ -18,6 +18,9 @@ impl Drop for Turn {
 }
 
 fn remove_settings() {
+    config();
+    let data = editor::settings_screen::data_folder();
+    let _ = (fs::remove_dir_all(data.join("sync")), fs::remove_file(data.join("sync-with.json")));
     for name in ["keybindings.json", "settings.json", "this-machine.json"] { let _ = fs::remove_file(config().join(name)); }
 }
 
@@ -805,6 +808,59 @@ fn settings_themes_and_sync_between_two_machines(cx: &mut TestAppContext) {
     drop(w);
     cx.cx.update(|_| ());
     assert_eq!(notes(), 1);
+}
+
+/// The answer to the first sync gets lost, so this computer doesn't know that it has worked.
+#[gpui::test]
+fn changes_count_after_a_first_sync_that_failed(cx: &mut TestAppContext) {
+    use editor_sync::{Remote, Store, Sync, Values};
+    use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
+    struct Other(Values);
+    impl Store for Other {
+        fn read(&mut self) -> Result<(Values, Vec<String>), editor_sync::Error> { Ok((self.0.clone(), vec![])) }
+        fn apply(&mut self, changes: &Values, _: &Values, _: &dyn Fn(&str) -> bool) -> Result<(), editor_sync::Error> {
+            self.0.extend(changes.clone());
+            Ok(())
+        }
+    }
+    alone();
+    for in_file in [false, true] {
+        remove_settings();
+        let folder = folder("first-sync-failed").join(in_file.to_string());
+        fs::create_dir_all(&folder).unwrap();
+        let (w, cx) = start(cx, &[]);
+        let tick = |cx: &mut VisualTestContext| { cx.executor().advance_clock(Duration::from_secs(1)); cx.run_until_parked(); };
+        let set = |size: i32, w: &Entity<Workspace>, cx: &mut VisualTestContext| {
+            if in_file { fs::write(config().join("settings.json"), format!("{{ \"font_size\": {size} }}")).unwrap(); } else { w.update(cx, |w, cx| w.set_shared_setting("font_size", json!(size), cx)).unwrap(); }
+            tick(cx);
+        };
+        set(14, &w, cx);
+        assert!(std::process::Command::new("git").current_dir(&folder).args(["init", "--quiet", "--bare", "server"]).status().unwrap().success());
+        let hook = folder.join("server/hooks/post-receive");
+        fs::write(&hook, "#!/bin/sh\nkill -9 $PPID\n").unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        let address = folder.join("server").to_str().unwrap().to_string();
+        w.update(cx, |w, cx| w.sync_with(address.clone(), cx));
+        wait("the first sync", &w, cx, |w| !w.is_syncing());
+        assert!(w.read_with(cx, |w, _| w.sync_summary().starts_with("Sync problem")));
+        fs::remove_file(&hook).unwrap();
+
+        let remote = Remote::new(&address, None, std::env::var_os("PATH").unwrap()).unwrap();
+        let (other, mut values) = (Sync::new(folder.join("other"), "other"), Other(Values::new()));
+        other.run(&remote, &mut values, &|| true).unwrap();
+        assert_eq!(values.0["settings/font_size"], 14);
+        values.0.insert("settings/font_size".into(), json!(20));
+        other.run(&remote, &mut values, &|| true).unwrap();
+        // Later than that, this computer changes it and changes it back.
+        for size in [16, 14] { set(size, &w, cx); }
+        w.update(cx, |w, cx| w.sync_with(address.clone(), cx));
+        wait("the second sync", &w, cx, |w| !w.is_syncing());
+        assert!(w.read_with(cx, |w, _| w.sync_summary().starts_with("Synced")), "{}", w.read_with(cx, |w, _| w.sync_summary()));
+        other.run(&remote, &mut values, &|| true).unwrap();
+        assert_eq!(values.0["settings/font_size"], 14, "in the file: {in_file}");
+        cx.update(|window, _| window.remove_window());
+    }
 }
 
 #[gpui::test]
