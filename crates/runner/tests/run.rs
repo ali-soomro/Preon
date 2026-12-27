@@ -403,6 +403,33 @@ fn cpp_programs_are_run() {
     assert_eq!((results.len(), results[0].name.as_str(), results[0].status), (1, "checks::test_a", Status::Failed), "{results:#?}");
     let (results, _) = run(&write("hidden.cpp", "#define BEGIN {\nvoid test_a()\nBEGIN\n    __builtin_abort();\n}\n"));
     assert_eq!((results.len(), results[0].name.as_str(), results[0].status), (1, "test_a", Status::Failed), "{results:#?}");
+    // Also next to an ordinary test, and if the macro is in another file, or in the project's options.
+    let folder = write("made.h", "#define TEST(name) void test_##name()\n").parent().unwrap().to_path_buf();
+    std::fs::write(folder.join("answer.cpp"), "#include \"made.h\"\n").unwrap();
+    std::fs::create_dir_all(folder.join("tests")).unwrap();
+    std::fs::create_dir_all(folder.join("options")).unwrap();
+    std::fs::write(folder.join("options/compile_flags.txt"), "-std=c++20\n-I..\n").unwrap();
+    for (name, start) in [
+        ("define.cpp", "#define TEST(name) void test_##name()"),
+        ("include.cpp", "#include \"made.h\""),
+        ("tests/test_answer.cpp", "#include \"../answer.cpp\""),
+        ("options/angle.cpp", "#include <made.h>"),
+    ] {
+        let file = folder.join(name);
+        std::fs::write(&file, format!("{start}\nvoid test_a() {{}}\nTEST(b) {{ __builtin_abort(); }}\n")).unwrap();
+        let (results, _) = run(&file);
+        let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
+        assert_eq!(status, [("test_a", Status::Passed), ("test_b", Status::Failed)], "{name}: {results:#?}");
+    }
+    std::fs::write(folder.join("answer.cpp"), "#include \"made.h\"\nTEST(b) {}\n").unwrap();
+    std::fs::write(folder.join("tests/test_answer.cpp"), "#include \"../answer.cpp\"\nvoid test_a() {}\n").unwrap();
+    for both in [true, false] {
+        let (results, _) = run_with(&folder.join("answer.cpp"), both);
+        assert_eq!(results.iter().map(|result| result.name.as_str()).collect::<Vec<_>>(), if both { vec!["test_a", "test_b"] } else { vec!["test_a"] }, "{results:#?}");
+    }
+    let (results, _) = run(&write("beside.cpp", "#define BEGIN {\n#define END }\nvoid test_a() {}\nvoid test_b() BEGIN\n    __builtin_abort();\nEND\n"));
+    let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
+    assert_eq!(status, [("test_a", Status::Passed), ("test_b", Status::Failed)], "{results:#?}");
     // That doesn't hide a mistake in the rest.
     for extension in ["c", "cpp"] {
         let (results, note) = run(&write(&format!("none.{extension}"), "#if defined(NO)\nvoid test_a(void) {}\n#endif\nint answer(void) { return missing_name; }\n"));

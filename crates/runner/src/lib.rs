@@ -99,7 +99,8 @@ impl Run {
             // Looking for files can be slow, so that's done here too.
             let file = test_file(&file);
             let tools = tools(&file);
-            let other = tested_file(&file).filter(|other| tools.both && has_tests(other));
+            // In C and C++, a macro can hide them.
+            let other = tested_file(&file).filter(|other| tools.both && (kind(other) != Some(Kind::Python) || has_tests(other)));
             let texts = [Some(file.clone()), other.clone()].into_iter().flatten();
             let texts = texts.map(|file| (fs::read_to_string(&file).unwrap_or_default(), file)).collect();
             let job = Job { tools, file, other, texts, state: shared, send: Box::new(on_event) };
@@ -167,6 +168,9 @@ static C_CLASS: LazyLock<Regex> = LazyLock::new(|| {
 });
 static C_TEMPLATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\btemplate\s*<").unwrap());
 static C_MAIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[^:\w])main\s*\([^()]*\)[^()=]*$").unwrap());
+/// A macro such as `#define ll long long`, which can't make a test, or something that a test is in.
+static C_PLAIN_MACRO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^\s+\w+(?:\s[\w\s.:<>,*&+/'"-]*)?$"#).unwrap());
+static C_MACRO_WORDS: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?i)test|void|namespace|class|struct|union|extern").unwrap());
 /// Says nothing about what something is.
 static C_ATTRIBUTE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\[[^\]]*\]\]|\b(?:__attribute__|alignas)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)").unwrap());
@@ -185,6 +189,8 @@ struct CTests {
     main: bool,
     /// Whether it depends on an #if or a macro what's there.
     depends: bool,
+    /// The files in quotes that it includes, which can have macros too.
+    includes: Vec<String>,
 }
 
 impl CTests {
@@ -326,6 +332,7 @@ fn c_tests(text: &str) -> CTests {
             // Preprocessor lines, including those continued with a backslash.
             '#' if first => {
                 let (mut last, mut text, mut joined) = (' ', String::new(), false);
+                let mut quoted = String::new();
                 let mut number: Option<bool> = None;
                 while let Some(c) = chars.next_if(|c| *c != '\n' || joined) {
                     joined = joins_next(joined, c);
@@ -354,7 +361,10 @@ fn c_tests(text: &str) -> CTests {
                     number = in_word.then(|| number.unwrap_or(c.is_ascii_digit()));
                     match c {
                         '"' if last == 'R' => skip_raw(&mut chars),
-                        '"' | '\'' if !separator => drop(skip_quotes(&mut chars, c)),
+                        '"' | '\'' if !separator => {
+                            quoted = chars.clone().take_while(|next| *next != c && *next != '\n').collect();
+                            let _ = skip_quotes(&mut chars, c);
+                        }
                         _ => {}
                     }
                     last = c;
@@ -367,6 +377,8 @@ fn c_tests(text: &str) -> CTests {
                     _ => (!done, done),
                 };
                 match word {
+                    "define" if !skipped => tests.depends |= !C_PLAIN_MACRO.is_match(condition) || C_MACRO_WORDS.is_match(condition),
+                    "include" | "import" if !skipped && !quoted.is_empty() => tests.includes.push(quoted),
                     "if" | "ifdef" | "ifndef" => {
                         let (on, done) = part(false);
                         tests.depends |= on && !done;
@@ -1010,8 +1022,7 @@ impl Job {
         files.extend(self.other.iter().filter(includes).cloned());
         let mut read: Vec<CTests> = files.iter().map(|file| c_tests(self.text(file))).collect();
         let mut left_out = vec![];
-        let nothing = read.iter().all(|tests| tests.names.is_empty() && !tests.main);
-        if nothing || read.iter().any(|tests| tests.depends) {
+        if self.can_hide_tests(&files) {
             fs::write(&source, format!("#include \"{path}\"\n"))?;
             let Some((worked, texts)) = self.preprocessed(compiler, extension, &scratch.0, &source, &files)? else { return Ok(String::new()) };
             // Otherwise compiling will say what's wrong.
@@ -1090,6 +1101,20 @@ impl Job {
             self.report(TestResult { status: Status::Skipped, ..failed(name, message, Duration::ZERO, String::new()) }, None, None);
         }
         Ok(note.into())
+    }
+
+    /// Whether the compiler can see other tests than what's written. Asking it takes a moment, so
+    /// that's only done if there's something that it could do that with.
+    fn can_hide_tests(&self, files: &[PathBuf]) -> bool {
+        let known: Vec<PathBuf> = files.iter().cloned().chain(tested_file(&self.file)).map(tidy).collect();
+        let hides = |file: &PathBuf| {
+            let tests = c_tests(&fs::read_to_string(file).unwrap_or_default());
+            let folder = file.parent().unwrap_or(Path::new("/"));
+            tests.depends || tests.includes.iter().any(|name| !known.contains(&tidy(folder.join(name))))
+        };
+        let plain = |flag: &String| flag.starts_with("-std=") || flag.starts_with("-W") && !flag.contains(',');
+        // The first two only say which folder they're for.
+        !self.project_flags().iter().skip(2).all(plain) || known.iter().any(hides)
     }
 
     /// What decides how the file is read.
