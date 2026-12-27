@@ -37,6 +37,24 @@ const MAX_SERVER_BYTES: usize = 20_000_000;
 
 const NONSENSE: &str = "The language server sent changes that don't make sense, so they were ignored";
 
+const STRAY_RETURNS: &str = "Python support is off, because this file has stray carriage returns (\\r). Remove them to turn it on.";
+
+fn is_python(path: &Path) -> bool {
+    languages::for_path(path).is_some_and(|language| language.name == "Python")
+}
+
+/// Whether there's a carriage return that isn't part of a Windows line ending.
+fn has_stray_returns(document: &Document) -> bool {
+    let text = document.snapshot();
+    let mut start = 0;
+    text.chunks().any(|chunk| {
+        let next = |at: usize| chunk.as_bytes().get(at).copied().or_else(|| text.get_byte(start + at));
+        let found = chunk.match_indices('\r').any(|(at, _)| next(at + 1) != Some(b'\n'));
+        start += chunk.len();
+        found
+    })
+}
+
 /// Closing the window, also by quitting with a key, ends this before the editor says it's quitting.
 struct KeepsNotes;
 
@@ -123,6 +141,9 @@ pub struct Tab {
     server: Option<ServerKey>,
     /// The version of the text that its server has.
     sent: u64,
+    /// It has no server because of these. Pyright takes them for line endings, so all of its
+    /// positions after one would be wrong here.
+    stray_returns: bool,
     /// The file on disk as we last read or wrote it.
     pub(crate) disk: Option<Stamp>,
     /// The one that its text was last read from. Your own saves don't change this.
@@ -769,6 +790,7 @@ impl Workspace {
             problems: vec![],
             server: None,
             sent: 0,
+            stray_returns: false,
             disk,
             read: disk,
             order: None,
@@ -886,9 +908,13 @@ impl Workspace {
                 self.tab_mut().reveal = true;
             }
             Then::Apply(edits, name, asked) => {
+                if self.tabs[index].stray_returns {
+                    self.message = format!("{} has stray carriage returns (\\r), so it wasn't renamed there", self.tabs[index].name());
+                    return cx.notify();
+                }
                 // The file may have changed since the language server read it.
                 let document = &self.tabs[index].document;
-                let python = self.tabs[index].path.as_ref().and_then(|path| languages::for_path(path)).is_some_and(|language| language.name == "Python");
+                let python = self.tabs[index].path.as_deref().is_some_and(is_python);
                 let there = |edit: &TextEdit| {
                     let range = document.offset_in_ending(edit.range.start)..document.offset_in_ending(edit.range.end);
                     // The whole name, and not part of a longer one.
@@ -1272,7 +1298,9 @@ impl Workspace {
                 let at = document.selections()[0].head;
                 let word = document.slice(name_at(document, at));
                 let start = (document.position(at), document.version());
-                if self.client(self.active).is_none() {
+                if self.tab().stray_returns {
+                    self.message = STRAY_RETURNS.into();
+                } else if self.client(self.active).is_none() {
                     self.message = "Renaming needs a language server for this file".into();
                 } else if word.is_empty() {
                     self.message = "Put the cursor on a name first".into();
@@ -1734,7 +1762,14 @@ impl Workspace {
         self.tests.after_saving = None;
         self.sent += 1;
         self.tabs[index].sent = self.sent;
-        if let Some((client, path)) = self.client(index) {
+        let stray = self.tabs[index].path.as_deref().is_some_and(is_python) && has_stray_returns(&self.tabs[index].document);
+        if stray && !self.tabs[index].stray_returns {
+            self.disconnect(index);
+            self.tabs[index].stray_returns = true;
+            self.message = STRAY_RETURNS.into();
+        } else if !stray && self.tabs[index].stray_returns {
+            self.connect(index);
+        } else if let Some((client, path)) = self.client(index) {
             client.did_change(path, self.sent, &changes);
         }
         if let Some(colours) = &mut self.tabs[index].colours {
@@ -1805,6 +1840,11 @@ impl Workspace {
             self.message = format!("This file is too big for the {} language server", language.name);
             return;
         }
+        self.tabs[index].stray_returns = is_python(&path) && has_stray_returns(&self.tabs[index].document);
+        if self.tabs[index].stray_returns {
+            self.message = STRAY_RETURNS.into();
+            return;
+        }
         let key = (language.name, language.root(&path));
         let running = self.servers.contains_key(&key);
         if !running {
@@ -1851,6 +1891,7 @@ impl Workspace {
         }
         let tab = &mut self.tabs[index];
         tab.clear_problems();
+        tab.stray_returns = false;
         if let Some(key) = tab.server.take()
             && !self.tabs.iter().any(|tab| tab.server.as_ref() == Some(&key))
         {
@@ -1880,7 +1921,7 @@ impl Workspace {
         let at = self.cursor_of_main();
         let Some((client, path)) = self.client(self.active) else {
             if !matches!(ask, Ask::Completion) {
-                self.message = "There's no language server for this file".into();
+                self.message = if self.tab().stray_returns { STRAY_RETURNS } else { "There's no language server for this file" }.into();
             }
             return;
         };

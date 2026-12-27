@@ -231,3 +231,51 @@ fn formatting_runs_once_for_the_same_text(cx: &mut TestAppContext) {
     run(&w, cx, Command::Format);
     assert_eq!(runs(), 2);
 }
+
+/// Pyright counts such a line ending, and the editor doesn't.
+#[gpui::test]
+fn python_files_with_stray_carriage_returns_have_no_server(cx: &mut TestAppContext) {
+    let (_turn, folder) = project("returns", json!({}), &[("a.py", "a = 1\rb = a\n#   a\n"), ("b.py", "a = 1\r\nc = 1\r\n"), ("c.cpp", "int a;\r\r\n")]);
+    let (w, cx) = start(cx, &[folder.join("a.py")]);
+    assert!(message(&w, cx).contains("carriage returns"), "{}", message(&w, cx));
+    for keys in ["f2", "f12"] {
+        cx.simulate_keystrokes(keys);
+        assert!(message(&w, cx).contains("carriage returns"), "{}", message(&w, cx));
+    }
+    // Ordinary Windows line endings are fine, and so is C++.
+    open(&w, cx, &folder.join("c.cpp"));
+    told(&folder, "textDocument/didOpen c.cpp", 1);
+    run(&w, cx, Command::Cancel);
+    open(&w, cx, &folder.join("b.py"));
+    assert_eq!(message(&w, cx), "");
+    let log = told(&folder, "textDocument/didOpen b.py", 1);
+    assert!(!log.contains(&"textDocument/didOpen a.py".to_string()), "{log:?}");
+    // Nor is one changed from another file, where the server would mean other lines.
+    let edits = json!([{ "range": range(0, 0, 1), "newText": "x" }, { "range": range(1, 4, 5), "newText": "x" }]);
+    fs::write(folder.join("fake.json"), json!({ "answers": { "textDocument/rename": { "changes": { "ROOT/a.py": edits } } } }).to_string()).unwrap();
+    cx.simulate_keystrokes("f2");
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("enter");
+    wait("an answer", &w, cx, |w| !w.message().is_empty());
+    assert!(message(&w, cx).starts_with("a.py has stray carriage returns"), "{}", message(&w, cx));
+    // One that you paste, and take away again.
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("d\re".into()));
+    cx.simulate_keystrokes("cmd-v");
+    assert!(message(&w, cx).contains("carriage returns"), "{}", message(&w, cx));
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("cmd-z cmd-z");
+    let log = told(&folder, "textDocument/didOpen b.py", 2);
+    assert!(!log.contains(&"textDocument/didChange b.py".to_string()), "{log:?}");
+    cx.simulate_input("y");
+    told(&folder, "textDocument/didChange b.py", 1);
+    // One that's left when half of a line ending goes.
+    w.update_in(cx, |w, window, cx| {
+        for command in [Command::ReplaceAll, Command::ToggleRegex] { w.run(&Run(command), window, cx); }
+    });
+    cx.simulate_input("\\n");
+    cx.run_until_parked();
+    run(&w, cx, Command::ReplaceAll);
+    wait("the message", &w, cx, |w| w.text() == "ya = 1\rc = 1\r");
+    cx.simulate_keystrokes("escape f12");
+    assert!(message(&w, cx).contains("carriage returns"), "{}", message(&w, cx));
+}
