@@ -40,6 +40,10 @@ fn name_at(document: &Document, at: usize) -> Range<usize> {
     static PART: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{XID_Continue}_]*").unwrap());
     let part = |c: char| PART.find(c.encode_utf8(&mut [0; 4])).is_some_and(|found| !found.is_empty());
     let line = document.line_of(at);
+    // Inside a Windows line ending.
+    if at > document.line_end(line) {
+        return at..at;
+    }
     let (before, after) = (document.slice(document.line_start(line)..at), document.slice(at..document.line_end(line)));
     let start: usize = before.chars().rev().take_while(|c| part(*c)).map(char::len_utf8).sum();
     let end: usize = after.chars().take_while(|c| part(*c)).map(char::len_utf8).sum();
@@ -2618,6 +2622,8 @@ mod tests {
             assert_eq!(texts, ["int data;\n", "int g;\n", "int ff;\n", "int f;\n", "int f;\n"]);
             assert!(w.message().contains(".h changed meanwhile"), "{}", w.message());
         });
+        let windows = Document::new("ab\r\ncd");
+        assert_eq!([0, 2, 3, 4].map(|at| name_at(&windows, at)), [0..2, 0..2, 3..3, 4..6]);
         // Two ways to write é, which are one name in Python. The last é is part of another.
         for (name, text, after) in [("foo", "foo=1; foo;", None), ("col·leccio", "col·leccio=1;col·leccio", Some("x=1;x")), ("は\u{3099}", "は\u{3099}=1;ば", Some("x=1;x")), ("col", "col=1;col·leccio", None), ("caf\u{e9}", "caf\u{e9}=1;cafe\u{301}", Some("x=1;x")), ("cafe\u{301}", "caf\u{e9}=1;cafe\u{301}", Some("x=1;x")), ("\u{fb01}x", "fix=1;\u{fb01}x", Some("x=1;x")), ("cafe", "cafe=1;cafe\u{301}", None), ("caf\u{e9}", "caf\u{e9}=1;prix", None), ("x", "x=1;xx\u{302}", None)] {
             let second = text.find(';').unwrap() + 1;

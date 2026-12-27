@@ -54,13 +54,15 @@ struct Line {
     last: Option<char>,
     /// Whether it ends in the middle of an ordinary string.
     in_string: bool,
+    /// Whether a value in a string ends in it.
+    ends_value: bool,
     /// Whether it ends in a comment that goes on to the end of the line.
     in_comment: bool,
 }
 
 /// Reads a line that starts `within` something, which becomes what it ends in.
 fn read(line: &str, language: Indent, within: &mut Within) -> Line {
-    let mut found = Line { open: 0, closed: 0, last: None, in_string: false, in_comment: false };
+    let mut found = Line { open: 0, closed: 0, last: None, in_string: false, ends_value: false, in_comment: false };
     let (mut quote, mut next, mut before) = (None, 0, ' ');
     // Whether the word that's being read is a number, such as 0xFF.
     let mut number: Option<bool> = None;
@@ -75,7 +77,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
         *within = Within::Code;
     }
     if *within == Within::LineComment {
-        if !line.ends_with('\\') {
+        if !joins_next(line) {
             *within = Within::Code;
         }
         found.in_comment = true;
@@ -126,7 +128,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
             // A backslash can't stop a value from starting.
             (Some(_), '\\') if has_values && rest[1..].starts_with('{') => {}
             (Some(_), '\\') => {
-                continued = rest.len() == 1;
+                continued = rest.len() == 1 || language == Indent::Braces && rest[1..].trim_matches([' ', '\t']).is_empty();
                 next += rest.chars().nth(1).map_or(0, char::len_utf8);
             }
             (Some(q), c) if c == q => quote = None,
@@ -151,6 +153,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
             // The end of a value, or the start of how it should look, as in {x:#x}.
             (None, '}' | ':') if around.last().is_some_and(|(_, open)| *open == 0) => {
                 (quote, has_values) = (around.pop().map(|(q, _)| q), true);
+                found.ends_value |= c == '}' && around.is_empty();
             }
             (None, '(' | '[' | '{' | ')' | ']' | '}') if !around.is_empty() => {
                 around.last_mut().unwrap().1 += if matches!(c, '(' | '[' | '{') { 1 } else { -1 };
@@ -161,7 +164,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
             }
             (None, '/') if language == Indent::Braces && rest.starts_with("//") => {
                 found.in_comment = true;
-                if rest.ends_with('\\') {
+                if joins_next(rest) {
                     *within = Within::LineComment;
                 }
                 break;
@@ -191,6 +194,11 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
         *within = Within::Value(strings, around.len());
     }
     found
+}
+
+/// Whether C++ joins the next line to this one. Spaces after the backslash don't matter.
+fn joins_next(line: &str) -> bool {
+    line.trim_end_matches([' ', '\t']).ends_with('\\')
 }
 
 /// Whether what's before a quote makes it a string with values, as in f"{x}".
@@ -241,8 +249,9 @@ impl Document {
     fn is_finished(&self, line: usize, mut within: Within) -> bool {
         for line in line..self.line_count().min(line + MAX_VALUE_LINES) {
             let read = read(&self.line_text(line), Indent::Python, &mut within);
-            if !matches!(within, Within::Value(..)) {
-                return !read.in_string || within != Within::Code;
+            // The string itself may not be finished yet.
+            if read.ends_value || !matches!(within, Within::Value(..)) {
+                return read.ends_value || !read.in_string || within != Within::Code;
             }
         }
         false

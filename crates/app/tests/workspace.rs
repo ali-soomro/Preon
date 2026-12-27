@@ -999,7 +999,19 @@ fn enter_after_a_colon_starts_a_new_line(cx: &mut TestAppContext) {
         // Once it answers for a name, it's ready.
         cx.simulate_keystrokes("cmd-down");
         cx.simulate_input("val");
-        wait("completions", &w, cx, |w| w.completions().iter().any(|item| item.contains("value")));
+        let listed = |w: &Workspace| w.completions().iter().any(|item| item.contains("value"));
+        // A server that has only just started can answer with nothing. The next letter asks again.
+        for _ in 0..20 {
+            let asked = Instant::now();
+            while !w.read_with(cx, |w, _| listed(w)) && asked.elapsed().as_secs() < 1 {
+                std::thread::sleep(Duration::from_millis(10));
+                cx.run_until_parked();
+            }
+            if w.read_with(cx, |w, _| listed(w)) { break; }
+            cx.simulate_keystrokes("backspace");
+            cx.simulate_input("l");
+        }
+        wait("completions", &w, cx, listed);
         cx.simulate_keystrokes("backspace backspace backspace");
         assert!(w.read_with(cx, |w, _| w.completions().is_empty()), "nothing is typed any more");
         cx.simulate_input(typed);
