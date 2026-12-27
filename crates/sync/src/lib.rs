@@ -392,6 +392,8 @@ impl Sync {
         };
         let before = notes();
         let (local, missing) = store.read()?;
+        // Reading can take long, and find what was only just changed.
+        let read_at = (self.clock)();
         let mut notes = notes();
         let keys: BTreeSet<String> = local.keys().chain(journal.values.keys()).chain(notes.keys()).cloned().collect();
         let mut changed = first;
@@ -416,7 +418,7 @@ impl Sync {
                 // look, and not in the future.
                 noted => {
                     let after = noted.map_or(0, |(.., time)| *time).max(journal.looked);
-                    Some(store.changed_at(&key).map_or(now, millis).max(after).min(now))
+                    Some(store.changed_at(&key).map_or(read_at, millis).max(after).min(read_at))
                 }
             };
             if let Some(made) = made {
@@ -589,14 +591,13 @@ impl Sync {
             .filter(|(key, value)| local.get(*key).unwrap_or(&Value::Null) != *value)
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        let mut after = local.clone();
+        check()?;
+        // Nobody may mistake these for changes of yours, nor what you've changed meanwhile for one
+        // of these. That stays, also if you've changed it back, and is sent next time.
+        let turn = self.journal_turn()?;
+        let (mut after, _, mut now_changed) = self.write_down(&turn, store, &Values::new())?;
+        incoming.retain(|key, _| now_changed.get(key) == changed.get(key) && !self.is_noted(key));
         if !incoming.is_empty() {
-            check()?;
-            // Nobody may mistake these for changes of yours, nor what you've changed meanwhile for
-            // one of these. That stays, also if you've changed it back, and is sent next time.
-            let turn = self.journal_turn()?;
-            let (_, _, now) = self.write_down(&turn, store, &Values::new())?;
-            incoming.retain(|key, _| now.get(key) == changed.get(key) && !self.is_noted(key));
             for key in incoming.keys().filter(|key| unshared.contains_key(*key) && local.contains_key(*key)) {
                 store.keep_copy(key, &|name| wanted.contains_key(name))?;
             }
@@ -604,7 +605,7 @@ impl Sync {
             memory.arriving_times = incoming.keys().map(|key| (key.clone(), latest_times[key])).collect();
             memory.write(&self.memory_file())?;
             let applied = store.apply(&incoming, &local, &|key| self.is_noted(key));
-            after = self.write_down(&turn, store, &incoming)?.0;
+            (after, _, now_changed) = self.write_down(&turn, store, &incoming)?;
             if applied.is_err() {
                 // It only got part of the way. What you do from now on is told apart from that.
                 memory.settle(&after);
@@ -621,7 +622,9 @@ impl Sync {
             // If it changed while this was running, remember the old value, so that the next
             // sync notices. If it couldn't be applied, that isn't a change you made.
             let known = if now == wanted.get(key).filter(|value| !value.is_null()) || now == then { now } else { then };
-            if now == wanted.get(key).filter(|value| !value.is_null()) && let Some(time) = latest_times.get(key) {
+            // And then you haven't seen the others' change before you made yours.
+            let yours = now_changed.get(key) != changed.get(key) || self.is_noted(key);
+            if now == wanted.get(key).filter(|value| !value.is_null()) && !yours && let Some(time) = latest_times.get(key) {
                 memory.times.insert(key.clone(), *time);
             }
             if let Some(value) = known {

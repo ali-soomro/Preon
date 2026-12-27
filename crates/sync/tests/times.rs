@@ -398,6 +398,68 @@ fn a_change_is_remembered_until_its_written_down() {
     assert_eq!((a.get("size"), b.get("size")), (json!(14), json!(14)));
 }
 
+/// Changes that both make while one of them is fetching.
+#[test]
+fn an_older_change_during_a_sync_never_beats_a_newer_one() {
+    for back in [false, true] {
+        let folder = folder("during");
+        let remote = server(&folder);
+        let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+        a.set("size", json!(14)); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+        a.set("other", json!(1));
+        let (shared, b) = (std::cell::RefCell::new(a), std::cell::RefCell::new(b));
+        let calls = Cell::new(0);
+        let engine = shared.borrow().engine();
+        // The first is before it reads. The second is before it sends, so that fails, and it
+        // fetches again.
+        engine.run(&remote, &mut Shared(&shared), &|| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                let mut a = shared.borrow_mut();
+                a.set("size", json!(16)); a.notice();
+                if back { a.set("size", json!(14)); a.notice(); }
+                let mut b = b.borrow_mut();
+                for size in [20, 14] { b.set("size", json!(size)); b.notice(); }
+                b.sync(&remote).unwrap();
+            }
+            true
+        }).unwrap();
+        let (mut a, mut b) = (shared.into_inner(), b.into_inner());
+        for _ in 0..2 { a.sync(&remote).unwrap(); b.sync(&remote).unwrap(); }
+        assert_eq!((a.get("size"), b.get("size"), b.get("other")), (json!(14), json!(14), json!(1)), "{back}");
+        let mut c = Machine::new(&folder, "c");
+        c.sync(&remote).unwrap();
+        assert_eq!(c.get("size"), json!(14));
+    }
+}
+
+/// The look began before another computer's change, but found yours, which came after that.
+#[test]
+fn a_slow_look_never_makes_a_change_older() {
+    let folder = folder("older");
+    let remote = server(&folder);
+    let (mut a, mut b) = (Machine::new(&folder, "a"), Machine::new(&folder, "b"));
+    a.set("theme", json!("first")); a.sync(&remote).unwrap(); b.sync(&remote).unwrap();
+    struct Slow<'a>(&'a mut Machine, Option<Box<dyn FnOnce(&mut Machine) + 'a>>);
+    impl Store for Slow<'_> {
+        fn read(&mut self) -> Result<(Values, Vec<String>), Error> {
+            if let Some(meanwhile) = self.1.take() { meanwhile(self.0); }
+            self.0.read()
+        }
+        fn changed_at(&self, key: &str) -> Option<SystemTime> { self.0.changed_at(key) }
+        fn apply(&mut self, changes: &Values, before: &Values, noted: &dyn Fn(&str) -> bool) -> Result<(), Error> { self.0.apply(changes, before, noted) }
+    }
+    let engine = a.engine();
+    let meanwhile = Box::new(|a: &mut Machine| {
+        b.set("theme", json!("b's")); b.sync(&remote).unwrap();
+        a.set("theme", json!("a's"));
+    });
+    engine.run(&remote, &mut Slow(&mut a, Some(meanwhile)), &|| true).unwrap();
+    a.notice();
+    for _ in 0..2 { a.sync(&remote).unwrap(); b.sync(&remote).unwrap(); }
+    assert_eq!((a.get("theme"), b.get("theme")), (json!("a's"), json!("a's")));
+}
+
 /// Without notes, as if you've edited the file yourself.
 #[test]
 fn a_value_that_couldnt_arrive_can_be_yours_later() {
