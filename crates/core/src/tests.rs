@@ -90,7 +90,23 @@ fn random_editing_undoes_and_redoes_exactly() {
         let mut document = Document::new(&original);
         let mut server = original.clone();
         for _ in 0..200 {
-            match rng.below(15) {
+            match rng.below(17) {
+                16 => document.insert_to_step(4),
+                15 => {
+                    // Characters that are composed in parts, and finished or left as they are.
+                    let steps = document.undo.len();
+                    for part in 0..3 {
+                        let edits = document.selections().iter().map(|s| Edit { range: s.range(), text: ["´", "ni", "漢"][part].into() }).collect();
+                        document.compose(edits, part > 0);
+                        let selected = document.selections().iter().map(|s| Selection { anchor: s.head - ["´", "ni", "漢"][part].len(), head: s.head }).collect();
+                        document.set_selections(selected);
+                    }
+                    if rng.below(2) == 0 {
+                        document.finish_composing();
+                        document.insert("é");
+                    }
+                    assert_eq!(document.undo.len(), steps + 1);
+                }
                 13 => document.backspace("    "),
                 14 => { document.type_aligned([")", "}", ":"][rng.below(3)], [Indent::Python, Indent::Braces][rng.below(2)]); }
                 12 => document.move_lines(rng.below(2) == 0),
