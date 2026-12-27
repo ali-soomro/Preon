@@ -322,7 +322,10 @@ impl Version {
         // In Python, the last thing with a name counts. So nothing of yours may have the name of
         // a test, or of something that the tests use.
         let names = Grammar::python_names;
-        let theirs = if self.language == Language::Python { names(self.tests) } else { HashSet::new() };
+        let mut theirs = if self.language == Language::Python { names(self.tests) } else { HashSet::new() };
+        // Such as `all` and `sorted`.
+        let used = self.tests.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| !theirs.is_empty() && BUILT_IN.contains(word));
+        theirs.extend(used.map(str::to_string).collect::<Vec<_>>());
         theirs.is_empty() || [before, after].iter().flat_map(|own| names(own)).all(|name| name != "*" && !theirs.contains(&name))
     }
 
@@ -334,6 +337,14 @@ impl Version {
         results.iter().all(|result| result.status == Status::Passed) && tests.all(|name| passed.contains(name))
     }
 }
+
+/// What Python has names for without importing anything.
+const BUILT_IN: &[&str] = &[
+    "abs", "all", "any", "bin", "bool", "bytes", "callable", "chr", "dict", "divmod", "enumerate", "filter", "float", "format",
+    "frozenset", "getattr", "hasattr", "hash", "hex", "id", "int", "isinstance", "issubclass", "iter", "len", "list", "map", "max", "min",
+    "next", "object", "oct", "open", "ord", "pow", "print", "range", "repr", "reversed", "round", "set", "setattr", "slice", "sorted",
+    "str", "sum", "super", "tuple", "type", "vars", "zip",
+];
 
 fn test_names(text: &str) -> impl Iterator<Item = &str> {
     let tests = text.lines().filter_map(|line| line.strip_prefix("def ").or_else(|| line.strip_prefix("void ")));
@@ -898,6 +909,9 @@ mod tests {
             "import x as tree", "class invert: pass", "for tree in []: pass", "del test_example"] {
             assert!(!with(own), "{own}");
         }
+        let peak = PROBLEMS.iter().find(|problem| problem.title == "Find Peak Element").unwrap().version(Language::Python);
+        assert!(!peak.has_its_tests(&format!("{}\n\nfrom numpy import all\n", peak.tests)));
+        assert!(peak.has_its_tests(&format!("{}\n\nfrom numpy import array\n", peak.tests)));
         assert!(!version.has_its_tests(&format!("def invert(x): pass\n{}", version.tests)));
     }
 
