@@ -51,19 +51,20 @@ fn screen_of(window: &Window, cx: &App) -> Option<String> {
     Some(window.display(cx)?.uuid().ok()?.to_string())
 }
 
-/// The name touching `at`, by the rules of the languages. They allow more than what counts as a
-/// word, such as separate accents.
+/// Whether names can have this character, by the rules of the languages. They allow more than what
+/// counts as a word, such as separate accents.
+fn is_in_names(c: char) -> bool {
+    static PART: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{XID_Continue}_]").unwrap());
+    PART.is_match(c.encode_utf8(&mut [0; 4]))
+}
+
+/// The name touching `at`.
 fn name_at(document: &Document, at: usize) -> Range<usize> {
-    static PART: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{XID_Continue}_]*").unwrap());
-    let part = |c: char| PART.find(c.encode_utf8(&mut [0; 4])).is_some_and(|found| !found.is_empty());
-    let line = document.line_of(at);
-    // Inside a Windows line ending.
-    if at > document.line_end(line) {
-        return at..at;
-    }
-    let (before, after) = (document.slice(document.line_start(line)..at), document.slice(at..document.line_end(line)));
-    let start: usize = before.chars().rev().take_while(|c| part(*c)).map(char::len_utf8).sum();
-    let end: usize = after.chars().take_while(|c| part(*c)).map(char::len_utf8).sum();
+    // Without copying the line, because this runs while you type.
+    let text = document.snapshot();
+    let here = text.byte_to_char(at);
+    let start: usize = text.chars_at(here).reversed().take_while(|c| is_in_names(*c)).map(char::len_utf8).sum();
+    let end: usize = text.chars_at(here).take_while(|c| is_in_names(*c)).map(char::len_utf8).sum();
     at - start..at + end
 }
 
@@ -1647,7 +1648,7 @@ impl Workspace {
         self.tab_mut().reveal = true;
         self.changed(self.active);
         let last = text.chars().last().unwrap_or(' ');
-        let word = last.is_alphanumeric() || last == '_';
+        let word = is_in_names(last);
         self.list_wanted = false;
         if word || self.is_after_member_sign() {
             if word { self.filter_popup() } else { self.popup = None }
@@ -2070,7 +2071,7 @@ impl Workspace {
     fn typed_word(&self) -> Range<usize> {
         let document = &self.tab().document;
         let at = document.selections()[0].head;
-        document.word_at(at).start..at
+        name_at(document, at).start..at
     }
 
     fn filter_popup(&mut self) {
@@ -2769,6 +2770,22 @@ mod tests {
                 assert_eq!(w.text(), format!("import a{ending}x{expected}  "));
                 w.typed("|");
                 assert!(w.text().ends_with("pass|  "), "{:?}", w.text());
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn completions_replace_all_of_a_name(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "");
+        workspace.update_in(cx, |w, window, cx| {
+            for (typed, last, name) in [("col·", "l", "col·leccio"), ("हिन्", "द", "हिन्दी"), ("cafe", "\u{301}", "cafe\u{301}s")] {
+                w.tab_mut().document = Document::new("");
+                w.typed(typed);
+                w.answered(Ask::Completion, json!([{ "label": name }]), window, cx);
+                // The list stays open.
+                w.typed(last);
+                w.run(&Run(Command::Newline), window, cx);
+                assert_eq!(w.text(), name);
             }
         });
     }
