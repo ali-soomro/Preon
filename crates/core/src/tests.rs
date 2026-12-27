@@ -177,14 +177,17 @@ fn indentation_with_odd_text() {
     assert_eq!(enter("  def f(\n        a,\n        b):", Indent::Python), "      ");
     assert_eq!(enter("x = f(a,\n      g(b,\n        c))", Indent::Python), "");
     assert_eq!(enter("  void f(int a,\n         int b) {", Indent::Braces), "      ");
-    assert_eq!(enter("f(g(1,\n    2),", Indent::Python), "");
+    for language in [Indent::Python, Indent::Braces] {
+        assert_eq!(enter("f(g(1,\n    2),", language), "    ", "f( is still open");
+        assert_eq!(enter("  f(g(1,\n      2),\n    3)", language), "  ");
+    }
 }
 
 #[test]
 fn knows_what_is_in_a_string_or_comment() {
     let inside = |text: &str, language| Document::new(text).is_in_text(text.len(), language);
-    for text in ["print(\"use ", "x = 'a", "\"\"\"a\nb ", "'a\\'", "# don't ", "x = 1 # é"] { assert!(inside(text, Indent::Python), "{text}"); }
-    for text in ["print(\"use\"", "x = ", "'#' ", "# a\nx = ", "\"\"\"a\nb\"\"\" "] { assert!(!inside(text, Indent::Python), "{text}"); }
+    for text in ["print(\"use ", "x = 'a", "\"\"\"a\nb ", "'a\\'", "# don't ", "x = 1 # é", "s = \"first\\\nsecond ", "s = 'a\\\r\nb\\\r\nc"] { assert!(inside(text, Indent::Python), "{text}"); }
+    for text in ["print(\"use\"", "x = ", "'#' ", "# a\nx = ", "s = 'a\\\nb' ", "x = 1 + \\\n ", "\"\"\"a\nb\"\"\" "] { assert!(!inside(text, Indent::Python), "{text}"); }
     assert!(inside("// é", Indent::Braces) && inside("/* a\n b", Indent::Braces) && !inside("/* a */ ", Indent::Braces) && !inside("a / b", Indent::Braces));
     assert!(inside("auto s = R\"(a\n", Indent::Braces) && !inside("int n = 1'0", Indent::Braces) && !inside("\"a", Indent::Keep));
 }

@@ -152,9 +152,11 @@ pub(crate) struct Popup {
     /// Indices into `items` that match what's typed.
     pub(crate) shown: Vec<usize>,
     pub(crate) selected: usize,
-    /// You opened it yourself, or moved in it. Otherwise it only offers something, and must
-    /// not get in the way of starting a new line.
-    wanted: bool,
+    /// You moved in it. Otherwise it only offers something, and must not get in the way of
+    /// starting a new line.
+    moved: bool,
+    /// You asked for everything that fits, without typing anything first.
+    asked: bool,
 }
 
 impl Popup {
@@ -1015,7 +1017,7 @@ impl Workspace {
             let count = popup.shown.len();
             match command {
                 Up | Down => {
-                    popup.wanted = true;
+                    popup.moved = true;
                     popup.selected = (popup.selected + if *command == Up { count - 1 } else { 1 }) % count;
                     return;
                 }
@@ -1522,7 +1524,7 @@ impl Workspace {
         let index = popup.shown[popup.selected];
         // Taking what's there already would change nothing.
         let same = popup.items[index].text == typed && popup.extra[index].is_empty() && popup.replaces[index].is_none_or(|(_, after)| after == 0);
-        (popup.wanted || !typed.is_empty()) && !same
+        (popup.moved || popup.asked || !typed.is_empty()) && !same
     }
 
     /// How this file is indented: the language's rules, and one step.
@@ -1786,7 +1788,8 @@ impl Workspace {
                     edits.collect()
                 });
                 let (replaces, extra) = (replaces.collect(), extra.collect());
-                self.popup = Some(Popup { items, replaces, extra, shown: vec![], selected: 0, wanted: self.list_wanted });
+                let asked = self.list_wanted && self.typed_word().is_empty();
+                self.popup = Some(Popup { items, replaces, extra, shown: vec![], selected: 0, moved: false, asked });
                 self.filter_popup();
             }
             Ask::Hover => {
@@ -1895,7 +1898,7 @@ impl Workspace {
         // deleting more than that, the list no longer knows what to replace.
         let starts = popup.replaces.iter().flatten().map(|(start, _)| *start);
         let changes = popup.extra.iter().flatten().filter(|(after, _)| !after).map(|(_, edit)| edit.range.end);
-        if !(offers || popup.wanted) || starts.chain(changes).any(|at| at > word.end) {
+        if !(offers || popup.asked) || starts.chain(changes).any(|at| at > word.end) {
             self.popup = None;
             return;
         }
@@ -2457,6 +2460,10 @@ mod tests {
         let delete = |w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| for _ in 0..3 { w.run(&Run(Command::DeleteLeft), window, cx) };
         assert_eq!(enter_after(cx, "/a.py", "val", "ValueError", delete), "\n");
         assert_eq!(enter_after(cx, "/a.py", "x.val", "value", delete), "x.\n");
+        assert_eq!(enter_after(cx, "/a.py", "val", "ValueError", |w, window, cx| {
+            w.run(&Run(Command::Down), window, cx);
+            delete(w, window, cx);
+        }), "\n");
     }
 
     #[gpui::test]

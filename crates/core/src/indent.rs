@@ -29,6 +29,8 @@ enum Within {
     Quotes(char),
     /// /* */
     Comment,
+    /// An ordinary string that a backslash continues in the next line.
+    Continued(char),
     /// C++'s R"name( )name", with the name and its length. It has 16 characters at most.
     Raw([u8; 16], usize),
 }
@@ -52,6 +54,10 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
     let (mut quote, mut next, mut before) = (None, 0, ' ');
     // Whether the word that's being read is a number, such as 0xFF.
     let mut number: Option<bool> = None;
+    if let Within::Continued(q) = *within {
+        (quote, *within) = (Some(q), Within::Code);
+    }
+    let mut continued = false;
     for (at, c) in line.char_indices() {
         // Part of something that was already read.
         if at < next {
@@ -83,7 +89,7 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
                 }
                 continue;
             }
-            Within::Code => {}
+            Within::Code | Within::Continued(_) => {}
         }
         // As in 1'000'000 and 0xFF'FF.
         let separator = c == '\'' && quote.is_none() && language == Indent::Braces && number == Some(true);
@@ -93,7 +99,10 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
         }
         match (quote, c) {
             _ if separator => {}
-            (Some(_), '\\') => next += rest.chars().nth(1).map_or(0, char::len_utf8),
+            (Some(_), '\\') => {
+                continued = rest.len() == 1;
+                next += rest.chars().nth(1).map_or(0, char::len_utf8);
+            }
             (Some(q), c) if c == q => quote = None,
             (Some(_), _) => {}
             (None, '"') if language == Indent::Braces && previous == 'R' && raw_name(&rest[1..]).is_some() => {
@@ -131,6 +140,9 @@ fn read(line: &str, language: Indent, within: &mut Within) -> Line {
         }
     }
     found.in_string = quote.is_some();
+    if let Some(q) = quote.filter(|_| continued) {
+        *within = Within::Continued(q);
+    }
     found
 }
 
@@ -197,9 +209,11 @@ impl Document {
             let mut within = withins.as_ref().map_or(Within::Comment, |(top, found)| found[line - top]);
             let starts_in_code = within == Within::Code;
             let Line { open, closed, last, .. } = read(&head, language, &mut within);
-            // A line that closes brackets from above belongs to the line that opened them.
+            // A line that closes brackets from above belongs to the line that opened them, unless
+            // others from there are still open.
             let above = withins.as_ref().filter(|_| closed > 0 && within == Within::Code);
             let base = above.and_then(|(top, found)| self.indent_of_opener(*top, &found[..=line - top], language, closed));
+            let base = base.filter(|(_, open)| *open == closed).map(|(indent, _)| indent);
             let base = base.unwrap_or_else(|| leading(&head).to_string());
             let base = base.as_str();
             let word = if starts_in_code { first_word(&head) } else { "" };
@@ -264,7 +278,7 @@ impl Document {
             let indent = if above.last() != Some(&Within::Code) {
                 None
             } else if closes {
-                if head.trim().is_empty() { self.indent_of_opener(top, above, language, 1) } else { None }
+                if head.trim().is_empty() { self.indent_of_opener(top, above, language, 1).map(|(indent, _)| indent) } else { None }
             } else {
                 self.indent_of_block(top, above, &head)
             };
@@ -284,15 +298,15 @@ impl Document {
     }
 
     /// The indentation of the line with the bracket that's still open, or with the first of
-    /// `count` of them. `withins` is what the lines from `top` start within, and the last of
+    /// `count` of them, and how many are open in all from there. `withins` is what the lines from `top` start within, and the last of
     /// them has the cursor.
-    fn indent_of_opener(&self, top: usize, withins: &[Within], language: Indent, count: i32) -> Option<String> {
+    fn indent_of_opener(&self, top: usize, withins: &[Within], language: Indent, count: i32) -> Option<(String, i32)> {
         let mut open = 0;
         for (i, within) in withins[..withins.len() - 1].iter().enumerate().rev() {
             let text = self.line_text(top + i);
             open += read(&text, language, &mut within.clone()).open;
             if open >= count {
-                return Some(leading(&text).to_string());
+                return Some((leading(&text).to_string(), open));
             }
         }
         None

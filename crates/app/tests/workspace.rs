@@ -1021,7 +1021,7 @@ fn backticks_are_typed_in_text(cx: &mut TestAppContext) {
     fs::write(&py, "").unwrap();
     fs::write(&cpp, "").unwrap();
     let (w, cx) = start(cx, &[&py]);
-    let texts = [(&py, "print(\"use `ls`\")"), (&py, "# é`"), (&cpp, "auto s = \"a`b\";"), (&cpp, "// é`"), (&cpp, "/* é`")];
+    let texts = [(&py, "print(\"use `ls`\")"), (&py, "# é`"), (&cpp, "auto s = \"a`b\";"), (&cpp, "// é`"), (&cpp, "/* é`"), (&py, "s = \"a\\\nb`")];
     for ((file, typed), wait) in texts.into_iter().flat_map(|text| [(text, true), (text, false)]) {
         w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
         cx.run_until_parked();
