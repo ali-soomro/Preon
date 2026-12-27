@@ -234,7 +234,7 @@ pub(crate) struct Popup {
     /// You moved in it. Otherwise it only offers something, and must not get in the way of
     /// starting a new line.
     moved: bool,
-    /// You asked for everything, without typing anything first.
+    /// You asked for this list. It didn't open by itself.
     asked: bool,
 }
 
@@ -1655,9 +1655,11 @@ impl Workspace {
         let index = popup.shown[popup.selected];
         // Taking what's there already would change nothing.
         let same = popup.items[index].text == typed && popup.extra[index].is_empty() && popup.replaces[index].is_none_or(|(_, after)| after == 0);
-        // Of a list that opened by itself, only something that goes on from what you've typed.
-        let (name, begun) = (popup.items[index].filter.to_lowercase(), typed.to_lowercase());
-        let begins = !typed.is_empty() && name.starts_with(&begun) && name != begun;
+        // Of a list that opened by itself, only something that goes on from what you've typed,
+        // and only if that isn't a name already.
+        let name = |i: usize| popup.items[i].filter.to_lowercase();
+        let begun = typed.to_lowercase();
+        let begins = !typed.is_empty() && name(index).starts_with(&begun) && !popup.shown.iter().any(|i| name(*i) == begun);
         (popup.moved || popup.asked || begins) && !same
     }
 
@@ -1925,7 +1927,7 @@ impl Workspace {
                     edits.collect()
                 });
                 let (replaces, extra) = (replaces.collect(), extra.collect());
-                let asked = self.list_wanted && self.typed_word().is_empty();
+                let asked = self.list_wanted;
                 self.popup = Some(Popup { items, replaces, extra, shown: vec![], selected: 0, begun: false, moved: false, asked });
                 self.filter_popup();
             }
@@ -2792,6 +2794,7 @@ mod tests {
                 (&["Counter", "counter", "counters"], "counter", "counter\n"),
                 (&["NodeList", "nodes", "node_count"], "node", "node_count"),
                 (&["False"], "false", "false\n"),
+                (&["False", "false_count"], "false", "false\n"),
                 // Only has the same letters somewhere, so it's not what you've begun to type.
                 (&["bad_optional_access"], "optional", "optional\n"),
             ] {
@@ -2802,6 +2805,14 @@ mod tests {
                 w.run(&Run(Command::Newline), window, cx);
                 assert_eq!(w.text(), expected, "{typed} from {offered:?}");
             }
+            // If you've asked for the list, Enter takes what's selected.
+            w.tab_mut().document = Document::new("");
+            w.typed("fb");
+            w.list_wanted = true;
+            w.answered(Ask::Completion, json!([{ "label": "foo_bar" }]), window, cx);
+            w.run(&Run(Command::Newline), window, cx);
+            assert_eq!(w.text(), "foo_bar");
+            w.list_wanted = false;
             // They're still on the list, for the arrow keys and Tab.
             for (offered, typed) in [("bad_optional_access", "optional"), ("False", "false")] {
                 w.tab_mut().document = Document::new("");
