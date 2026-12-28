@@ -388,7 +388,7 @@ fn python_finds_files_in_folders_that_are_skipped(cx: &mut TestAppContext) {
         wait("the first file to be found", &w, cx, |w| !has(w, "\"helper\"") && has(w, "\"other\""));
         fs::write(folder.join("other.py"), "one = 1\n").unwrap();
         // Pyright itself leaves out hidden folders, but for the files that are open.
-        if name == "build" { come_back(cx); } else { open(cx, "other.py"); open(cx, "main.py"); }
+        come_back(cx);
         wait("the second one", &w, cx, |w| w.problems().is_empty());
     }
 }

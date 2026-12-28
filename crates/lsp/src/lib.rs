@@ -295,6 +295,11 @@ impl Client {
         }
     }
 
+    /// The server asks for the settings again, and starts over with what it knows of the project.
+    pub fn settings_changed(&self) {
+        self.notify("workspace/didChangeConfiguration", json!({ "settings": null }));
+    }
+
     // Each request returns an id. The answer arrives later as `Event::Response`.
 
     pub fn completion(&self, path: &Path, at: Position) -> u64 {

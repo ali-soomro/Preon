@@ -226,6 +226,18 @@ fn a_server_that_starts_later_gets_every_open_file(cx: &mut TestAppContext) {
     assert_eq!(opened(&each[2], 1), each);
 }
 
+/// Such as when what it needs is broken, and you repair it.
+#[gpui::test]
+fn a_server_that_stopped_starts_again_with_the_next_file(cx: &mut TestAppContext) {
+    let (_turn, folder) = project("again", json!({ "die": ["initialize"] }), &[("a.py", "a = 1\n"), ("b.py", "b = 1\n")]);
+    let (w, cx) = start(cx, &[folder.join("a.py")]);
+    wait("the end of the server", &w, cx, |w| w.message().contains("stopped: it broke"));
+    set_plan(&folder, &json!({}));
+    open(&w, cx, &folder.join("b.py"));
+    told(&folder, "textDocument/didOpen a.py", 1);
+    told(&folder, "textDocument/didOpen b.py", 1);
+}
+
 #[gpui::test]
 fn formatting_runs_once_for_the_same_text(cx: &mut TestAppContext) {
     let (_turn, folder) = project("format", json!({}), &[("a.py", "a\n"), ("b.py", "b\n")]);
@@ -269,6 +281,16 @@ fn python_files_with_stray_carriage_returns_have_no_server(cx: &mut TestAppConte
     cx.simulate_keystrokes("enter");
     wait("an answer", &w, cx, |w| !w.message().is_empty());
     assert!(message(&w, cx).starts_with("a.py has stray carriage returns"), "{}", message(&w, cx));
+    // Going there would end up in another line.
+    set_plan(&folder, &json!({ "answers": { "textDocument/definition": { "uri": "ROOT/a.py", "range": range(1, 2, 3) } } }));
+    for closed in [false, true] {
+        cx.simulate_keystrokes("f12");
+        wait("the other file", &w, cx, |w| w.text().contains('\r') && !w.text().contains("\r\n"));
+        assert!(message(&w, cx).starts_with("Python support is off"), "{}", message(&w, cx));
+        assert_eq!(w.read_with(cx, |w, _| (w.cursor().line, w.cursor().utf16)), (0, 0));
+        if !closed { cx.simulate_keystrokes("cmd-w"); }
+        open(&w, cx, &folder.join("b.py"));
+    }
     // One that you paste, and take away again.
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("d\re".into()));
     cx.simulate_keystrokes("cmd-v");
@@ -289,4 +311,39 @@ fn python_files_with_stray_carriage_returns_have_no_server(cx: &mut TestAppConte
     wait("the message", &w, cx, |w| w.text() == "ya = 1\rc = 1\r");
     cx.simulate_keystrokes("escape f12");
     assert!(message(&w, cx).contains("carriage returns"), "{}", message(&w, cx));
+    // And one in new text, that's only Python once it has a name.
+    run(&w, cx, Command::New);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("d\re".into()));
+    cx.simulate_keystrokes("cmd-v cmd-s");
+    assert_eq!(message(&w, cx), "");
+    cx.simulate_new_path_selection(|_| Some(folder.join("new.py")));
+    wait("the save", &w, cx, |w| !w.is_modified());
+    assert!(message(&w, cx).contains("carriage returns"), "{}", message(&w, cx));
+    run(&w, cx, Command::Cancel);
+    run(&w, cx, Command::Complete);
+    assert!(message(&w, cx).contains("carriage returns"), "{}", message(&w, cx));
+}
+
+/// Half a rename would break the import.
+#[gpui::test]
+fn a_rename_that_cant_be_made_everywhere_changes_nothing(cx: &mut TestAppContext) {
+    let edit = |line: usize, from: usize| json!({ "range": range(line, from, from + 5), "newText": "other" });
+    let changes = json!({ "ROOT/defs.py": [edit(0, 0)], "ROOT/main.py": [edit(0, 17), edit(1, 0)] });
+    let files = [("defs.py", "value = 1\n"), ("main.py", "from defs import value\nvalue\n# end\r")];
+    let (_turn, folder) = project("half", json!({ "answers": { "textDocument/rename": { "changes": changes } } }), &files);
+    let (w, cx) = start(cx, &[folder.join("defs.py")]);
+    let rename = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("f2");
+        cx.simulate_input("other");
+        cx.simulate_keystrokes("enter");
+        wait("an answer", &w, cx, |w| !w.message().is_empty());
+    };
+    rename(cx);
+    assert!(message(&w, cx).starts_with("main.py has stray carriage returns"), "{}", message(&w, cx));
+    assert_eq!((text(&w, cx).as_str(), w.read_with(cx, |w, _| w.tab_names())), ("value = 1\n", vec!["defs.py".to_string()]));
+    fs::write(folder.join("main.py"), files[1].1.replace('\r', "\n")).unwrap();
+    rename(cx);
+    assert_eq!(text(&w, cx), "other = 1\n");
+    cx.simulate_keystrokes("ctrl-tab");
+    assert_eq!(text(&w, cx), "from defs import other\nother\n# end\n");
 }
