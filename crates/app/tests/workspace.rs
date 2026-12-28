@@ -1437,6 +1437,20 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     fs::write(&tests, &now_tests).unwrap();
     cx.simulate_keystrokes("cmd-w cmd-w");
     cx.run_until_parked();
+    // Run again takes old tests out of an open answer, and that doesn't count as a change of yours.
+    fs::write(&file, &mine).unwrap();
+    fs::remove_file(&tests).unwrap();
+    w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
+    cx.run_until_parked();
+    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    wait("the tests", &w, cx, |w| !w.tests_running());
+    assert!(w.read_with(cx, |w, _| w.test_summary().ends_with(" passed") && !w.is_modified()), "{}", w.read_with(cx, |w, _| w.message().to_string()));
+    assert_eq!((text(&w, cx), fs::read_to_string(&file).unwrap(), fs::read_to_string(&tests).unwrap()), (now.clone(), now.clone(), now_tests.clone()));
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(text(&w, cx), mine);
+    cx.simulate_keystrokes("shift-cmd-z cmd-w");
+    cx.run_until_parked();
     // While it's closed, when it's opened from the list.
     fs::write(&file, &mine).unwrap();
     cx.simulate_keystrokes("cmd-l");

@@ -385,7 +385,7 @@ def cpp_tests(p, info, tests):
     own = {name: ([code] if code else []) + below for name, code, below in lines(more["cpp_tests"])}
     for again in [below for name, below in tests if name == AGAIN]:
         own[AGAIN] = ["// " + REMEMBERS, *named("void (*tests[])() = {", re.findall(r"\btest_\w+", "\n".join(again)), "};"),
-                      "for (auto test : tests) test();", "for (int i = std::size(tests); i--;) tests[i]();"]
+                      "for (int i = 0; i < std::size(tests); i++) tests[i]();", "for (int i = std::size(tests); i--;) tests[i]();"]
     generic = {"tree": ("TreeNode*", [("vector<optional<int>>", "items", False)]), "level_order": ("vector<optional<int>>", [("TreeNode*", "root", False)]),
                "find": ("TreeNode*", [("TreeNode*", "root", False), ("int", "value", False)]), "linked": ("ListNode*", [("vector<int>", "items", False)]),
                "values": ("vector<int>", [("ListNode*", "node", False)])}

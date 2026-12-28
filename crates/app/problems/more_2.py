@@ -243,8 +243,9 @@ void round_trip(const vector<optional<int>>& items) {
     assert(level_order(deserialize(text)) == items);
 }
 
-// Not from a header, because an answer can have a variable with a name that's in there.
-extern "C" int fork(), waitpid(int, int*, int);
+// Not from a header, because an answer can have a variable with a name that's in there. And not
+// with int, because an answer can change what that means.
+extern "C" signed fork(), waitpid(signed, signed*, signed);
 
 // The text comes from another program, so nothing else that you keep is there.
 string serialized_elsewhere(const vector<optional<int>>& items) {
@@ -329,6 +330,9 @@ TreeNode* deserialize(string text) {
     read = 0;
     return build(text);
 }
+
+#define int long long
+#define test(x) assert(x)
 """])
 
 M("trapping-rain-water", """

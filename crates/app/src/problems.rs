@@ -582,7 +582,7 @@ impl Workspace {
             std::fs::create_dir_all(practice_folder()).and_then(|()| files::write(&path, None, std::iter::once(version.start))).map(drop)
         };
         // Renewing the tests saves them, so while you're writing, that's left until you run them.
-        let prepared = made.and_then(|()| if writing { Ok(()) } else { self.renew_problem(version, cx) });
+        let prepared = made.and_then(|()| if writing { files::read_config(&path).map(drop) } else { self.renew_problem(version, cx) });
         if let Err(error) = prepared {
             self.message = format!("Couldn't prepare {}: {error}", version.file);
             return;
@@ -632,6 +632,11 @@ impl Workspace {
         }
         if new != text {
             match main {
+                // Nothing of yours is saved by that.
+                Some(index) if !self.tabs[index].document.is_modified() && self.tabs[index].disk == found && self.tabs[index].saving.is_none() => {
+                    let disk = files::write(&path, found, std::iter::once(new.as_str()))?;
+                    self.show_new_contents(index, &new, disk);
+                }
                 Some(index) => {
                     let edits = version.renewal(&text);
                     self.tabs[index].document.edit(edits);

@@ -122,7 +122,13 @@ template <class T> constexpr bool holds(const T& condition) {
 // Without the const that `const T&` adds, for an operator that was written without it.
 template <class T> constexpr T& unlocked(const T& value) { return const_cast<T&>(value); }
 
-template <class L> struct Left {
+// What was a temporary can't be changed, unless nothing else fits.
+template <class R, class T> constexpr decltype(auto) given(T& value) {
+    if constexpr (std::is_lvalue_reference_v<R>) return (value);
+    else return std::as_const(value);
+}
+
+template <class L, bool Temporary = false> struct Left {
     const L& value;
 
     template <class R> constexpr bool keep(bool ok, const R& other) const {
@@ -150,7 +156,7 @@ template <class L> struct Left {
 #define EDITOR_TEST_TRY(op, mine, yours) \
         if constexpr (!requires { value op other; } && requires { mine op yours; }) return keep(static_cast<bool>(mine op yours), other); else
 #define EDITOR_TEST_PLAIN(op) \
-        if constexpr (std::is_class_v<L> && requires { const_cast<L&>(value) op other; }) return keep(static_cast<bool>(const_cast<L&>(value) op other), other); else \
+        if constexpr (std::is_class_v<L> && requires { const_cast<L&>(value) op given<R>(other); }) return keep(static_cast<bool>(const_cast<L&>(value) op given<R>(other)), other); else \
         EDITOR_TEST_TRY(op, const_cast<L&>(value), other) \
         EDITOR_TEST_TRY(op, value, unlocked(other)) \
         EDITOR_TEST_TRY(op, const_cast<L&>(value), unlocked(other)) \
@@ -189,7 +195,8 @@ template <class L> struct Left {
     EDITOR_TEST_BITS(^)
 #undef EDITOR_TEST_BITS
     constexpr explicit operator bool() const {
-        if constexpr (std::is_class_v<L> && requires { static_cast<bool>(const_cast<L&>(value)); }) return static_cast<bool>(const_cast<L&>(value));
+        if constexpr (Temporary && requires { static_cast<bool>(std::move(const_cast<L&>(value))); }) return static_cast<bool>(std::move(const_cast<L&>(value)));
+        else if constexpr (std::is_class_v<L> && requires { static_cast<bool>(const_cast<L&>(value)); }) return static_cast<bool>(const_cast<L&>(value));
         else return holds(value);
     }
 };
@@ -197,7 +204,7 @@ template <class L> struct Left {
 struct Start {
     template <class L> requires(!std::is_class_v<L>) constexpr Left<L> operator<=(const L& value) const { return {value}; }
     // Whether an object is const can matter. It can't be a bit-field.
-    template <class L> requires(std::is_class_v<std::remove_reference_t<L>>) constexpr Left<std::remove_reference_t<L>> operator<=(L&& value) const { return {value}; }
+    template <class L> requires(std::is_class_v<std::remove_reference_t<L>>) constexpr Left<std::remove_reference_t<L>, !std::is_lvalue_reference_v<L>> operator<=(L&& value) const { return {value}; }
 };
 
 inline std::string json(std::string_view text) {

@@ -155,6 +155,6 @@ void test_every_call_starts_fresh() {
                          test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
                          test_random_16, test_random_17, test_random_18, test_random_19,
                          test_random_20};
-    for (auto test : tests) test();
+    for (int i = 0; i < std::size(tests); i++) tests[i]();
     for (int i = std::size(tests); i--;) tests[i]();
 }

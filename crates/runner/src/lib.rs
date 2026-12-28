@@ -101,15 +101,18 @@ impl Run {
             // Looking for files can be slow, so that's done here too.
             let mut job = Job { tools: tools(&file), file: file.clone(), other: None, texts: vec![], seen: RefCell::default(), state: shared, send: Box::new(on_event) };
             // The file whose tests to run: this one, or if it has none, a test file named after it.
+            let mut is_program = false;
             let with_tests = iter::once(file.clone()).chain(test_files(&file)).any(|file| {
                 let other = file != job.file;
                 job.open(file, &tools);
-                job.has_tests_to_run(other)
+                let found = job.has_tests_to_run(other);
+                is_program |= !other && job.seen.borrow().as_ref().is_some_and(|(tests, _)| tests[0].main);
+                found
             });
             if !with_tests {
                 // Then it's a program, or a file whose tests are all left out by an #if.
                 let left_out = || test_files(&file).into_iter().find(|file| has_tests(file));
-                let wanted = if has_tests(&file) || has_main(&file) { None } else { left_out() }.unwrap_or(file);
+                let wanted = if is_program || has_tests(&file) { None } else { left_out() }.unwrap_or(file);
                 if job.file != wanted {
                     job.open(wanted, &tools);
                 }
@@ -522,10 +525,6 @@ fn c_tests(text: &str) -> CTests {
     // Perhaps it only looks as if one can't be called.
     tests.depends |= uneven || !tests.unusable.is_empty() || !tests.unclear.is_empty();
     tests
-}
-
-fn has_main(file: &Path) -> bool {
-    kind(file) != Some(Kind::Python) && fs::read_to_string(file).is_ok_and(|text| c_tests(&text).main)
 }
 
 /// As it's written. In C and C++, only the compiler knows which of them are there.
@@ -1113,9 +1112,18 @@ impl Job {
             // Compiling will say what's wrong.
             return Ok(Some((written, vec![])));
         }
-        let read: Vec<CTests> = texts.iter().map(|text| c_tests(text)).collect();
+        let mut read: Vec<CTests> = texts.iter().map(|text| c_tests(text)).collect();
         let mut left_out = vec![];
-        for (written, there) in written.iter().zip(&read) {
+        for (written, there) in written.iter().zip(&mut read) {
+            // The compiler puts all of a macro's call on its first line, and what's after it too. So
+            // where a test ends is taken from what's written, unless that's in the next one.
+            for (number, start) in there.starts.iter().enumerate() {
+                let same = written.starts.iter().zip(&written.bodies).find(|(line, _)| *line == start);
+                let next = there.starts.get(number + 1).copied().unwrap_or(usize::MAX);
+                if let Some((_, body)) = same.filter(|(_, body)| body.1 >= there.bodies[number].1 && body.1 <= next) {
+                    there.bodies[number] = *body;
+                }
+            }
             // By its place, because its namespace can be another one. Its name only helps if no
             // other one has it, but its place isn't right if it's after a long text on the same line.
             let same_name = |name: &String| written.names.iter().filter(|other| *other == name).count();
@@ -1137,13 +1145,13 @@ impl Job {
         let seen = self.seen.take();
         let seen = if seen.is_some() { seen } else { self.look(compiler, extension, &scratch.0, &files)? };
         let Some((read, left_out)) = seen else { return Ok(String::new()) };
-        let (mut found, mut origins) = (CTests::default(), Vec::<Origin>::new());
+        // Not the main of the file that these tests are for.
+        let (mut found, mut origins) = (CTests { main: read[0].main, ..Default::default() }, Vec::<Origin>::new());
         for (file, more) in files.iter().zip(read) {
             origins.extend(more.bodies.iter().map(|body| (file.clone(), *body)));
             found.names.extend(more.names);
             found.unusable.extend(more.unusable);
             found.unclear.extend(more.unclear);
-            found.main |= more.main;
         }
         let tests = !found.is_empty() || !left_out.is_empty();
         // A program can have a function that only looks like a test.
@@ -1249,9 +1257,18 @@ impl Job {
             } else if let Some(place) = PLACE.captures(&text).filter(|_| raw.is_none()) {
                 let file = files.iter().position(|file| *file == tidy(unescaped(&place[2])));
                 at = file.zip(place[1].parse().ok());
+            } else if raw.is_none() && text.starts_with('#') {
+                // A pragma from a macro, and the rest of its line comes in one of its own.
+                if let Some((_, line)) = &mut at {
+                    *line += 1;
+                }
             } else if let Some((file, line)) = &mut at {
                 let lines = &mut lines[*file];
                 lines.resize(lines.len().max(*line), String::new());
+                if raw.is_some() {
+                    // It's another line, so the two can't make a new end together.
+                    lines[*line - 1].push(' ');
+                }
                 lines[*line - 1] += &text;
                 raw = open_raw(&text, raw.take());
                 if raw.is_none() {

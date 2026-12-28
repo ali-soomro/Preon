@@ -45,3 +45,6 @@ TreeNode* deserialize(string text) {
     read = 0;
     return build(text);
 }
+
+#define int long long
+#define test(x) assert(x)

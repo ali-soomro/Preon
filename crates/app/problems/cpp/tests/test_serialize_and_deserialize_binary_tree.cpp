@@ -52,8 +52,9 @@ void round_trip(const vector<optional<int>>& items) {
     assert(preon_test::level_order(deserialize(text)) == items);
 }
 
-// Not from a header, because an answer can have a variable with a name that's in there.
-extern "C" int fork(), waitpid(int, int*, int);
+// Not from a header, because an answer can have a variable with a name that's in there. And not
+// with int, because an answer can change what that means.
+extern "C" signed fork(), waitpid(signed, signed*, signed);
 
 // The text comes from another program, so nothing else that you keep is there.
 string serialized_elsewhere(const vector<optional<int>>& items) {
@@ -244,6 +245,6 @@ void test_every_call_starts_fresh() {
                          test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
                          test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
                          test_random_23, test_random_24, test_random_25};
-    for (auto test : tests) test();
+    for (int i = 0; i < std::size(tests); i++) tests[i]();
     for (int i = std::size(tests); i--;) tests[i]();
 }

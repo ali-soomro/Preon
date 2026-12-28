@@ -510,7 +510,7 @@ fn cpp_tests_are_what_the_compiler_sees() {
         assert_eq!((status(&results), note.as_str()), (expect(&expected), ""), "{name}: {results:#?}");
     }
     // Text over several lines doesn't move what comes after it.
-    let grid = |number: usize| format!("void test_{number}() {{\n    const char* grid = R\"(\n#..\n\"'.\n# 7 \"no\"\n)\";\n    all({number} == 9);\n}}\n");
+    let grid = |number: usize| format!("void test_{number}() {{\n    const char* grid = R\"(\n#..\nx)\n\"\n{{{{\n'.\n# 7 \"no\"\n)\";\n    all({number} == 9);\n}}\n");
     let grids: String = (1..5).map(grid).collect();
     let text = format!("#include <cassert>\n#define all(x) assert(x)\nauto start = R\"a(\n)\"\n)a\"; char digits = 1'000 ? '\"' : '\\'';\n{grids}{}void test_empty() {{\n    all(digits);\n}}\n#ifdef FAST\nvoid test_part() {{}}\n#else\nvoid test_part() {{}}\n#endif\n", "// More.\n".repeat(9));
     let (results, _) = run(&write("grids.cpp", &text));
@@ -519,6 +519,13 @@ fn cpp_tests_are_what_the_compiler_sees() {
         assert!(result.code.ends_with(&format!("all({} == 9);", number + 1)), "{}", result.code);
         assert_eq!(text.lines().nth(line(result) - 1).unwrap().trim(), format!("all({} == 9);", number + 1));
     }
+    // Nor does a macro's call over several lines, or a pragma that a macro makes.
+    let text = "#include <cassert>\n#define all(x) x\n#define FAST _Pragma(\"GCC unroll 8\")\nnamespace fast {\nint sum(int n) {\n    int s = 0;\n    FAST for (int i = 0; i < n; i++) {\n        s += i;\n    }\n    return s;\n}\nvoid test_a() {\n    assert(sum(all(3)) ==\n        4); }\nvoid test_b() { assert(sum(\n    3) == 5); }\nvoid test_c() {\n    int s = 0;\n    FAST for (int i = 0; i < 3; i++) {\n        s += i;\n    }\n    assert(s == 4);\n}\nvoid test_d() { assert(sum(3) == 3); }\n}\n";
+    let (results, _) = run(&write("calls.cpp", text));
+    assert_eq!(status(&results), expect(&[("fast::test_a", Failed), ("fast::test_b", Failed), ("fast::test_c", Failed), ("fast::test_d", Passed)]), "{results:#?}");
+    let code: Vec<&str> = results.iter().map(|result| result.code.as_str()).collect();
+    assert_eq!(code[..2], ["assert(sum(all(3)) ==\n    4); }", "void test_b() { assert(sum(\n    3) == 5); }"]);
+    assert!(code[2].ends_with("    s += i;\n}\nassert(s == 4);"), "{}", code[2]);
     // If none can be called, a main or a macro of yours doesn't get in the way of saying so.
     for (name, answer, tests) in [
         ("a.cpp", "int f(int x) { return x; }\nint main() {}\n", "void test_a(int x) {}\n"),
@@ -529,7 +536,9 @@ fn cpp_tests_are_what_the_compiler_sees() {
         let answer = write(name, answer);
         let file = answer.with_file_name(format!("test_{name}"));
         fs::write(&file, format!("#include \"{name}\"\n{tests}")).unwrap();
-        assert_eq!(status(&run(&file).0), expect(&[("test_a", Skipped)]), "{tests}");
+        for both in [false, true] {
+            assert_eq!(status(&run_with(&file, both).0), expect(&[("test_a", Skipped)]), "{tests}");
+        }
     }
     // Nor one whose tests can't be called.
     for (code, expected) in [("int main() { return 0; }\n", ("answer.cpp", Passed)), ("int one() { return 1; }\n", ("test_a", Skipped))] {
@@ -543,6 +552,7 @@ fn cpp_tests_are_what_the_compiler_sees() {
         ("int main() { return 0; }\n", "", ("answer.cpp", Passed)),
         ("int main() { return 0; }\n", "#define CHECKS\n", ("test_a", Passed)),
         // But without one, they're mentioned.
+        ("#define ENTRY int main()\nENTRY { return 0; }\n", "", ("answer.cpp", Passed)),
         ("int one() { return 1; }\n", "", ("test_a", Skipped)),
         // The same if the file has tests of its own.
         ("#ifdef CHECKS\nvoid test_own() {}\n#endif\n", "", ("test_own", Skipped)),
@@ -794,10 +804,11 @@ void test_picky() { Picky box; int n = 1; assert(box == n); assert(box < n); ass
 void test_picky_differs() { Picky box; int n = 2; assert(box == n); }
 template <class T> struct Shared { T* p; operator bool() const { return p != nullptr; } bool operator==(Shared& other) { return p == other.p; } bool operator!=(const Shared& other) { return p != other.p; } bool operator&(const Shared& other) { return p == other.p; } };
 struct Row : vector<int> { using vector<int>::vector; bool operator<(const Row& other) { return size() < other.size(); } };
+struct Kinds { explicit operator bool() const & { return true; } explicit operator bool() & { return false; } bool operator<(const Kinds&) const { return true; } bool operator<(Kinds&) { return false; } };
 struct Both { operator bool() const { return false; } operator bool() { return true; } };
-void test_own() { int a = 1, b = 2; Shared<int> x{&a}, y{&b}, z{&a}; assert(x != y); assert(x == z); assert(x & z); assert((Row{5} < Row{1, 2})); Both both; assert(both); const Both fixed; assert(!fixed); const Shared<int> c{&a}, d{&b}; assert(c == d); const Loose e{1}; assert(e.x == 1); const string s = "a"; assert(s == "a" && "a" == s); }
+void test_own() { int a = 1, b = 2; Shared<int> x{&a}, y{&b}, z{&a}; assert(x != y); assert(x == z); assert(x & z); Row one{5}, two{1, 2}; assert(one < two); assert(Kinds{}); Kinds kinds; assert(kinds < Kinds{}); Both both; assert(both); const Both fixed; assert(!fixed); const Shared<int> c{&a}, d{&b}; assert(c == d); const Loose e{1}; assert(e.x == 1); const string s = "a"; assert(s == "a" && "a" == s); }
 void test_own_differs() { int a = 1, b = 2; Shared<int> x{&a}, y{&b}; assert(x == y); }
-void test_own_order() { assert((Row{1, 2} < Row{5})); }
+void test_own_order() { Row two{1, 2}, one{5}; assert(two < one); }
 void test_own_const() { const Both fixed; assert(fixed); }
 void test_not_const_differs() { Loose a{1}; assert(a == 2); }
 "#));

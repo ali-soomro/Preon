@@ -65,14 +65,20 @@ def test_zero_and_minus_one():
 
 
 def test_text_is_enough():
-    # Another program reads the text, so nothing else that you keep is there.
-    import os, subprocess, sys, serialize_and_deserialize_binary_tree as answer
-    text = serialize(tree(1, 2, None, 3))
-    read = f"import serialize_and_deserialize_binary_tree as answer; root = answer.deserialize({text!r})"
-    check = "raise SystemExit([root.val, root.left.val, root.left.left.val, root.right] != [1, 2, 3, None])"
-    folder = os.path.dirname(answer.__file__)
-    done = subprocess.run([sys.executable, "-c", f"{read}; {check}"], cwd=folder, capture_output=True, text=True)
-    assert done.returncode == 0, "the text alone doesn't give the tree back " + done.stderr
+    # Another program makes the text, so nothing else that you keep is there.
+    import os, tempfile
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="surrogatepass", newline="") as file:
+        child = os.fork()
+        if child == 0:
+            try:
+                file.write(serialize(tree(1, 2, None, 3)))
+                file.flush()
+            finally:
+                os._exit(0)
+        os.waitpid(child, 0)
+        file.seek(0)
+        text = file.read()
+    assert level_order(deserialize(text)) == [1, 2, None, 3]
 
 
 def test_biggest_and_smallest_numbers():
