@@ -404,7 +404,9 @@ impl Version {
         // because it's still in the test: `break` would end a loop there.
         let rest = after.lines().next().unwrap_or("").trim();
         let rest = rest.strip_prefix(';').unwrap_or(rest).trim_start();
-        if self.language == Language::Python && !rest.is_empty() && !rest.starts_with('#') {
+        // An indented line below it is still in the test too.
+        let next = after.lines().skip(1).find(|line| !line.trim().is_empty() && !line.trim().starts_with('#'));
+        if self.language == Language::Python && (!rest.is_empty() && !rest.starts_with('#') || next.is_some_and(|line| line.starts_with([' ', '\t', '\x0c']))) {
             return false;
         }
         // In Python, the last thing with a name counts. So nothing of yours may have the name of
@@ -1079,10 +1081,10 @@ mod tests {
         }
         // The last assertion can't go on, but a comment changes nothing.
         let ends_with = |rest: &str| version.has_its_tests(&format!("{}{rest}", version.tests.trim_end()));
-        for rest in ["", " \n\n", "  # mine", "\r\n", "\n    pass", ";", " ; # mine\n"] {
+        for rest in ["", " \n\n", "  # mine", "\r\n", "\n    # mine\n", "\n\ndef test_mine():\n    pass", ";", " ; # mine\n"] {
             assert!(ends_with(rest), "{rest:?}");
         }
-        for rest in ["0", "; test_example = 1", "; break", "; print('ran')", " or True", ", 1\n", " \\\n or True"] {
+        for rest in ["0", "; test_example = 1", "; break", "; print('ran')", " or True", ", 1\n", "\n    break", "\n\n# mine\n\tbreak\n", " \\\n or True"] {
             assert!(!ends_with(rest), "{rest:?}");
         }
         let peak = PROBLEMS.iter().find(|problem| problem.title == "Find Peak Element").unwrap().version(Language::Python);
