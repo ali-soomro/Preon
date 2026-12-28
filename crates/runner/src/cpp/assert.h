@@ -144,10 +144,13 @@ template <class L> struct Left {
         else EDITOR_TEST_PLAIN(op) \
     }
     // The result of <=> can only be compared with the literal 0. And an operator may have been
-    // written without const, for either side, or only for something that can be moved.
+    // written without const, for either side, or only for something that can be moved. What a class
+    // does itself comes first, because without that it can still compare as something else: as a
+    // bool, if it converts to that. A const L stays const.
 #define EDITOR_TEST_TRY(op, mine, yours) \
         if constexpr (!requires { value op other; } && requires { mine op yours; }) return keep(static_cast<bool>(mine op yours), other); else
 #define EDITOR_TEST_PLAIN(op) \
+        if constexpr (std::is_class_v<L> && requires { const_cast<L&>(value) op other; }) return keep(static_cast<bool>(const_cast<L&>(value) op other), other); else \
         EDITOR_TEST_TRY(op, const_cast<L&>(value), other) \
         EDITOR_TEST_TRY(op, value, unlocked(other)) \
         EDITOR_TEST_TRY(op, const_cast<L&>(value), unlocked(other)) \
@@ -172,24 +175,29 @@ template <class L> struct Left {
     // These bind less tightly than a comparison, so they see this instead of the value.
 #define EDITOR_TEST_BITS(op) \
     template <class R> requires(is_number<R>) constexpr decltype(auto) operator op(const R& other) && { \
-        if constexpr (requires { value op other; }) return value op other; \
+        if constexpr (!std::is_class_v<L> && requires { value op other; }) return value op other; \
         else if constexpr (requires { const_cast<L&>(value) op other; }) return const_cast<L&>(value) op other; \
         else if constexpr (requires { value op unlocked(other); }) return value op unlocked(other); \
         else return const_cast<L&>(value) op unlocked(other); \
     } \
     template <class R> requires(!is_number<R>) constexpr decltype(auto) operator op(R&& other) && { \
-        if constexpr (requires { value op std::forward<R>(other); }) return value op std::forward<R>(other); \
+        if constexpr (!std::is_class_v<L> && requires { value op std::forward<R>(other); }) return value op std::forward<R>(other); \
         else return const_cast<L&>(value) op std::forward<R>(other); \
     }
     EDITOR_TEST_BITS(&)
     EDITOR_TEST_BITS(|)
     EDITOR_TEST_BITS(^)
 #undef EDITOR_TEST_BITS
-    constexpr explicit operator bool() const { return holds(value); }
+    constexpr explicit operator bool() const {
+        if constexpr (std::is_class_v<L> && requires { static_cast<bool>(const_cast<L&>(value)); }) return static_cast<bool>(const_cast<L&>(value));
+        else return holds(value);
+    }
 };
 
 struct Start {
-    template <class L> constexpr Left<L> operator<=(const L& value) const { return {value}; }
+    template <class L> requires(!std::is_class_v<L>) constexpr Left<L> operator<=(const L& value) const { return {value}; }
+    // Whether an object is const can matter. It can't be a bit-field.
+    template <class L> requires(std::is_class_v<std::remove_reference_t<L>>) constexpr Left<std::remove_reference_t<L>> operator<=(L&& value) const { return {value}; }
 };
 
 inline std::string json(std::string_view text) {

@@ -139,7 +139,12 @@ fn uses_test_globally(code: &str) -> bool {
             c => outside.push(c),
         }
     }
-    MACRO.is_match(&code) || TEST.is_match(if hidden.is_empty() { &outside } else { &code })
+    if !hidden.is_empty() {
+        return TEST.is_match(&code);
+    }
+    // Not one in something else, such as `mine::test` or `thing.test`.
+    let own = |before: &str| !["::", ".", "->"].iter().any(|mark| before.trim_end().ends_with(mark));
+    MACRO.is_match(&code) || TEST.find_iter(&outside).any(|found| own(&outside[..found.start()]))
 }
 
 /// Files can come from Windows, where lines end with \r\n. This is where a place in the text without
@@ -569,18 +574,15 @@ impl Workspace {
         }
         let tests_path = version.tests_path();
         let writing = self.tabs.iter().any(|tab| tab.document.is_modified() && tab.path.as_deref().is_some_and(|open| is_same(open, &tests_path)));
-        let prepared = if path.exists() && writing {
-            // Renewing the tests saves them, so that's left until you run them.
+        let made = if path.exists() {
             Ok(())
-        } else if path.exists() {
-            self.renew_problem(version, cx)
         } else {
             // Never over an answer you've already started.
             then = version.beginning();
-            std::fs::create_dir_all(practice_folder())
-                .and_then(|()| files::write(&path, None, std::iter::once(version.start)))
-                .and_then(|_| self.renew_problem(version, cx))
+            std::fs::create_dir_all(practice_folder()).and_then(|()| files::write(&path, None, std::iter::once(version.start))).map(drop)
         };
+        // Renewing the tests saves them, so while you're writing, that's left until you run them.
+        let prepared = made.and_then(|()| if writing { Ok(()) } else { self.renew_problem(version, cx) });
         if let Err(error) = prepared {
             self.message = format!("Couldn't prepare {}: {error}", version.file);
             return;
@@ -948,7 +950,7 @@ mod tests {
         let new = format!("{}\n\n{OLD_SPACE}{own}", tests.trim_end());
         assert_eq!(version.renewed_tests(&format!("{old}{own}"), ""), new);
         assert!(version.renewed_tests(&new, "") == new && version.has_its_tests(&new));
-        for own in ["using test::two;", "using namespace test;", "namespace test { int three(); }", "namespace h = ::test;", "int x = test ::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "#include \"mine.h\"", "#include <mine.h>", "#define HELPERS test", "# define HELPERS(x) \\\n  test::x"] {
+        for own in ["using test::two;", "using namespace test;", "namespace test { int three(); }", "namespace h = ::test;", "int x = test ::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "#include \"mine.h\"", "#include <mine.h>", "#include <fixtures>", "#define HELPERS test", "# define HELPERS(x) \\\n  test::x"] {
             assert!(version.renewed_tests(&format!("{old}\n\n{own}\n"), "int latest;").contains(OLD_SPACE), "{own}");
         }
         for (own, uses) in [("#include \"mine.h\"", false), ("#define HELPERS test", false), ("using test::two;", true)] {
@@ -958,7 +960,7 @@ mod tests {
         // Something with that name inside of something else is fine.
         for answer in [
             "int f(int test) { return test; }", "int f() { int test = 1; return test; }", "struct S { int test; void g() { test = 1; } };",
-            "namespace mine { int test = 1; }", "enum class Kind { test };", "// test\nint one;", "int x[] = {test};",
+            "namespace mine { int test() { return 1; } }\nint n = mine::test();", "int m = thing.test + other->test;", "enum class Kind { test };", "// test\nint one;", "int x[] = {test};",
         ] {
             assert!(version.renewed_tests(&format!("{old}\n\n#include \"mine.h\"\n"), answer).contains(OLD_SPACE), "{answer}");
         }

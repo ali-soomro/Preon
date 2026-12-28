@@ -1392,13 +1392,23 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!((fs::read_to_string(&tests).unwrap(), text(&w, cx), w.read_with(cx, |w, _| (w.is_modified(), w.tests_running()))), (now_tests.clone(), String::new(), (true, false)));
     assert!(w.read_with(cx, |w, _| w.message().starts_with("Save your changes first")));
-    // Nor does opening the problem.
-    cx.simulate_keystrokes("cmd-l");
-    cx.simulate_input("invert");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    assert_eq!((fs::read_to_string(&tests).unwrap(), text(&w, cx)), (now_tests.clone(), now.clone()));
-    cx.simulate_keystrokes("cmd-l cmd-w");
+    // Nor does opening the problem, also if the answer is gone.
+    for gone in [false, true] {
+        if gone {
+            cx.simulate_keystrokes("cmd-w");
+            cx.run_until_parked();
+            fs::remove_file(&file).unwrap();
+        }
+        cx.simulate_keystrokes("cmd-l");
+        cx.simulate_input("invert");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(fs::read_to_string(&tests).unwrap(), now_tests);
+        assert_eq!(text(&w, cx).contains(answer), !gone);
+        cx.simulate_keystrokes("cmd-l cmd-w");
+        cx.run_until_parked();
+    }
+    fs::write(&file, &now).unwrap();
     w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
     cx.run_until_parked();
     assert_eq!(text(&w, cx), "");
@@ -1414,6 +1424,16 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     cx.simulate_prompt_answer("Replace");
     wait("the tests", &w, cx, |w| !w.tests_running());
     assert_eq!((ran(&w, "test_mine", cx), fs::read_to_string(&tests).unwrap()), (1, format!("{now_tests}def test_mine(): pass\n")));
+    // If Run again is refused meanwhile, nothing runs after saving either.
+    cx.simulate_input("# More\n");
+    fs::remove_file(&tests).unwrap();
+    cx.simulate_keystrokes("cmd-b");
+    cx.run_until_parked();
+    assert!(w.read_with(cx, |w, _| w.tests_running()));
+    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    cx.simulate_prompt_answer("Replace");
+    cx.run_until_parked();
+    assert_eq!((w.read_with(cx, |w, _| (w.is_modified(), w.tests_running())), tests.exists()), ((false, false), true));
     fs::write(&tests, &now_tests).unwrap();
     cx.simulate_keystrokes("cmd-w cmd-w");
     cx.run_until_parked();

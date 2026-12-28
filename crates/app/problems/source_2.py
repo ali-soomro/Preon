@@ -162,10 +162,14 @@ one_side: round_trip(1, 2, None, 3, None, 4)
 equal_values: round_trip(1, 1, 1, None, 1)
 zero_and_minus_one: round_trip(0, -1, 0)
 text_is_enough:
-  # As if another program reads the text: nothing else that you keep is there.
-  import runpy, serialize_and_deserialize_binary_tree as answer
-  other = runpy.run_path(answer.__file__)
-  assert level_order(other["deserialize"](serialize(tree(1, 2, None, 3)))) == [1, 2, None, 3]
+  # Another program reads the text, so nothing else that you keep is there.
+  import os, subprocess, sys, serialize_and_deserialize_binary_tree as answer
+  text = serialize(tree(1, 2, None, 3))
+  read = f"import serialize_and_deserialize_binary_tree as answer; root = answer.deserialize({text!r})"
+  check = "raise SystemExit([root.val, root.left.val, root.left.left.val, root.right] != [1, 2, 3, None])"
+  folder = os.path.dirname(answer.__file__)
+  done = subprocess.run([sys.executable, "-c", f"{read}; {check}"], cwd=folder, capture_output=True, text=True)
+  assert done.returncode == 0, "the text alone doesn't give the tree back " + done.stderr
 """, """
 def serialize(root):
     return f"{root.val},{serialize(root.left)},{serialize(root.right)}" if root else "#"
@@ -212,6 +216,16 @@ def serialize(root):
 
 def deserialize(text):
     return kept[text]
+""", """
+import sys, types
+codec = sys.modules.setdefault("codec", types.SimpleNamespace(kept={}))
+
+def serialize(root):
+    codec.kept[str(id(root))] = root
+    return str(id(root))
+
+def deserialize(text):
+    return codec.kept[text]
 """])
 
 P("trapping-rain-water", "water(heights)", """

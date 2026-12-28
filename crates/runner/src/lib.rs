@@ -102,8 +102,9 @@ impl Run {
             let mut job = Job { tools: tools(&file), file: file.clone(), other: None, texts: vec![], seen: RefCell::default(), state: shared, send: Box::new(on_event) };
             // The file whose tests to run: this one, or if it has none, a test file named after it.
             let with_tests = iter::once(file.clone()).chain(test_files(&file)).any(|file| {
+                let other = file != job.file;
                 job.open(file, &tools);
-                job.has_tests_to_run()
+                job.has_tests_to_run(other)
             });
             if !with_tests {
                 // Then it's a program, or a file whose tests are all left out by an #if.
@@ -204,14 +205,17 @@ struct CTests {
     depends: bool,
     /// The files in quotes that it includes, which can have macros too.
     includes: Vec<String>,
+    /// Whether a #line says that its lines come from somewhere else.
+    renumbered: bool,
 }
 
 /// Whether this is one of the headers that come with C++, such as `<vector>` or `<math.h>`. Their
 /// macros never make tests, unless they have a name that's reserved for the system.
 pub fn is_standard_header(name: &str) -> bool {
     static STANDARD: LazyLock<Regex> = LazyLock::new(|| {
+        let new = "algorithm|any|array|atomic|barrier|bit|bitset|charconv|chrono|codecvt|compare|complex|concepts|condition_variable|coroutine|debugging|deque|exception|execution|expected|filesystem|flat_map|flat_set|format|forward_list|fstream|functional|future|generator|hazard_pointer|inplace_vector|initializer_list|iomanip|ios|iosfwd|iostream|istream|iterator|latch|limits|linalg|list|locale|map|mdspan|memory|memory_resource|mutex|new|numbers|numeric|optional|ostream|print|queue|random|ranges|ratio|rcu|regex|scoped_allocator|semaphore|set|shared_mutex|simd|source_location|span|spanstream|sstream|stack|stacktrace|stdexcept|stdfloat|stop_token|streambuf|string|string_view|strstream|syncstream|system_error|text_encoding|thread|tuple|type_traits|typeindex|typeinfo|unordered_map|unordered_set|utility|valarray|variant|vector|version";
         let old = "assert|complex|ctype|errno|fenv|float|inttypes|iso646|limits|locale|math|setjmp|signal|stdalign|stdarg|stdatomic|stdbool|stddef|stdint|stdio|stdlib|string|tgmath|threads|time|uchar|wchar|wctype";
-        Regex::new(&format!(r"^<(?:[a-z_0-9]+|bits/stdc\+\+\.h|(?:{old})\.h)>")).unwrap()
+        Regex::new(&format!(r"^<(?:{new}|c(?:{old})|bits/stdc\+\+\.h|(?:{old})\.h)>")).unwrap()
     });
     STANDARD.is_match(name)
 }
@@ -248,6 +252,31 @@ fn skip_joints(chars: &mut std::iter::Peekable<std::str::Chars>) -> usize {
         (*chars, lines) = (ahead, lines + 1);
     }
     lines
+}
+
+/// How the raw string that's still open after this line ends, such as `)a"` for R"a(. There are no
+/// comments in it. `open` is the one from the lines before.
+fn open_raw(line: &str, mut open: Option<String>) -> Option<String> {
+    let mut rest = line;
+    loop {
+        if let Some(end) = open {
+            let Some(at) = rest.find(&end) else { return Some(end) };
+            rest = &rest[at + end.len()..];
+        }
+        let quote = rest.find(['"', '\''])?;
+        let (before, from) = rest.split_at(quote);
+        if from.starts_with('"') && before.ends_with('R') {
+            let (mark, text) = from[1..].split_once('(')?;
+            (open, rest) = (Some(format!("){mark}\"")), text);
+        } else if from.starts_with('\'') && before.ends_with(|c: char| c.is_ascii_hexdigit()) {
+            // Between digits, as in 1'000. Or u8'a', where the quote after it is skipped next.
+            (open, rest) = (None, &from[1..]);
+        } else {
+            let mut chars = from[1..].chars().peekable();
+            let _ = skip_quotes(&mut chars, from.chars().next()?);
+            (open, rest) = (None, &from[from.len() - chars.map(char::len_utf8).sum::<usize>()..]);
+        }
+    }
 }
 
 /// What's left of something in these quotes, but not further than the line. Returns how many lines
@@ -400,6 +429,7 @@ fn c_tests(text: &str) -> CTests {
                     _ => (!done, done),
                 };
                 match word {
+                    "line" | "" if !skipped => tests.renumbered |= !condition.is_empty(),
                     "define" if !skipped => tests.depends |= !C_PLAIN_MACRO.is_match(condition) || C_MACRO_WORDS.is_match(condition),
                     "include" | "import" if !skipped && !quoted.is_empty() => tests.includes.push(quoted),
                     "include" | "import" if !skipped => tests.depends |= !is_standard_header(condition.trim()),
@@ -1047,8 +1077,9 @@ impl Job {
         Some((assertion.to_string(), line.map(|line| (self.file.clone(), line))))
     }
 
-    /// Whether the file has tests, not counting those that an #if leaves out.
-    fn has_tests_to_run(&self) -> bool {
+    /// Whether the file has tests, not counting those that an #if leaves out. If it's a file next to
+    /// yours, it only counts if they can be called, because yours may be a program.
+    fn has_tests_to_run(&self, other: bool) -> bool {
         let (compiler, extension) = match kind(&self.file) {
             Some(Kind::C) => (&self.tools.c, "c"),
             Some(Kind::Cpp) => (&self.tools.cpp, "cpp"),
@@ -1056,7 +1087,7 @@ impl Job {
         };
         let look = |compiler: &PathBuf| self.look(compiler, extension, &self.scratch().ok()?.0, &self.files_with_tests()).ok()?;
         let seen = compiler.as_ref().and_then(look);
-        let found = seen.as_ref().map_or_else(|| has_tests(&self.file), |(tests, _)| !tests[0].is_empty());
+        let found = seen.as_ref().map_or_else(|| has_tests(&self.file), |(tests, _)| if other { !tests[0].names.is_empty() } else { !tests[0].is_empty() });
         self.seen.replace(seen);
         found
     }
@@ -1086,7 +1117,7 @@ impl Job {
         let mut left_out = vec![];
         for (written, there) in written.iter().zip(&read) {
             // By its place, because its namespace can be another one. Its name only helps if no
-            // other one has it, but that still works if #line has changed the places.
+            // other one has it, but its place isn't right if it's after a long text on the same line.
             let same_name = |name: &String| written.names.iter().filter(|other| *other == name).count();
             let is_there = |name: &String, line: &usize| there.starts.contains(line) || there.names.contains(name) && same_name(name) == 1;
             left_out.extend(written.names.iter().zip(&written.starts).filter(|(name, line)| !is_there(name, line)).map(|(name, _)| name.clone()));
@@ -1119,7 +1150,7 @@ impl Job {
         let is_program = found.names.is_empty() && (found.main || !tests);
         let code = if !is_program && found.names.is_empty() {
             // Nothing to run, but it can still have a mistake in it.
-            format!("#include \"{path}\"\nint main(void) {{ return 0; }}\n")
+            format!("{}#include \"{path}\"\n{AFTER_TESTS}int main(void) {{ return 0; }}\n", before_tests(extension == "cpp"))
         } else {
             wrapper(&path, if is_program { &[] } else { &found.names }, extension == "cpp")
         };
@@ -1177,6 +1208,10 @@ impl Job {
     /// that's only done if there's something that it could do that with.
     fn can_hide_tests(&self, files: &[PathBuf]) -> bool {
         let known: Vec<PathBuf> = files.iter().cloned().chain(tested_file(&self.file)).map(tidy).collect();
+        // Then its answer couldn't be matched with what's written.
+        if files.iter().any(|file| c_tests(self.text(file)).renumbered) {
+            return false;
+        }
         let hides = |file: &PathBuf| {
             let tests = c_tests(&fs::read_to_string(file).unwrap_or_default());
             let folder = file.parent().unwrap_or(Path::new("/"));
@@ -1204,18 +1239,26 @@ impl Job {
         let files: Vec<PathBuf> = files.iter().map(|file| tidy(file.clone())).collect();
         // The file and the line that the next one belongs to.
         let mut at: Option<(usize, usize)> = None;
+        // How the text in R"(...)" that hasn't ended yet will. The compiler prints it as it is, but
+        // counts all of it as one line.
+        let mut raw: Option<String> = None;
         let mut command = self.command(compiler);
         command.args(self.language_flags(extension, scratch)).args(["-E", "-w"]).arg(source);
         let ended = self.watch(&mut command, None, |text, kind| {
             if kind != Pipe::Output {
-            } else if let Some(place) = PLACE.captures(&text) {
+            } else if let Some(place) = PLACE.captures(&text).filter(|_| raw.is_none()) {
                 let file = files.iter().position(|file| *file == tidy(unescaped(&place[2])));
                 at = file.zip(place[1].parse().ok());
             } else if let Some((file, line)) = &mut at {
                 let lines = &mut lines[*file];
                 lines.resize(lines.len().max(*line), String::new());
                 lines[*line - 1] += &text;
-                *line += 1;
+                raw = open_raw(&text, raw.take());
+                if raw.is_none() {
+                    *line += 1;
+                }
+            } else {
+                raw = open_raw(&text, raw.take());
             }
             false
         })?;
@@ -1269,6 +1312,9 @@ fn before_tests(cpp: bool) -> String {
     format!("{PRINTING}{headers}#define main {YOUR_MAIN}\n")
 }
 
+/// Your file can have changed what these mean.
+const AFTER_TESTS: &str = "#undef main\n#undef int\n";
+
 /// The program that's compiled: your file, plus a `main` that runs one test by name.
 fn wrapper(path: &str, tests: &[String], cpp: bool) -> String {
     if tests.is_empty() {
@@ -1279,12 +1325,12 @@ fn wrapper(path: &str, tests: &[String], cpp: bool) -> String {
         tests.iter().map(|name| format!("    if (!strcmp(argv[1], \"{name}\")) {{ {name}(); return {FINISHED}; }}\n")).collect();
     let main = format!("int main(int argc, char** argv) {{\n    if (argc < 2) return 2;\n{calls}    return 2;\n}}\n");
     if !cpp {
-        return format!("{start}#include \"{path}\"\n#undef main\n#undef int\n#include <string.h>\n{main}");
+        return format!("{start}#include \"{path}\"\n{AFTER_TESTS}#include <string.h>\n{main}");
     }
     // Uncaught exceptions would otherwise only say "abort".
     let main = main.replace("int main(", "static int editor_test_run(");
     format!(
-        "{start}#include \"{path}\"\n#undef main\n#undef int\n{main}\
+        "{start}#include \"{path}\"\n{AFTER_TESTS}{main}\
          int main(int argc, char** argv) {{\n\
          #if __cplusplus >= 202002L\n    try {{ return editor_test_run(argc, argv); }}\n\
          \x20   catch (const std::exception& error) {{ editor_test::begin(); editor_test::report(std::string(\"Uncaught exception: \") + error.what(), nullptr, 0); }}\n\

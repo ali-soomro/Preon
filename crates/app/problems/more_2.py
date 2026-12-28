@@ -242,6 +242,27 @@ void round_trip(const vector<optional<int>>& items) {
     // The same text again gives the same tree.
     assert(level_order(deserialize(text)) == items);
 }
+
+// Not from a header, because an answer can have a variable with a name that's in there.
+extern "C" int fork(), waitpid(int, int*, int);
+
+// The text comes from another program, so nothing else that you keep is there.
+string serialized_elsewhere(const vector<optional<int>>& items) {
+    FILE* file = tmpfile();
+    int child = fork();
+    if (child == 0) {
+        string text = serialize(tree(items));
+        fwrite(text.data(), 1, text.size(), file);
+        fflush(file);
+        _Exit(0);
+    }
+    waitpid(child, nullptr, 0);
+    rewind(file);
+    string text;
+    for (int letter; (letter = fgetc(file)) != EOF;) text += char(letter);
+    fclose(file);
+    return text;
+}
 """, tests="""
 biggest_and_smallest_numbers: round_trip(0, 2_147_483_647, -2_147_483_648)
 only_right: round_trip(1, None, 2, None, 3, None, 4)
@@ -254,16 +275,7 @@ many_nodes:
   vector<int> items = range(0, 1'000);
   round_trip(vector<optional<int>>(items.begin(), items.end()));
 text_is_enough:
-  // Another program makes the text, so nothing else that you keep is there.
-  int ends[2];
-  assert(pipe(ends) == 0);
-  if (fork() == 0) {
-      string text = serialize(tree({1, 2, null, 3}));
-      _exit(write(ends[1], text.data(), text.size()) < 0);
-  }
-  close(ends[1]);
-  string text;
-  for (char letter; read(ends[0], &letter, 1) == 1;) text += letter;
+  string text = serialized_elsewhere({1, 2, null, 3});
   assert((level_order(deserialize(text)) == vector<optional<int>>{1, 2, null, 3}));
 """, wrong=["""
 unordered_map<string, TreeNode*> kept;
@@ -293,6 +305,29 @@ TreeNode* deserialize(string text) {
     node->left = deserialize(text);
     node->right = deserialize(text);
     return node;
+}
+"""], right=["""
+int read = 0;
+
+string serialize(TreeNode* root) {
+    if (!root) return "#,";
+    return to_string(root->val) + "," + serialize(root->left) + serialize(root->right);
+}
+
+TreeNode* build(const string& text) {
+    size_t comma = text.find(',', read);
+    string item = text.substr(read, comma - read);
+    read = comma + 1;
+    if (item == "#") return nullptr;
+    TreeNode* node = new TreeNode(stoi(item));
+    node->left = build(text);
+    node->right = build(text);
+    return node;
+}
+
+TreeNode* deserialize(string text) {
+    read = 0;
+    return build(text);
 }
 """])
 

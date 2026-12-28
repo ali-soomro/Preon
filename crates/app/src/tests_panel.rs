@@ -317,6 +317,8 @@ impl Workspace {
         let unsaved = |this: &mut Self| {
             let any = this.tabs.iter().any(|tab| tab.path.is_some() && tab.document.is_modified());
             if any {
+                // Nor may something that's waiting for this run once it's saved.
+                this.tests.after_saving = None;
                 this.message = "Save your changes first, or use the shortcut to do both".into();
             }
             any

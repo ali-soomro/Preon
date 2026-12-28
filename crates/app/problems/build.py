@@ -426,7 +426,7 @@ def cpp_tests(p, info, tests):
     includes = f'#include "../{info["stem"]}.cpp"\n#include <cassert>'
     everything = "\n".join(space + [code])
     if "optional" in everything or "null" in re.findall(r"\w+", everything): includes += "\n#include <optional>"
-    if "fork(" in everything: includes += "\n#include <unistd.h>"
+    if "tmpfile(" in everything: includes += "\n#include <cstdio>"
     # A macro can't clash with what's in the answer.
     null = ["// A gap in a tree.\n#define null nullopt"] if "null" in re.findall(r"\w+", everything) else []
     return "\n\n".join([about, includes] + null + space + [code]) + "\n"

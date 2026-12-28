@@ -1530,11 +1530,13 @@
  ],
  "tests/test_serialize_and_deserialize_binary_tree.cpp": [
   "3ca76410d138b764",
-  "8a0d251921b9cdf1"
+  "8a0d251921b9cdf1",
+  "a4368de71c59a9df"
  ],
  "tests/test_serialize_and_deserialize_binary_tree.py": [
   "360f09554bcc95c4",
-  "e4e42a6d4e26e78b"
+  "e4e42a6d4e26e78b",
+  "dc6667dabd0122cf"
  ],
  "tests/test_set_matrix_zeroes.cpp": [
   "7985e8d96a819f62"

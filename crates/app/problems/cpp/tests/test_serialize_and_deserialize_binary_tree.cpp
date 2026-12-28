@@ -4,7 +4,7 @@
 #include "../serialize_and_deserialize_binary_tree.cpp"
 #include <cassert>
 #include <optional>
-#include <unistd.h>
+#include <cstdio>
 
 // A gap in a tree.
 #define null nullopt
@@ -52,6 +52,27 @@ void round_trip(const vector<optional<int>>& items) {
     assert(preon_test::level_order(deserialize(text)) == items);
 }
 
+// Not from a header, because an answer can have a variable with a name that's in there.
+extern "C" int fork(), waitpid(int, int*, int);
+
+// The text comes from another program, so nothing else that you keep is there.
+string serialized_elsewhere(const vector<optional<int>>& items) {
+    FILE* file = tmpfile();
+    int child = fork();
+    if (child == 0) {
+        string text = serialize(preon_test::tree(items));
+        fwrite(text.data(), 1, text.size(), file);
+        fflush(file);
+        _Exit(0);
+    }
+    waitpid(child, nullptr, 0);
+    rewind(file);
+    string text;
+    for (int letter; (letter = fgetc(file)) != EOF;) text += char(letter);
+    fclose(file);
+    return text;
+}
+
 }  // namespace preon_test
 
 void test_example() {
@@ -83,16 +104,7 @@ void test_zero_and_minus_one() {
 }
 
 void test_text_is_enough() {
-    // Another program makes the text, so nothing else that you keep is there.
-    int ends[2];
-    assert(pipe(ends) == 0);
-    if (fork() == 0) {
-        string text = serialize(preon_test::tree({1, 2, null, 3}));
-        _exit(write(ends[1], text.data(), text.size()) < 0);
-    }
-    close(ends[1]);
-    string text;
-    for (char letter; read(ends[0], &letter, 1) == 1;) text += letter;
+    string text = preon_test::serialized_elsewhere({1, 2, null, 3});
     assert((preon_test::level_order(deserialize(text)) == vector<optional<int>>{1, 2, null, 3}));
 }
 

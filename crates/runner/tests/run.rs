@@ -502,10 +502,41 @@ fn cpp_tests_are_what_the_compiler_sees() {
         // Whatever comes before the file is there too.
         ("before", "#ifdef assert\nvoid test_a() { assert(false); }\n#endif\n#ifdef main\nvoid test_b() {}\n#endif\n", vec![("test_a", Failed), ("test_b", Passed)]),
         ("line", "#line 100\n#if __cplusplus\nvoid test_a() {}\n#endif\n", vec![("test_a", Passed)]),
+        ("line_of", "void test_a() {}\n#if __cplusplus\n#line 20 \"other.cpp\"\nvoid test_b() { __builtin_abort(); }\n#endif\n", vec![("test_a", Passed), ("test_b", Failed)]),
+        ("line_short", "#if __cplusplus\n# 20 \"other.cpp\"\nvoid test_b() { __builtin_abort(); }\n#endif\n", vec![("test_b", Failed)]),
         ("main", "#define TEST(name) void test_##name()\nint main() { return 1; }\nTEST(a) {}\n", vec![("test_a", Passed)]),
     ] {
         let (results, note) = run(&write(&format!("{name}.cpp"), code));
         assert_eq!((status(&results), note.as_str()), (expect(&expected), ""), "{name}: {results:#?}");
+    }
+    // Text over several lines doesn't move what comes after it.
+    let grid = |number: usize| format!("void test_{number}() {{\n    const char* grid = R\"(\n#..\n\"'.\n# 7 \"no\"\n)\";\n    all({number} == 9);\n}}\n");
+    let grids: String = (1..5).map(grid).collect();
+    let text = format!("#include <cassert>\n#define all(x) assert(x)\nauto start = R\"a(\n)\"\n)a\"; char digits = 1'000 ? '\"' : '\\'';\n{grids}{}void test_empty() {{\n    all(digits);\n}}\n#ifdef FAST\nvoid test_part() {{}}\n#else\nvoid test_part() {{}}\n#endif\n", "// More.\n".repeat(9));
+    let (results, _) = run(&write("grids.cpp", &text));
+    assert_eq!(status(&results), expect(&[("test_1", Failed), ("test_2", Failed), ("test_3", Failed), ("test_4", Failed), ("test_empty", Passed), ("test_part", Passed), ("test_part", Skipped)]), "{results:#?}");
+    for (number, result) in results[..4].iter().enumerate() {
+        assert!(result.code.ends_with(&format!("all({} == 9);", number + 1)), "{}", result.code);
+        assert_eq!(text.lines().nth(line(result) - 1).unwrap().trim(), format!("all({} == 9);", number + 1));
+    }
+    // If none can be called, a main or a macro of yours doesn't get in the way of saying so.
+    for (name, answer, tests) in [
+        ("a.cpp", "int f(int x) { return x; }\nint main() {}\n", "void test_a(int x) {}\n"),
+        ("a.cpp", "int main() {}\n", "#ifdef SLOW\nvoid test_a() {}\n#endif\n"),
+        ("a.c", "int main(void) { return 0; }\n", "#ifdef SLOW\nvoid test_a(void) {}\n#endif\n"),
+        ("a.cpp", "#define int long long\n", "bool test_a(int x) { return x; }\n"),
+    ] {
+        let answer = write(name, answer);
+        let file = answer.with_file_name(format!("test_{name}"));
+        fs::write(&file, format!("#include \"{name}\"\n{tests}")).unwrap();
+        assert_eq!(status(&run(&file).0), expect(&[("test_a", Skipped)]), "{tests}");
+    }
+    // Nor one whose tests can't be called.
+    for (code, expected) in [("int main() { return 0; }\n", ("answer.cpp", Passed)), ("int one() { return 1; }\n", ("test_a", Skipped))] {
+        let answer = write("answer.cpp", code);
+        fs::write(answer.with_file_name("test_answer.cpp"), "#include \"answer.cpp\"\nbool test_a() { return true; }\n").unwrap();
+        let (results, _) = run(&answer);
+        assert_eq!(status(&results), expect(&[expected]), "{code}: {results:#?}");
     }
     // A test file whose tests are all left out doesn't take over from a program.
     for (code, made, expected) in [
@@ -761,6 +792,13 @@ void test_not_const() { Once once; assert(once); assert(once, "text"); Loose a{1
 struct Picky { bool operator==(int& other) { return other == 1; } bool operator<(int& other) const { return other > 0; } bool operator!=(int&& other) { return other != 1; } bool operator>(string&& other) { return other.empty(); } int operator&(int& other) { return other; } };
 void test_picky() { Picky box; int n = 1; assert(box == n); assert(box < n); assert(box != 2); assert(box > string()); assert(box & n); assert(n == 1); }
 void test_picky_differs() { Picky box; int n = 2; assert(box == n); }
+template <class T> struct Shared { T* p; operator bool() const { return p != nullptr; } bool operator==(Shared& other) { return p == other.p; } bool operator!=(const Shared& other) { return p != other.p; } bool operator&(const Shared& other) { return p == other.p; } };
+struct Row : vector<int> { using vector<int>::vector; bool operator<(const Row& other) { return size() < other.size(); } };
+struct Both { operator bool() const { return false; } operator bool() { return true; } };
+void test_own() { int a = 1, b = 2; Shared<int> x{&a}, y{&b}, z{&a}; assert(x != y); assert(x == z); assert(x & z); assert((Row{5} < Row{1, 2})); Both both; assert(both); const Both fixed; assert(!fixed); const Shared<int> c{&a}, d{&b}; assert(c == d); const Loose e{1}; assert(e.x == 1); const string s = "a"; assert(s == "a" && "a" == s); }
+void test_own_differs() { int a = 1, b = 2; Shared<int> x{&a}, y{&b}; assert(x == y); }
+void test_own_order() { assert((Row{1, 2} < Row{5})); }
+void test_own_const() { const Both fixed; assert(fixed); }
 void test_not_const_differs() { Loose a{1}; assert(a == 2); }
 "#));
     assert_eq!(note, "", "{results:#?}");
@@ -768,6 +806,10 @@ void test_not_const_differs() { Loose a{1}; assert(a == 2); }
     assert_eq!(get(&results, "test_message").sides, Some(("0".into(), "3".into())));
     assert_eq!((get(&results, "test_fine").status, get(&results, "test_bits").status), (Status::Passed, Status::Passed));
     assert_eq!(get(&results, "test_not_const").status, Status::Passed);
+    assert_eq!(get(&results, "test_own").status, Status::Passed, "{results:#?}");
+    for name in ["test_own_differs", "test_own_order", "test_own_const"] {
+        assert_eq!(get(&results, name).status, Status::Failed, "{name}");
+    }
     assert_eq!(get(&results, "test_picky").status, Status::Passed);
     assert_eq!(get(&results, "test_picky_differs").sides, Some(("(can't be shown)".into(), "2".into())));
     assert_eq!(get(&results, "test_not_const_differs").sides, Some(("(can't be shown)".into(), "2".into())));
