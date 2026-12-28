@@ -4,7 +4,6 @@
 use editor_core::{Change, Position, Rope};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
     ffi::OsStr,
     io::{self, BufRead, BufReader, Read, Write},
     ops::Range,
@@ -134,22 +133,14 @@ impl Client {
         let group = Arc::new(Mutex::new(Some(child.id() as i32)));
         let (outgoing, messages) = channel();
 
-        // What the server started can outlive it. Then its output would never end.
-        thread::spawn({
-            let group = group.clone();
-            move || {
-                let _ = child.wait();
-                // Also if it was stopped, because what it was just starting can be missed then.
-                end(&group);
-                *group.lock().unwrap() = None;
-            }
-        });
-
         // Keeping the log drained matters: a server blocks once its log pipe fills up.
         let log = Arc::new(Mutex::new(Vec::<String>::new()));
-        let logger = thread::spawn({
-            let log = log.clone();
+        // Closed once both of the server's outputs are.
+        let (reading, closed) = channel::<()>();
+        thread::spawn({
+            let (log, reading) = (log.clone(), reading.clone());
             move || {
+                let _reading = reading;
                 let mut stderr = BufReader::new(stderr);
                 let mut line = Vec::new();
                 // Endless lines are kept in pieces, so they can't fill up the memory.
@@ -227,14 +218,16 @@ impl Client {
             }
         });
 
+        let (on_event, problem) = (Arc::new(on_event), Arc::new(Mutex::new(None)));
         thread::spawn({
-            let (outgoing, group) = (outgoing.clone(), group.clone());
+            let (outgoing, group, on_event, problem) = (outgoing.clone(), group.clone(), on_event.clone(), problem.clone());
             move || {
+                let _reading = reading;
                 let mut stdout = BufReader::new(stdout);
-                let problem = loop {
+                let ended = loop {
                     match read_message(&mut stdout) {
                         Ok(Some(message)) => {
-                            if let Err(error) = receive(message, &settings, &outgoing, &on_event) {
+                            if let Err(error) = receive(message, &settings, &outgoing, &*on_event) {
                                 break Some(error);
                             }
                         }
@@ -242,12 +235,25 @@ impl Client {
                         Err(error) => break Some(error.to_string()),
                     }
                 };
+                *problem.lock().unwrap() = ended;
                 end(&group);
-                let _ = logger.join();
+            }
+        });
+
+        thread::spawn({
+            let (outgoing, group) = (outgoing.clone(), group.clone());
+            move || {
+                let _ = child.wait();
+                // What the server started can outlive it. Also if it was stopped, because what it was
+                // just starting can be missed then.
+                end(&group);
+                *group.lock().unwrap() = None;
+                // For its last words, but not for long, because something else can keep them open.
+                let _ = closed.recv_timeout(Duration::from_secs(1));
                 // Also lets go of what was held back.
                 let _ = outgoing.send(Outgoing::Quit);
-                let mut log = log.lock().unwrap();
-                log.extend(problem);
+                let mut log = log.lock().unwrap().clone();
+                log.extend(problem.lock().unwrap().take());
                 on_event(Event::Exited(log.join("\n")));
             }
         });
@@ -280,6 +286,14 @@ impl Client {
             .collect();
         self.notify("textDocument/didChange", json!({
             "textDocument": { "uri": uri(path), "version": version }, "contentChanges": changes }));
+    }
+    /// The same, with the whole text.
+    pub fn did_replace(&self, path: &Path, version: u64, text: Rope) {
+        let uri = uri(path);
+        let _ = self.outgoing.send(Outgoing::Large(Box::new(move || {
+            json!({ "jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+                "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": text.to_string() }] } })
+        })));
     }
     pub fn did_save(&self, path: &Path) {
         self.notify("textDocument/didSave", json!({ "textDocument": { "uri": uri(path) } }));
@@ -536,20 +550,14 @@ pub fn locations(value: &Value) -> Vec<Location> {
     }
 }
 
-/// Edits by file, for a rename. `None` if it also wants to create, move or delete files, or if
-/// part of it is malformed. With each, the version of the text that they're for, if it says.
-pub fn workspace_edit(value: &Value) -> Option<HashMap<PathBuf, (Option<u64>, Vec<TextEdit>)>> {
-    let mut files: HashMap<PathBuf, (Option<u64>, Vec<TextEdit>)> = HashMap::new();
-    for (uri, edits) in value["changes"].as_object().into_iter().flatten() {
-        files.entry(path(uri)?).or_default().1.extend(text_edits(edits)?);
-    }
-    for change in value["documentChanges"].as_array().into_iter().flatten() {
-        let document = &change["textDocument"];
-        let file = files.entry(path(document["uri"].as_str()?)?).or_default();
-        file.0 = document["version"].as_u64().or(file.0);
-        file.1.extend(text_edits(&change["edits"])?);
-    }
-    Some(files)
+/// Edits by file, for a rename, as the server lists them, so a file can be there more than once.
+/// `None` if it also wants to create, move or delete files, or if part of it is malformed or
+/// missing. With each, the version of the text that they're for, if it says.
+pub fn workspace_edit(value: &Value) -> Option<Vec<(PathBuf, Option<u64>, Vec<TextEdit>)>> {
+    let file = |uri: &str, version: &Value, edits: &Value| Some((path(uri)?, version.as_u64(), text_edits(edits).filter(|_| edits.is_array())?));
+    let changes = value["changes"].as_object().into_iter().flatten().map(|(uri, edits)| file(uri, &Value::Null, edits));
+    let documents = value["documentChanges"].as_array().into_iter().flatten();
+    changes.chain(documents.map(|change| file(change["textDocument"]["uri"].as_str()?, &change["textDocument"]["version"], &change["edits"]))).collect()
 }
 
 #[cfg(test)]
@@ -592,8 +600,9 @@ mod tests {
             assert_eq!(text_edits(&edits).map(|edits| edits.len()), count);
             let items = json!([{ "label": "a", "additionalTextEdits": edits }, { "label": "b" }]);
             assert_eq!(completions(&items).len(), 1 + count.is_some() as usize);
+            // Here, leaving some out isn't the same as none.
             for files in [json!({ "changes": { "file:///x": edits } }), json!({ "documentChanges": [{ "textDocument": { "uri": "file:///x" }, "edits": edits }] })] {
-                assert_eq!(workspace_edit(&files).is_some(), count.is_some());
+                assert_eq!(workspace_edit(&files).is_some(), count == Some(1));
             }
         }
         assert!(completions(&json!([{ "label": "a", "textEdit": bad }, { "label": "a", "textEdit": { "newText": "a" } }])).is_empty());

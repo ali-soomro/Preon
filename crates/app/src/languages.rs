@@ -2,12 +2,14 @@
 
 use crate::{files::{self, Stamp}, goto};
 use editor_lsp::FileChange;
+use regex::Regex;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    sync::LazyLock,
     time::SystemTime,
 };
 
@@ -18,7 +20,7 @@ pub struct Language {
     roots: &'static [&'static str],
     program: &'static str,
     pub args: &'static [&'static str],
-    pub install: &'static str,
+    install: &'static str,
     /// Formats standard input, for servers that can't format. Gets the file's path too.
     pub formatter: Option<(&'static str, &'static [&'static str])>,
 }
@@ -64,13 +66,25 @@ pub fn find(program: &str) -> Option<PathBuf> {
     std::env::split_paths(&search_path()).map(|folder| folder.join(program)).find(|program| program.is_file())
 }
 
+/// Where Pyright also looks for modules, by its settings for this project. They can be in JSON with
+/// comments, or in TOML, which look the same here.
+fn import_folders(root: &Path) -> Vec<PathBuf> {
+    static LIST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bextraPaths["']?\s*[:=]\s*\[([^\]]*)"#).unwrap());
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""([^"]*)"|'([^']*)'"#).unwrap());
+    let settings = ["pyrightconfig.json", "pyproject.toml"].map(|name| std::fs::read_to_string(root.join(name)).unwrap_or_default());
+    let lists = settings.iter().flat_map(|text| LIST.captures_iter(text)).map(|list| list.extract::<1>().1[0]);
+    let names = lists.flat_map(|list| NAME.captures_iter(list)).filter_map(|name| name.get(1).or(name.get(2)));
+    names.filter_map(|name| root.join(name.as_str()).canonicalize().ok()).collect()
+}
+
 pub type Files = HashMap<PathBuf, Stamp>;
 
 /// The files of a language in a folder, and what has changed since `before`. The first time, that's
 /// what's new since the server `started`, because it may have looked before that was there. The
-/// folders in `open` are never skipped.
+/// folders in `open`, and those that the project's settings name, are never skipped.
 pub fn look_at_files(name: &str, root: &Path, open: Vec<PathBuf>, before: Option<Files>, started: SystemTime) -> (Files, Vec<(PathBuf, FileChange)>) {
-    let mut paths: HashSet<PathBuf> = goto::list(root, open, |path| for_path(path).is_some_and(|language| language.name == name)).into_iter().collect();
+    let folders = open.into_iter().chain([root.to_path_buf()]).chain(import_folders(root)).collect();
+    let mut paths: HashSet<PathBuf> = goto::list(folders, |path| for_path(path).is_some_and(|language| language.name == name)).into_iter().collect();
     // What isn't on the list may still be there.
     paths.extend(before.iter().flat_map(|before| before.keys().cloned()));
     let now: Files = paths.into_iter().filter_map(|path| Some((path.clone(), files::stamp(&path)?))).collect();
@@ -101,6 +115,10 @@ impl Language {
 
     pub fn program(&self) -> Option<PathBuf> {
         find(self.program)
+    }
+
+    pub fn missing(&self) -> String {
+        format!("No {} language server found: {}", self.name, self.install)
     }
 
     pub fn settings(&self) -> Value {

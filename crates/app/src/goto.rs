@@ -71,18 +71,18 @@ fn project(file: &Path) -> Option<PathBuf> {
     Some(top.unwrap_or(folder).to_path_buf())
 }
 
-/// The wanted files in a folder and the folders in it. Some folders are skipped, but never those in
-/// `also`, which come first.
-pub(crate) fn list(root: &Path, also: Vec<PathBuf>, wanted: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+/// The wanted files in these folders and the folders in them, in this order. Some folders are
+/// skipped, but never these themselves.
+pub(crate) fn list(folders: Vec<PathBuf>, wanted: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    // Everything you own would take very long, and isn't a folder of code.
-    let deep = root.parent().is_some() && home.as_deref() != Some(root);
     let (mut files, mut looked_at, mut seen) = (vec![], 0, HashSet::new());
-    let mut waiting: Vec<_> = std::iter::once(root.to_path_buf()).chain(also).map(|folder| (folder, 0)).collect();
+    let mut waiting: Vec<_> = folders.into_iter().rev().map(|folder| (folder, 0)).collect();
     while let Some((folder, depth)) = waiting.pop() {
         if !seen.insert(folder.clone()) {
             continue;
         }
+        // Everything you own would take very long, and isn't a folder of code.
+        let deep = folder.parent().is_some() && home.as_ref() != Some(&folder);
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let Ok(kind) = entry.file_type() else { continue };
@@ -169,7 +169,7 @@ impl Workspace {
         self.goto = Some(Goto { input, folders: None, commands, root: root.clone(), files: self.recent.clone(), symbols: None, collecting: None, entered: None, rows: vec![], selected: 0, before, previewing: false });
         self.update_goto();
         let Some(root) = root else { return };
-        let listing = cx.background_spawn(async move { (list(&root, vec![], |_| true), root) });
+        let listing = cx.background_spawn(async move { (list(vec![root.clone()], |_| true), root) });
         cx.spawn(async move |this, cx| {
             let (files, root) = listing.await;
             this.update(cx, |this, cx| {

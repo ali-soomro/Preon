@@ -181,6 +181,17 @@ impl Tab {
         self.problems.clear();
         self.document.set_marks(vec![]);
     }
+    /// For when there's none that could do what you ask for.
+    fn why_no_server(&self) -> String {
+        match self.path.as_deref().and_then(languages::for_path) {
+            // The message always says so.
+            _ if self.stray_returns => String::new(),
+            None => "There's no language server for this file".into(),
+            Some(language) if self.document.len() > MAX_SERVER_BYTES => format!("This file is too big for the {} language server", language.name),
+            Some(language) if language.program().is_none() => language.missing(),
+            Some(language) => format!("The {} language server isn't running", language.name),
+        }
+    }
     /// Why a rename can't be made here, if so.
     fn refuses(&self, edits: &[TextEdit], name: &str, asked: SystemTime) -> Option<&'static str> {
         let document = &self.document;
@@ -275,8 +286,8 @@ pub(crate) enum Page {
 
 type ServerKey = (&'static str, PathBuf);
 
-/// A file, and the changes that a rename makes there. Perhaps also the version they're for.
-type Renamed = (PathBuf, (Option<u64>, Vec<TextEdit>));
+/// A file, and the changes that a rename makes there.
+type Renamed = (PathBuf, Vec<TextEdit>);
 
 struct Server {
     /// Tells apart events from this server and one it replaced.
@@ -323,7 +334,9 @@ pub(crate) struct Popup {
     replaces: Vec<Option<(usize, usize)>>,
     /// Each item's changes elsewhere: as offsets if before the cursor, or distances if after.
     extra: Vec<Vec<(bool, Edit)>>,
-    /// How much text there was after the cursor.
+    /// Where what it's about starts, and how much text there was after the cursor. It only fits
+    /// while all changes are between these.
+    start: usize,
     rest: usize,
     /// Indices into `items` that match what's typed.
     pub(crate) shown: Vec<usize>,
@@ -601,8 +614,10 @@ impl Workspace {
     pub fn is_unprotected(&self) -> bool {
         self.session_problem
     }
-    pub fn message(&self) -> &str {
-        &self.message
+    pub fn message(&self) -> String {
+        // Until it's solved, whatever else there is to say.
+        let stray = (self.front.is_none() && self.tab().stray_returns).then_some(STRAY_RETURNS);
+        [Some(self.message.as_str()).filter(|message| !message.is_empty()), stray].into_iter().flatten().collect::<Vec<_>>().join(" · ")
     }
     pub fn problems(&self) -> Vec<String> {
         self.tab().problems.iter().map(|(_, message)| message.clone()).collect()
@@ -1086,9 +1101,7 @@ impl Workspace {
             }
             Then::Definition(position) => {
                 self.activate(index, cx);
-                if self.tab().stray_returns {
-                    self.message = STRAY_RETURNS.into();
-                } else {
+                if !self.tab().stray_returns {
                     self.put_cursor(index, position, None);
                 }
             }
@@ -1484,8 +1497,9 @@ impl Workspace {
             Complete => {
                 self.list_wanted = Some((self.tab().id, self.typed_word().start));
                 self.ask(Ask::Completion);
-                if self.tab().stray_returns {
-                    self.message = STRAY_RETURNS.into();
+                // Typing asks for a list too, and doesn't say anything then.
+                if self.client(self.active).is_none() {
+                    self.message = self.tab().why_no_server();
                 }
             }
             Hover => self.ask(Ask::Hover),
@@ -1506,10 +1520,8 @@ impl Workspace {
                 let at = document.selections()[0].head;
                 let word = document.slice(name_at(document, at));
                 let start = (document.position(at), document.version());
-                if self.tab().stray_returns {
-                    self.message = STRAY_RETURNS.into();
-                } else if self.client(self.active).is_none() {
-                    self.message = "Renaming needs a language server for this file".into();
+                if self.client(self.active).is_none() {
+                    self.message = self.tab().why_no_server();
                 } else if word.is_empty() {
                     self.message = "Put the cursor on a name first".into();
                 } else {
@@ -1808,7 +1820,7 @@ impl Workspace {
             }
             (server.outdated, server.looking) = (false, true);
             let (key, generation, before) = (key.clone(), server.generation, server.files.take());
-            let started = server.started;
+            let (started, first) = (server.started, before.is_none());
             let folders = self.tabs.iter().filter_map(|tab| tab.path.as_deref()).filter(|path| concerns(&key, path)).filter_map(Path::parent);
             let open = folders.map(Path::to_path_buf).collect();
             let looking = cx.background_spawn({
@@ -1821,6 +1833,8 @@ impl Workspace {
                     let Some(server) = this.servers.get_mut(&key).filter(|server| server.generation == generation) else { return };
                     server.looking = false;
                     server.files = Some(files);
+                    // The first look can take long, and misses what's added meanwhile.
+                    server.outdated |= first;
                     if let Some(client) = &server.client {
                         client.files_changed(&changes);
                         // Pyright doesn't care about new files in folders that it leaves out, such as
@@ -2042,11 +2056,23 @@ impl Workspace {
         if stray && !self.tabs[index].stray_returns {
             self.disconnect(index);
             self.tabs[index].stray_returns = true;
-            self.message = STRAY_RETURNS.into();
         } else if !stray && self.tabs[index].stray_returns {
             self.connect(index);
         } else if let Some((client, path)) = self.client(index) {
-            client.did_change(path, self.sent, &changes);
+            // Pyright doesn't count half of a line ending as a place in the text, so its copy could
+            // become another one. It reads all of it again anyway.
+            if is_python(path) {
+                client.did_replace(path, self.sent, self.tabs[index].document.snapshot());
+            } else {
+                client.did_change(path, self.sent, &changes);
+            }
+        }
+        // After a change anywhere else, such as typing over a selection, the list no longer knows what
+        // to replace.
+        let length = self.tabs[index].document.len();
+        let fits = |popup: &Popup| changes.iter().all(|change| change.bytes.start >= popup.start && length - change.bytes.new_end == popup.rest);
+        if self.popup.as_ref().is_some_and(|popup| !fits(popup)) {
+            self.end_completion();
         }
         if let Some(colours) = &mut self.tabs[index].colours {
             if let Some(tree) = &mut colours.tree {
@@ -2125,12 +2151,11 @@ impl Workspace {
         let Some(path) = self.tabs[index].path.clone() else { return };
         let Some(language) = languages::for_path(&path) else { return };
         if self.tabs[index].document.len() > MAX_SERVER_BYTES {
-            self.message = format!("This file is too big for the {} language server", language.name);
+            self.message = self.tabs[index].why_no_server();
             return;
         }
         self.tabs[index].stray_returns = is_python(&path) && has_stray_returns(&self.tabs[index].document);
         if self.tabs[index].stray_returns {
-            self.message = STRAY_RETURNS.into();
             return;
         }
         let key = (language.name, language.root(&path));
@@ -2164,7 +2189,7 @@ impl Workspace {
         self.generation += 1;
         let generation = self.generation;
         let Some(program) = language.program() else {
-            self.message = format!("No {} language server found: {}", language.name, language.install);
+            self.message = language.missing();
             return;
         };
         let args: Vec<String> = language.args.iter().map(|arg| arg.to_string()).collect();
@@ -2216,7 +2241,7 @@ impl Workspace {
         let at = self.cursor_of_main();
         let Some((client, path)) = self.client(self.active) else {
             if !matches!(ask, Ask::Completion) {
-                self.message = if self.tab().stray_returns { STRAY_RETURNS } else { "There's no language server for this file" }.into();
+                self.message = self.tab().why_no_server();
             }
             return;
         };
@@ -2290,8 +2315,10 @@ impl Workspace {
         match ask {
             Ask::Completion => {
                 let mut items = lsp::completions(&value);
-                // Ranges that run backwards can't be meant.
+                // Ranges that run backwards can't be meant, nor changes elsewhere around the cursor.
+                let at = self.cursor_of_main();
                 items.retain(|item| item.range.iter().chain(item.extra.iter().map(|edit| &edit.range)).all(|range| range.start <= range.end));
+                items.retain(|item| item.extra.iter().all(|edit| edit.range.start >= at || edit.range.end <= at));
                 let document = &self.tab().document;
                 let cursor = document.selections()[0].head;
                 let replaces = items.iter().map(|item| {
@@ -2308,13 +2335,16 @@ impl Workspace {
                     });
                     edits.collect()
                 });
-                let (replaces, extra, rest) = (replaces.collect(), extra.collect(), document.len() - cursor);
+                let (replaces, extra): (Vec<Option<_>>, Vec<Vec<_>>) = (replaces.collect(), extra.collect());
+                let earlier = extra.iter().flatten().filter(|(after, _)| !after).map(|(_, edit)| edit.range.end);
+                let start = replaces.iter().flatten().map(|(start, _)| *start).chain(earlier).fold(self.typed_word().start, usize::max);
+                let rest = document.len() - cursor;
                 let asked = self.list_wanted == Some((self.tab().id, self.typed_word().start));
                 // This may only bring the list up to date, so what you've picked stays.
                 let picked = self.popup.as_ref().filter(|popup| popup.moved).map(|popup| popup.item(popup.selected).clone());
                 let picked = picked.and_then(|picked| items.iter().position(|item| item.is_like(&picked)));
                 let (shown, moved) = (picked.into_iter().collect(), picked.is_some());
-                self.popup = Some(Popup { items, replaces, extra, rest, shown, fits: vec![], selected: 0, begun: false, moved, asked });
+                self.popup = Some(Popup { items, replaces, extra, start, rest, shown, fits: vec![], selected: 0, begun: false, moved, asked });
                 self.filter_popup();
             }
             Ask::Hover => {
@@ -2342,25 +2372,23 @@ impl Workspace {
                 };
                 // Pyright also lists a file under the name of a link to it, with the same edits.
                 let mut merged: Vec<Renamed> = vec![];
-                for (path, (version, edits)) in files {
+                for (path, version, edits) in files {
                     let path = std::fs::canonicalize(&path).unwrap_or(path);
-                    let Some((_, there)) = merged.iter_mut().find(|(other, _)| *other == path) else {
-                        merged.push((path, (version, edits)));
-                        continue;
-                    };
-                    there.0 = there.0.or(version);
-                    let more: Vec<TextEdit> = edits.into_iter().filter(|edit| !there.1.contains(edit)).collect();
-                    there.1.extend(more);
+                    // A version is of text that was open here, also if it's closed by now.
+                    let current = |version| self.tabs.iter().any(|tab| tab.path.as_ref() == Some(&path) && tab.sent == version);
+                    if !version.is_none_or(current) {
+                        self.message = format!("{} changed meanwhile, so nothing was renamed", path.file_name().unwrap_or_default().display());
+                        return;
+                    }
+                    match merged.iter_mut().find(|(other, _)| *other == path) {
+                        None => merged.push((path, edits)),
+                        Some((_, there)) => {
+                            let more: Vec<TextEdit> = edits.into_iter().filter(|edit| !there.contains(edit)).collect();
+                            there.extend(more);
+                        }
+                    }
                 }
                 let files = merged;
-                let other = |(path, (version, _)): &Renamed| {
-                    let tab = self.tabs.iter().find(|tab| tab.path.as_ref() == Some(path))?;
-                    version.is_some_and(|version| version != tab.sent).then(|| tab.name())
-                };
-                if let Some(name) = files.iter().find_map(other) {
-                    self.message = format!("{name} changed meanwhile, so nothing was renamed");
-                    return;
-                }
                 let is_closed = |path: &PathBuf| self.tabs.iter().all(|tab| tab.path.as_ref() != Some(path));
                 let closed: Vec<PathBuf> = files.iter().map(|(path, _)| path.clone()).filter(is_closed).collect();
                 if closed.is_empty() {
@@ -2406,7 +2434,7 @@ impl Workspace {
                 new.push(self.new_tab(Some(path), document, disk));
             }
         }
-        for (path, (_, edits)) in &files {
+        for (path, edits) in &files {
             let Some(tab) = self.tabs.iter().chain(&new).find(|tab| tab.path.as_ref() == Some(path)) else { continue };
             if let Some(why) = tab.refuses(edits, name, asked) {
                 self.message = format!("{} {why}, so nothing was renamed", tab.name());
@@ -2421,7 +2449,7 @@ impl Workspace {
             1 => "Renamed in 1 file. Remember to save it.".into(),
             count => format!("Renamed in {count} files. Remember to save them all."),
         };
-        for (path, (_, edits)) in files {
+        for (path, edits) in files {
             if let Some(index) = self.tabs.iter().position(|tab| tab.path.as_ref() == Some(&path)) {
                 self.apply(index, edits);
             }
@@ -2447,7 +2475,7 @@ impl Workspace {
         self.formatting.push(this_one.clone());
         let running = cx.background_spawn(async move {
             let text = text.to_string();
-            let formatted = pipe(&program, args, &path, &text, Duration::from_secs(10))?;
+            let formatted = pipe(&program, args, &path, text.clone(), Duration::from_secs(10))?;
             Ok::<_, String>(smallest_edit(&text, &formatted))
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -2461,7 +2489,7 @@ impl Workspace {
                         this.end_completion();
                         this.changed(index);
                     }
-                    (Err(error), _) => this.message = format!("Couldn't format: {error}"),
+                    (Err(error), Some(index)) if current(&this.tabs[index]) => this.message = format!("Couldn't format: {error}"),
                     _ => {}
                 }
                 cx.notify();
@@ -2502,13 +2530,8 @@ impl Workspace {
         let Some(mut popup) = self.popup.take() else { return };
         popup.begun |= !typed.is_empty();
         let offers = !typed.is_empty() || (!popup.begun && (popup.asked || after_member_sign));
-        // After deleting everything that was typed, there's nothing to complete. And after
-        // deleting more than that, the list no longer knows what to replace.
-        let starts = popup.replaces.iter().flatten().map(|(start, _)| *start);
-        let changes = popup.extra.iter().flatten().filter(|(after, _)| !after).map(|(_, edit)| edit.range.end);
-        // Nor does it after a change behind the cursor, such as typing over a selection.
-        let moved = popup.rest != self.tab().document.len() - word.end;
-        if !offers || moved || starts.chain(changes).any(|at| at > word.end) {
+        // After deleting everything that was typed, there's nothing to complete.
+        if !offers {
             self.end_completion();
             return;
         }
@@ -2699,8 +2722,8 @@ impl Workspace {
 }
 
 /// Runs a formatter: text in, formatted text out. It's stopped if it takes longer than `limit`.
-fn pipe(program: &Path, args: &[&str], path: &Path, text: &str, limit: Duration) -> Result<String, String> {
-    use std::{os::unix::process::CommandExt, process::{Command, Stdio}, sync::mpsc::{RecvTimeoutError, channel}};
+fn pipe(program: &Path, args: &[&str], path: &Path, text: String, limit: Duration) -> Result<String, String> {
+    use std::{os::unix::process::CommandExt, process::{Command, Stdio}, sync::mpsc::channel};
     let mut child = Command::new(program)
         .args(args)
         .arg(path)
@@ -2714,24 +2737,15 @@ fn pipe(program: &Path, args: &[&str], path: &Path, text: &str, limit: Duration)
         .map_err(|error| error.to_string())?;
     let mut stdin = child.stdin.take().unwrap();
     let group = child.id() as i32;
-    let (done, finished) = channel::<()>();
-    // Write while reading, or both sides can end up waiting for each other.
-    let (output, late) = std::thread::scope(|scope| {
-        scope.spawn(move || std::io::Write::write_all(&mut stdin, text.as_bytes()));
-        let late = scope.spawn(move || {
-            let late = finished.recv_timeout(limit) == Err(RecvTimeoutError::Timeout);
-            if late {
-                lsp::kill_group(group);
-            }
-            late
-        });
-        let output = child.wait_with_output();
-        drop(done);
-        (output, late.join().unwrap())
-    });
-    if late {
+    let (done, finished) = channel();
+    // Write while reading, or both sides can end up waiting for each other. And another program can
+    // keep the output open, so nothing waits for these.
+    std::thread::spawn(move || std::io::Write::write_all(&mut stdin, text.as_bytes()));
+    std::thread::spawn(move || done.send(child.wait_with_output()));
+    let Ok(output) = finished.recv_timeout(limit) else {
+        lsp::kill_group(group);
         return Err(format!("{} didn't answer", program.file_name().unwrap_or_default().display()));
-    }
+    };
     let output = output.map_err(|error| error.to_string())?;
     if !output.status.success() {
         let log = String::from_utf8_lossy(&output.stderr);
@@ -3350,6 +3364,34 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// Its folder can have been listed before it was there.
+    #[gpui::test]
+    fn a_file_added_during_the_first_look_is_noticed(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("editor-during-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        let (workspace, cx) = with(cx, "");
+        let key: ServerKey = ("Python", folder.clone());
+        let client = Client::start("/bin/cat", &[], std::ffi::OsStr::new(""), &folder, json!({}), |_| {}).unwrap();
+        // Without its client, it isn't looked at again before the file is there.
+        let client = workspace.update(cx, |w, cx| {
+            w.servers.insert(key.clone(), Server::new(9, Some(client)));
+            w.update_files(cx);
+            w.servers.get_mut(&key).unwrap().client.take()
+        });
+        let known = |cx: &mut VisualTestContext| workspace.read_with(cx, |w, _| w.servers[&key].files.as_ref().map(|files| files.len()));
+        while known(cx).is_none() { assert!(cx.executor().tick()); }
+        assert_eq!(known(cx), Some(0));
+        std::fs::write(folder.join("helper.py"), "").unwrap();
+        workspace.update(cx, |w, cx| {
+            w.servers.get_mut(&key).unwrap().client = client;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(known(cx), Some(1));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     #[gpui::test]
     fn a_rename_waits_for_a_file_that_gets_another_name(cx: &mut TestAppContext) {
         let folder = std::env::temp_dir().join(format!("editor-moving-{}", std::process::id()));
@@ -3405,6 +3447,18 @@ mod tests {
             cx.run_until_parked();
             workspace.read_with(cx, |w, _| assert_eq!(w.text(), if again { "x = \"\"\n" } else { "x = \"\"" }, "{}", w.message()));
         }
+        // Nor does it matter any more that it couldn't format the old one.
+        for moved in [false, true] {
+            workspace.update_in(cx, |w, window, cx| {
+                w.tab_mut().document = Document::new("x = (");
+                w.tab_mut().path = Some(single.clone());
+                w.message.clear();
+                w.format(window, cx);
+                if moved { w.tab_mut().path = Some(double.clone()); }
+            });
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| assert_eq!(w.message().starts_with("Couldn't format"), !moved, "{}", w.message()));
+        }
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -3412,10 +3466,13 @@ mod tests {
     fn a_formatter_that_hangs_is_stopped() {
         let start = std::time::Instant::now();
         // What it starts itself would keep its output open.
-        let result = pipe(Path::new("/bin/sh"), &["-c", "sleep 60; true"], Path::new("/tmp/a.py"), "x", Duration::from_millis(200));
+        let result = pipe(Path::new("/bin/sh"), &["-c", "sleep 60; true"], Path::new("/tmp/a.py"), "x".into(), Duration::from_millis(200));
         assert_eq!(result, Err("sh didn't answer".into()));
+        // Nor does it matter if something that isn't stopped with it does that.
+        let script = "import subprocess; subprocess.Popen(['sleep', '55'], start_new_session=True)";
+        assert_eq!(pipe(Path::new("/usr/bin/python3"), &["-c", script], Path::new("/tmp/a.py"), "x".into(), Duration::from_secs(5)), Err("python3 didn't answer".into()));
         assert!(start.elapsed() < Duration::from_secs(50));
-        assert_eq!(pipe(Path::new("/bin/sh"), &["-c", "cat"], Path::new("/tmp/a.py"), "x", Duration::from_secs(60)), Ok("x".into()));
+        assert_eq!(pipe(Path::new("/bin/sh"), &["-c", "cat"], Path::new("/tmp/a.py"), "x".into(), Duration::from_secs(60)), Ok("x".into()));
     }
 
     #[gpui::test]
@@ -3477,7 +3534,7 @@ mod tests {
                 w.tab_mut().path = Some(files[0].with_extension(if name == "cafe\u{301}" { "PY" } else { "py" }));
                 (w.tab_mut().disk, w.tab_mut().read) = (None, None);
                 let edits = lsp::text_edits(&json!([part(0, second - 3), part(second, end)])).unwrap();
-                w.rename_in(vec![(w.tab().path.clone().unwrap(), (None, edits))], vec![], name, SystemTime::now());
+                w.rename_in(vec![(w.tab().path.clone().unwrap(), edits)], vec![], name, SystemTime::now());
                 assert_eq!(w.text(), after.unwrap_or(text), "{name:?}");
                 assert_eq!(name_at(&Document::new(text), text.chars().next().unwrap().len_utf8()), 0..second - 3);
             });
@@ -3774,6 +3831,26 @@ mod tests {
                 w.accept_completion();
                 assert_eq!(w.text(), format!("pri{after}"));
             }
+            // In both directions, by a character of several bytes, and after deleting what was selected.
+            for (anchor, head) in [(9, 13), (13, 9)] {
+                for (text, delete) in [("ν", false), ("ç", false), ("v", false), ("ν", true)] {
+                    w.tab_mut().document = Document::new("return   +val;");
+                    w.tab_mut().document.set_selections(vec![Selection { anchor, head }]);
+                    w.answered(Ask::Completion, list([10, 13], "value"), window, cx);
+                    assert_eq!(w.popup.is_some(), head == 13);
+                    if delete { w.run(&Run(Command::DeleteLeft), window, cx); }
+                    w.typed(text);
+                    assert!(w.popup.is_none());
+                    assert_eq!(w.text(), format!("return   {text};"));
+                }
+            }
+            // It still fits if only the word itself was selected.
+            w.tab_mut().document = Document::new("+val;");
+            w.tab_mut().document.set_selections(vec![Selection { anchor: 1, head: 4 }]);
+            w.answered(Ask::Completion, list([1, 4], "value"), window, cx);
+            w.typed("v");
+            w.accept_completion();
+            assert_eq!(w.text(), "+value;");
         });
     }
 

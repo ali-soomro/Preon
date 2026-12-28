@@ -165,6 +165,25 @@ fn a_rename_for_another_file_or_text_changes_nothing(cx: &mut TestAppContext) {
         run(&w, cx, Command::Cancel);
     }
 
+    // Or it's for text that you've thrown away, and what's on disk only looks the same there.
+    fs::write(folder.join("c.cpp"), "int foo;\n").unwrap();
+    open(&w, cx, &folder.join("c.cpp"));
+    told(&folder, "textDocument/didOpen c.cpp", 1);
+    cx.simulate_keystrokes("cmd-w");
+    for version in [json!("LAST c.cpp"), json!(null)] {
+        let mut both = edit(json!("LAST a.cpp"));
+        let there = json!({ "textDocument": { "uri": "ROOT/c.cpp", "version": version }, "edits": [{ "range": range(0, 4, 7), "newText": "bar" }] });
+        both["documentChanges"].as_array_mut().unwrap().push(there);
+        set_plan(&folder, &json!({ "answers": { "textDocument/rename": both } }));
+        rename(cx);
+        let same = version.is_string();
+        assert_eq!(text(&w, cx), if same { "\nint foo;\n" } else { "\nint bar;\n" });
+        assert_eq!(message(&w, cx).contains("c.cpp changed meanwhile"), same, "{}", message(&w, cx));
+        assert_eq!(w.read_with(cx, |w, _| w.tab_names().len()), if same { 2 } else { 3 });
+    }
+    cx.simulate_keystrokes("cmd-z ctrl-tab cmd-z cmd-w");
+    assert_eq!(w.read_with(cx, |w, _| (w.tab_names(), w.text())), (vec!["b.cpp".into(), "a.cpp".into()], "\nint foo;\n".into()));
+
     // And one that comes after you've saved the file under another name.
     set_plan(&folder, &plan(json!(null), &["textDocument/rename"]));
     cx.simulate_keystrokes("f2");
@@ -295,6 +314,10 @@ fn python_files_with_stray_carriage_returns_have_no_server(cx: &mut TestAppConte
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("d\re".into()));
     cx.simulate_keystrokes("cmd-v");
     assert!(message(&w, cx).contains("carriage returns"), "{}", message(&w, cx));
+    // Saving it doesn't hide that.
+    cx.simulate_keystrokes("cmd-s");
+    wait("the save", &w, cx, |w| !w.is_modified());
+    assert!(message(&w, cx).starts_with("Saved b.py") && message(&w, cx).contains("carriage returns"), "{}", message(&w, cx));
     cx.simulate_input("x");
     cx.simulate_keystrokes("cmd-z cmd-z");
     let log = told(&folder, "textDocument/didOpen b.py", 2);
@@ -309,6 +332,7 @@ fn python_files_with_stray_carriage_returns_have_no_server(cx: &mut TestAppConte
     cx.run_until_parked();
     run(&w, cx, Command::ReplaceAll);
     wait("the message", &w, cx, |w| w.text() == "ya = 1\rc = 1\r");
+    assert!(message(&w, cx).starts_with("Replaced 2") && message(&w, cx).contains("carriage returns"), "{}", message(&w, cx));
     cx.simulate_keystrokes("escape f12");
     assert!(message(&w, cx).contains("carriage returns"), "{}", message(&w, cx));
     // And one in new text, that's only Python once it has a name.
@@ -324,13 +348,30 @@ fn python_files_with_stray_carriage_returns_have_no_server(cx: &mut TestAppConte
     assert!(message(&w, cx).contains("carriage returns"), "{}", message(&w, cx));
 }
 
+/// What you ask for yourself says why nothing comes. Typing doesn't.
+#[gpui::test]
+fn completing_says_why_theres_nothing(cx: &mut TestAppContext) {
+    let (_turn, folder) = project("why", json!({ "die": ["initialize"] }), &[("a.py", "a = 1\n"), ("a.txt", "a\n")]);
+    let (w, cx) = start(cx, &[folder.join("a.py")]);
+    wait("the end of the server", &w, cx, |w| w.message().contains("stopped: it broke"));
+    for (file, why) in [("a.py", "The Python language server isn't running"), ("a.txt", "There's no language server for this file")] {
+        open(&w, cx, &folder.join(file));
+        for keys in ["ctrl-space", "f12", "f2"] {
+            cx.simulate_keystrokes(keys);
+            assert_eq!(message(&w, cx), why, "{keys}");
+        }
+        cx.simulate_input("x");
+        assert_eq!(message(&w, cx), "");
+    }
+}
+
 /// Half a rename would break the import.
 #[gpui::test]
 fn a_rename_that_cant_be_made_everywhere_changes_nothing(cx: &mut TestAppContext) {
     let edit = |line: usize, from: usize| json!({ "range": range(line, from, from + 5), "newText": "other" });
     let changes = json!({ "ROOT/defs.py": [edit(0, 0)], "ROOT/main.py": [edit(0, 17), edit(1, 0)] });
     let files = [("defs.py", "value = 1\n"), ("main.py", "from defs import value\nvalue\n# end\r")];
-    let (_turn, folder) = project("half", json!({ "answers": { "textDocument/rename": { "changes": changes } } }), &files);
+    let (_turn, folder) = project("half", json!({}), &files);
     let (w, cx) = start(cx, &[folder.join("defs.py")]);
     let rename = |cx: &mut VisualTestContext| {
         cx.simulate_keystrokes("f2");
@@ -338,6 +379,16 @@ fn a_rename_that_cant_be_made_everywhere_changes_nothing(cx: &mut TestAppContext
         cx.simulate_keystrokes("enter");
         wait("an answer", &w, cx, |w| !w.message().is_empty());
     };
+    // Nor if the server leaves out what to change in one of them.
+    for key in ["changes", "documentChanges"] {
+        let half = if key == "changes" { json!({ "ROOT/defs.py": [edit(0, 0)], "ROOT/main.py": null }) } else {
+            json!([{ "textDocument": { "uri": "ROOT/defs.py" }, "edits": [edit(0, 0)] }, { "textDocument": { "uri": "ROOT/main.py" }, "edits": null }])
+        };
+        set_plan(&folder, &json!({ "answers": { "textDocument/rename": { key: half } } }));
+        rename(cx);
+        assert_eq!((text(&w, cx).as_str(), message(&w, cx).as_str()), ("value = 1\n", "That can't be renamed"));
+    }
+    set_plan(&folder, &json!({ "answers": { "textDocument/rename": { "changes": changes } } }));
     rename(cx);
     assert!(message(&w, cx).starts_with("main.py has stray carriage returns"), "{}", message(&w, cx));
     assert_eq!((text(&w, cx).as_str(), w.read_with(cx, |w, _| w.tab_names())), ("value = 1\n", vec!["defs.py".to_string()]));

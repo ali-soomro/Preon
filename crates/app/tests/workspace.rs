@@ -320,6 +320,37 @@ fn formatting_keeps_windows_line_endings(cx: &mut TestAppContext) {
     assert_eq!(text(&w, cx).matches("//\r\n").count(), 1, "{:?}", text(&w, cx));
 }
 
+/// Pyright doesn't count half of a Windows line ending as a place in the text.
+#[gpui::test]
+fn python_keeps_up_when_line_endings_change(cx: &mut TestAppContext) {
+    let path = folder("endings").join("a.py");
+    fs::write(&path, "first = 1\r\nsecond = 2\r\nprint(second)\r\n").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    let run = |cx: &mut VisualTestContext, command: Command| {
+        w.update_in(cx, |w, window, cx| w.run(&Run(command), window, cx));
+        cx.run_until_parked();
+    };
+    for command in [Command::ReplaceAll, Command::ToggleRegex] { run(cx, command); }
+    for pattern in ["\\r", "\\r|\\n"] {
+        // In the box again, with the old pattern selected.
+        run(cx, Command::FindReplace);
+        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_input(pattern);
+        cx.run_until_parked();
+        run(cx, Command::ReplaceAll);
+        wait("the replacement", &w, cx, |w| !w.text().contains('\r'));
+        cx.simulate_keystrokes("escape");
+        for undone in [false, true] {
+            if undone { run(cx, Command::Undo); } else if pattern != "\\r" { continue; }
+            cx.simulate_keystrokes("escape escape cmd-up down down right right right right right right right");
+            assert_eq!(w.read_with(cx, |w, _| w.cursor().line), 2);
+            cx.simulate_keystrokes("f12");
+            wait("the definition", &w, cx, |w| w.cursor().line != 2 || !w.message().is_empty());
+            assert_eq!(w.read_with(cx, |w, _| (w.cursor().line, w.cursor().utf16)), (1, 0), "{pattern} {undone}");
+        }
+    }
+}
+
 /// Servers don't look at the disk themselves.
 fn come_back(cx: &mut VisualTestContext) {
     cx.deactivate_window();
@@ -391,6 +422,16 @@ fn python_finds_files_in_folders_that_are_skipped(cx: &mut TestAppContext) {
         come_back(cx);
         wait("the second one", &w, cx, |w| w.problems().is_empty());
     }
+    // And one where nothing is open, but that the project's settings name.
+    let project = folder("skipped-named");
+    fs::write(project.join("pyrightconfig.json"), "{\n  // Made by a script.\n  \"extraPaths\": [\"no\", \".generated\"],\n}\n").unwrap();
+    fs::write(project.join("main.py"), "import helper\nprint(helper.one)\n").unwrap();
+    w.update_in(cx, |w, window, cx| w.open(project.join("main.py"), window, cx));
+    wait("the error", &w, cx, |w| has(w, "\"helper\""));
+    fs::create_dir_all(project.join(".generated")).unwrap();
+    fs::write(project.join(".generated/helper.py"), "one = 1\n").unwrap();
+    come_back(cx);
+    wait("the module to be found", &w, cx, |w| w.problems().is_empty());
 }
 
 #[gpui::test]

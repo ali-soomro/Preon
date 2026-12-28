@@ -85,7 +85,7 @@ fn completion_hover_definition_rename_and_format() {
     assert_eq!(found[0].range.start, s.at("area(Point"));
 
     let files = workspace_edit(&s.response(s.client.rename(&s.path, s.at("area(q)"), "size"))).unwrap();
-    s.apply(&files[&s.path].1);
+    s.apply(&files.iter().find(|(path, ..)| *path == s.path).unwrap().2);
     assert!(s.text().contains("int size(Point p)") && s.text().contains("return size(q)"), "{}", s.text());
 
     let edits = text_edits(&s.response(s.client.formatting(&s.path, 4, true))).unwrap();
@@ -112,6 +112,18 @@ fn a_server_that_leaves_something_running_is_reported_too() {
     // And what it left is gone.
     let running = std::process::Command::new("/bin/ps").args(["-o", "stat=", "-p", log.trim()]).output().unwrap().stdout;
     assert!(running.is_empty() || running.starts_with(b"Z"), "{log}: {}", String::from_utf8_lossy(&running));
+}
+
+/// Such as a helper in a session of its own, which can't be stopped with the server.
+#[test]
+fn a_server_whose_output_stays_open_is_reported_too() {
+    let (send, events) = channel();
+    let script = "import subprocess, sys; print(subprocess.Popen(['sleep', '60'], start_new_session=True).pid, file=sys.stderr); sys.exit('it broke')";
+    let _client = Client::start("python3", &["-c".into(), script.into()], &path_var(), &std::env::temp_dir(), json!({}), move |e| { let _ = send.send(e); }).unwrap();
+    let Event::Exited(log) = events.recv_timeout(WAIT).expect("the end") else { panic!() };
+    let (helper, reason) = log.split_once('\n').unwrap();
+    assert_eq!(reason, "it broke");
+    std::process::Command::new("/bin/kill").arg(helper).status().unwrap();
 }
 
 #[test]

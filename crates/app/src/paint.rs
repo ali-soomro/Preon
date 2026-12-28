@@ -639,8 +639,9 @@ impl Workspace {
 
     fn render_status(&self) -> gpui::Div {
         let position = self.cursor();
+        let message = self.message();
         let (problem, tint) = match self.problem_here() {
-            _ if !self.message.is_empty() => (self.message.clone(), look().theme.text),
+            _ if !message.is_empty() => (message, look().theme.text),
             Some((severity, message)) => (message.lines().next().unwrap_or("").to_string(), color(*severity)),
             None => (String::new(), look().theme.text),
         };
