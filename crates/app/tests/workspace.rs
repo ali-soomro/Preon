@@ -1344,6 +1344,7 @@ fn problems_that_arent_files_are_left_alone(cx: &mut TestAppContext) {
 /// In earlier versions, the tests were in the same file as the answer.
 #[gpui::test]
 fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
     let _turn = PROGRESS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (w, cx) = start(cx, &[]);
     let practice = editor::problems::practice_folder();
@@ -1465,6 +1466,42 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     assert_eq!(text(&w, cx), mine);
     cx.simulate_keystrokes("shift-cmd-z cmd-w");
     cx.run_until_parked();
+    // If another program has put older tests back, those are what's updated and run.
+    let older = include_str!("test_invert_binary_tree_1.py");
+    w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+    cx.run_until_parked();
+    fs::write(&tests, older).unwrap();
+    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    wait("the tests", &w, cx, |w| !w.tests_running());
+    assert_eq!((text(&w, cx).trim_end(), fs::read_to_string(&tests).unwrap().trim_end(), ran(&w, "test_every_call_starts_fresh", cx)), (now_tests.trim_end(), now_tests.trim_end(), 1));
+    // Something that isn't a file is never waited for.
+    fs::remove_file(&tests).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&tests).status().unwrap().success());
+    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    cx.run_until_parked();
+    assert!(w.read_with(cx, |w, _| !w.tests_running() && w.message().contains("isn't a file")), "{}", w.read_with(cx, |w, _| w.message().to_string()));
+    fs::remove_file(&tests).unwrap();
+    fs::write(&tests, &now_tests).unwrap();
+    cx.simulate_keystrokes("cmd-w");
+    cx.run_until_parked();
+    // An answer that can't be written still opens, with the changes in its tab.
+    fs::write(&file, &mine).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+    w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-l");
+    cx.simulate_input("invert");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let writable = fs::OpenOptions::new().write(true).open(&file).is_ok();
+    assert!(writable || (text(&w, cx) == now && fs::read_to_string(&file).unwrap() == mine), "{}", text(&w, cx));
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    cx.simulate_keystrokes("cmd-l cmd-w cmd-w");
+    cx.run_until_parked();
+    if cx.has_pending_prompt() {
+        cx.simulate_prompt_answer("Don't Save");
+        cx.run_until_parked();
+    }
     // While it's closed, when it's opened from the list.
     fs::write(&file, &mine).unwrap();
     cx.simulate_keystrokes("cmd-l");

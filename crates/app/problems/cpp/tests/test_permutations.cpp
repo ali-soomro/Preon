@@ -155,6 +155,7 @@ void test_every_call_starts_fresh() {
                                test_random_9, test_random_10, test_random_11, test_random_12,
                                test_random_13, test_random_14, test_random_15, test_random_16,
                                test_random_17, test_random_18, test_random_19, test_random_20};
-    for (int i = 0; i < std::size(preon_tests); i++) preon_tests[i]();
-    for (int i = std::size(preon_tests); i--;) preon_tests[i]();
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

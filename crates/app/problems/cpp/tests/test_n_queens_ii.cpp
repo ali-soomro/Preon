@@ -53,6 +53,7 @@ void test_every_call_starts_fresh() {
     void (*preon_tests[])() = {test_example, test_one, test_no_way, test_five, test_six,
                                test_normal_board, test_two, test_seven, test_nine,
                                test_one_after_the_other};
-    for (int i = 0; i < std::size(preon_tests); i++) preon_tests[i]();
-    for (int i = std::size(preon_tests); i--;) preon_tests[i]();
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

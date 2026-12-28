@@ -236,7 +236,7 @@ void test_random_12() {
     assert(trie.starts_with("abaa") == false);
 }
 
-void test_two_at_once() {
+void test_two_of_them_share_nothing() {
     Trie trie;
     trie.insert("a");
     assert(trie.starts_with("a") == true);

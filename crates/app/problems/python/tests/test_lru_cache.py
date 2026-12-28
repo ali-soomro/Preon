@@ -284,7 +284,7 @@ def test_random_12():
     cache.put(5, 34)
 
 
-def test_two_at_once():
+def test_two_of_them_share_nothing():
     cache = LRUCache(3)
     cache.put(3, 39)
     cache.put(5, 97)

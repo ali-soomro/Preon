@@ -335,7 +335,7 @@ impl Version {
             self.tests.to_string()
         } else if let Some(end) = known_part(&plain, &self.earlier_tests, self.tests).filter(|_| !plain.starts_with(latest)) {
             let own = &text[place_in(text, end)..];
-            static OLD_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\btest\s*::|\bnamespace\s+(?:\w+\s*=\s*)?(?:::\s*)?test\b").unwrap());
+            static OLD_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[^:\w])(?:::\s*)?test\s*::|\bnamespace\s+(?:\w+\s*=\s*)?(?:::\s*)?test\b").unwrap());
             let old_name = plain[..end].contains("namespace test {") && OLD_NAME.is_match(&without_text(own));
             let start = if old_name { format!("{latest}\n\n{OLD_SPACE}") } else { latest.to_string() };
             with_ends_of(text, &start) + own
@@ -409,11 +409,11 @@ fn test_names(text: &str) -> impl Iterator<Item = &str> {
     tests.filter_map(|line| line.split_once('(')).map(|(name, _)| name).filter(|name| name.starts_with("test_"))
 }
 
-/// How much of the text is exactly what the editor once wrote. Your own tests can follow after
-/// an empty line.
+/// How much of the text is exactly what the editor once wrote. Your own tests can follow after it,
+/// on a line of their own.
 fn known_part(text: &str, earlier: &[String], latest: &str) -> Option<usize> {
     let whole = text.trim_end().len();
-    let ends = text.match_indices("\n\n").map(|(end, _)| end).filter(|end| *end < whole).chain([whole]);
+    let ends = text.match_indices('\n').map(|(end, _)| end).filter(|end| *end < whole).chain([whole]);
     // Each part continues the one before it, so the text is only read once.
     let (mut number, mut read) = (START, 0);
     let parts = ends.map(|end| {
@@ -559,14 +559,16 @@ impl Workspace {
         let tab = |this: &Self, path: &Path| this.tabs.iter().position(|tab| tab.path.as_deref().is_some_and(|open| is_same(open, path)));
         let (main, tests) = (tab(self, &path), tab(self, &tests_path));
         let (found, found_tests) = (files::stamp(&path), files::stamp(&tests_path));
-        // Another program can have written in it since. Then that's what counts.
-        if let Some((index, stamp)) = main.zip(found)
-            && self.tabs[index].disk != found
-            && !self.tabs[index].document.is_modified()
-            && self.tabs[index].saving.is_none()
-        {
-            let now = files::read_config(&path)?;
-            self.show_new_contents(index, &now, stamp);
+        // Another program can have written in them since. Then that's what counts.
+        for (open, path, found) in [(main, &path, found), (tests, &tests_path, found_tests)] {
+            if let Some((index, stamp)) = open.zip(found)
+                && self.tabs[index].disk != found
+                && !self.tabs[index].document.is_modified()
+                && self.tabs[index].saving.is_none()
+            {
+                let now = files::read_config(path)?;
+                self.show_new_contents(index, &now, stamp);
+            }
         }
 
         let text = match main {
@@ -600,17 +602,21 @@ impl Workspace {
         }
         if new != text {
             match main {
-                // Nothing of yours is saved by that.
-                Some(index) if !self.tabs[index].document.is_modified() && self.tabs[index].disk == found && self.tabs[index].saving.is_none() => {
-                    let disk = files::write(&path, found, std::iter::once(new.as_str()))?;
-                    // One by one, so that your cursors stay where they are.
-                    self.show_edits(index, version.renewal(&text), disk);
-                    self.report_saved(index);
-                }
                 Some(index) => {
+                    // One by one, so that your cursors stay where they are.
                     let edits = version.renewal(&text);
-                    self.tabs[index].document.edit(edits);
-                    self.changed(index);
+                    // It's saved too if that saves nothing of yours. If it can't be, that's asked later.
+                    let clean = !self.tabs[index].document.is_modified() && self.tabs[index].disk == found && self.tabs[index].saving.is_none();
+                    match clean.then(|| files::write(&path, found, std::iter::once(new.as_str()))) {
+                        Some(Ok(disk)) => {
+                            self.show_edits(index, edits, disk);
+                            self.report_saved(index);
+                        }
+                        _ => {
+                            self.tabs[index].document.edit(edits);
+                            self.changed(index);
+                        }
+                    }
                 }
                 None => drop(files::write(&path, found, std::iter::once(new.as_str()))?),
             }
@@ -914,6 +920,7 @@ mod tests {
         assert_eq!(version.renewed_tests(&with_own), with_own);
         assert_eq!(version.renewed_tests(earlier_tests), tests.trim_end());
         assert_eq!(version.renewed_tests(&format!("{earlier_tests}\n\n\n{own}\n")), with_own);
+        assert_eq!(version.renewed_tests(&format!("{earlier_tests}\n{own}\n")), format!("{}\n{own}\n", tests.trim_end()));
         // Tests that you've changed are left alone.
         for changed in [tests.replace("== 0", "== 9").replace("def test_b", "def  test_b"), format!("{earlier_tests}\n\n    print('more')\n")] {
             assert_eq!(version.renewed_tests(&changed), changed);
@@ -935,7 +942,7 @@ mod tests {
             assert!(version.renewed_tests(&format!("{old}\n\n{own}\n")).contains(OLD_SPACE), "{own}");
         }
         // It isn't there if they don't, because an answer can have a function with that name.
-        for own in ["void test_mine() { assert(two() == 2); }", "// Another test case", "/* test:: */ string s = \"test::\";", "// using namespace test;", "f(u8R\"a()\"test::\")a\");", "int test = 1;", "#include \"mine.h\"", "#define HELPERS test", "#define TEST(x) void test_##x()"] {
+        for own in ["void test_mine() { assert(two() == 2); }", "// Another test case", "/* test:: */ string s = \"test::\";", "// using namespace test;", "f(u8R\"a()\"test::\")a\");", "int test = 1;", "#include \"mine.h\"", "namespace examples::test { constexpr int two = 2; }\nint three = examples::test::two + 1;", "#define HELPERS test", "#define TEST(x) void test_##x()"] {
             assert_eq!(version.renewed_tests(&format!("{old}\n\n{own}\n")), format!("{}\n\n{own}\n", tests.trim_end()));
         }
     }

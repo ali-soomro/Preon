@@ -240,7 +240,7 @@ void test_random_12() {
     queue.push(19);
 }
 
-void test_two_at_once() {
+void test_two_of_them_share_nothing() {
     MyQueue queue;
     queue.push(11);
     assert(queue.pop() == 11);
