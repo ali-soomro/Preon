@@ -141,7 +141,7 @@ impl Tab {
         let name = self.path.as_ref().and_then(|path| path.file_name());
         name.map_or("untitled".into(), |name| name.to_string_lossy().into_owned())
     }
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         self.document.slice(0..self.document.len())
     }
 }
@@ -883,9 +883,15 @@ impl Workspace {
 
     /// Updates a file with no unsaved changes to what's now on disk.
     pub(crate) fn show_new_contents(&mut self, index: usize, text: &str, disk: Stamp) {
+        let edits = smallest_edit(&self.tabs[index].text(), text).into_iter().collect();
+        self.show_edits(index, edits, disk);
+    }
+
+    /// Shows changes that are in the file already.
+    pub(crate) fn show_edits(&mut self, index: usize, edits: Vec<Edit>, disk: Stamp) {
         let tab = &mut self.tabs[index];
         (tab.disk, tab.read) = (Some(disk), Some(disk));
-        tab.document.edit(smallest_edit(&tab.text(), text).into_iter().collect());
+        tab.document.edit(edits);
         let state = tab.document.begin_save();
         tab.document.mark_saved(state);
         self.end_completion();
@@ -2438,7 +2444,7 @@ fn pipe(program: &Path, args: &[&str], path: &Path, text: &str) -> Result<String
 }
 
 /// Replaces only the part that differs, so the cursor and scrolling mostly stay put.
-fn smallest_edit(old: &str, new: &str) -> Option<Edit> {
+pub(crate) fn smallest_edit(old: &str, new: &str) -> Option<Edit> {
     if old == new {
         return None;
     }

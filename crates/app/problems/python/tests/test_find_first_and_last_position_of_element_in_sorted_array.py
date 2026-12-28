@@ -75,6 +75,9 @@ class Counted(list):
     def remove(self, item):
         del self[self.index(item)]
 
+    def extend(self, items):
+        list.extend(self, list(items))
+
     def insert(self, i, item):
         self.looks += 1 + self.after(i)
         list.insert(self, i, item)
@@ -130,8 +133,10 @@ def test_few_looks():
 
 def test_few_looks_near_the_end():
     numbers = Counted(range(100_000))
-    assert positions(numbers, 99_998) == [99_998, 99_998]
-    assert positions(numbers, 200_000) == [-1, -1]
+    first, last = positions(numbers, 99_998)
+    assert (first, last) == (99_998, 99_998)
+    first, last = positions(numbers, 200_000)
+    assert (first, last) == (-1, -1)
     assert numbers.looks <= 400, f"you looked at the list {numbers.looks} times"
 
 

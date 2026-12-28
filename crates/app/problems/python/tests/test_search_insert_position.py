@@ -75,6 +75,9 @@ class Counted(list):
     def remove(self, item):
         del self[self.index(item)]
 
+    def extend(self, items):
+        list.extend(self, list(items))
+
     def insert(self, i, item):
         self.looks += 1 + self.after(i)
         list.insert(self, i, item)
