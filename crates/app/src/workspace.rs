@@ -1258,11 +1258,10 @@ impl Workspace {
                 if this.tabs.iter().any(|tab| tab.path.as_ref() == Some(&path) || tab.saving.as_ref() == Some(&path)) {
                     return;
                 }
-                let (before, front) = (this.tab().id, this.front);
                 this.message = format!("{} was deleted by another program, so it's still open here. Save it to keep it.", path.file_name().unwrap_or_default().display());
-                this.add_tab(Some(path), copy, None);
-                // You may be typing somewhere else by now.
-                (this.active, this.front) = (this.index_of(before).unwrap_or(this.active), front);
+                // You may be typing somewhere else by now, so nothing else changes.
+                this.insert_tab(Some(path), copy, None);
+                this.opened_behind();
                 cx.notify();
             })
             .ok();
@@ -2993,9 +2992,11 @@ mod tests {
             std::fs::remove_file(&file).unwrap();
             w.close_tab(0, window, cx);
             assert_eq!(w.tabs.len(), 1);
+            w.run(&Run(Command::Goto), window, cx);
         });
         cx.run_until_parked();
         workspace.update_in(cx, |w, window, cx| {
+            assert!(w.goto.take().is_some());
             assert_eq!((w.text(), w.tabs.len(), w.tabs[1].text(), w.tabs[1].document.is_modified()), ("other".into(), 2, "mine".into(), true));
             assert!(w.message().starts_with("a.txt was deleted"), "{}", w.message());
             w.save(1, window, cx);
