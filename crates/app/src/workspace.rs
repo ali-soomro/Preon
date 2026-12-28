@@ -2551,6 +2551,7 @@ impl Workspace {
                     return;
                 };
                 let edits = self.edits;
+                let here = self.tab().path.clone();
                 let mut known: Vec<(PathBuf, Option<Stamp>)> = self.tabs.iter().filter_map(|tab| Some((tab.path.clone()?, tab.disk))).collect();
                 // A drive can take long to answer.
                 let looking = cx.background_spawn(async move {
@@ -2558,6 +2559,9 @@ impl Workspace {
                     let mut found = vec![];
                     for (path, version, edits) in files {
                         let path = std::fs::canonicalize(&path).unwrap_or(path);
+                        if here.as_deref().is_some_and(|here| problems::are_separate(here, &path)) {
+                            continue;
+                        }
                         if known.iter().all(|(other, _)| *other != path) {
                             let (text, disk) = files::read(&path).map_err(|error| format!("Nothing was renamed, because {} couldn't be opened: {error}", path.display()))?;
                             closed.push((path.clone(), Document::new(&text), disk));

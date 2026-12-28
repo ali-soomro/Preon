@@ -274,6 +274,14 @@ pub(crate) fn are_supplied_tests(path: &Path) -> bool {
     PROBLEMS.iter().flat_map(|problem| &problem.versions).any(|version| is_same(path, &version.tests_path()))
 }
 
+/// Whether these are parts of two problems, or of an earlier answer. The C++ language server takes
+/// everything in the practice folder for one program, but each answer is one of its own.
+pub(crate) fn are_separate(path: &Path, other: &Path) -> bool {
+    let Some(version) = version_of(path) else { return false };
+    let is_kept = || real(&practice_folder().join("old answers")).is_ok_and(|folder| other.starts_with(folder));
+    version_of(other).map_or_else(is_kept, |other| !std::ptr::eq(version, other))
+}
+
 /// How much of a problem's file came with it and isn't yours: its tests, or the description above
 /// your answer. A formatter would change those too, and then they couldn't be recognised any more.
 pub(crate) fn given_part(path: &Path, text: &str) -> usize {

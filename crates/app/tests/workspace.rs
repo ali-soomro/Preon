@@ -386,6 +386,22 @@ fn cpp_answers_are_seen_and_formatted_as_they_should_be(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn renaming_in_an_answer_leaves_other_answers_alone(cx: &mut TestAppContext) {
+    let files = ["maximum_depth_of_binary_tree.cpp", "diameter_of_binary_tree.cpp"].map(|file| practice(file, "")[0].clone());
+    for file in &files {
+        fs::write(file, fs::read_to_string(file).unwrap() + "\nint height(TreeNode* node) { return node ? 1 + height(node->left) : 0; }\n").unwrap();
+    }
+    let (w, cx) = start(cx, &[&files[0], &files[1]]);
+    cx.simulate_keystrokes("cmd-down up cmd-left alt-right alt-right f2 cmd-backspace");
+    cx.simulate_input("deep");
+    cx.simulate_keystrokes("enter");
+    wait("the rename", &w, cx, |w| w.text().contains("int deep(TreeNode* node) { return node ? 1 + deep(node->left)"));
+    assert_eq!(w.read_with(cx, |w, _| w.message().to_string()), "Renamed in this file only");
+    cx.simulate_keystrokes("ctrl-tab");
+    assert!(text(&w, cx).contains("int height(TreeNode* node)") && !w.read_with(cx, |w, _| w.is_modified()));
+}
+
+#[gpui::test]
 fn formatting_keeps_windows_line_endings(cx: &mut TestAppContext) {
     let path = folder("crlf").join("main.cpp");
     fs::write(&path, "#include <vector>\r\n#include <map>\r\nint x;\r\n").unwrap();
