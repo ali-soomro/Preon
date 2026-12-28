@@ -321,6 +321,40 @@ fn formatting_python_leaves_the_cursors_at_their_code(cx: &mut TestAppContext) {
     assert_eq!(text(&w, cx), "seen={}\ndef f(a,b):\n  return a\nx=f(1,2)\n");
 }
 
+/// A problem's files as the editor writes them, with this added to its tests.
+fn practice(file: &str, own: &str) -> [PathBuf; 2] {
+    config();
+    let practice = editor::problems::practice_folder();
+    fs::create_dir_all(practice.join("tests")).unwrap();
+    let given = Path::new(env!("CARGO_MANIFEST_DIR")).join("problems").join(if file.ends_with("py") { "python" } else { "cpp" });
+    let tests = format!("tests/test_{file}");
+    fs::copy(given.join(file), practice.join(file)).unwrap();
+    fs::write(practice.join(&tests), fs::read_to_string(given.join(&tests)).unwrap() + own).unwrap();
+    [file, &tests].map(|file| practice.join(file).canonicalize().unwrap())
+}
+
+#[gpui::test]
+fn formatting_leaves_what_came_with_a_problem(cx: &mut TestAppContext) {
+    for (file, own, formatted) in [
+        ("roman_to_integer.py", "\n\ndef test_mine( ):\n  assert roman_to_int('I')==1\n", "\n\ndef test_mine():\n    assert roman_to_int(\"I\") == 1\n"),
+        ("roman_to_integer.cpp", "\nvoid test_mine( ) {assert(roman_to_int(\"I\")==1);}\n", "\nvoid test_mine() { assert(roman_to_int(\"I\") == 1); }\n"),
+    ] {
+        let tests = practice(file, own)[1].clone();
+        let given = fs::read_to_string(&tests).unwrap().strip_suffix(own).unwrap().to_string();
+        let (w, cx) = start(cx, &[&tests]);
+        cx.simulate_keystrokes("alt-shift-f");
+        wait("formatting", &w, cx, |w| w.text().ends_with(formatted));
+        assert_eq!(text(&w, cx), given.clone() + formatted);
+        // Without one of your own, nothing changes.
+        let tests = practice(&file.replace("roman_to_integer", "integer_to_roman"), "")[1].clone();
+        w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("alt-shift-f");
+        wait("the message", &w, cx, |w| w.message().starts_with("These tests came with the problem"));
+        assert_eq!(text(&w, cx), fs::read_to_string(&tests).unwrap());
+    }
+}
+
 #[gpui::test]
 fn formatting_keeps_windows_line_endings(cx: &mut TestAppContext) {
     let path = folder("crlf").join("main.cpp");

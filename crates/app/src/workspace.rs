@@ -2533,7 +2533,11 @@ impl Workspace {
                 None => self.message = "No definition found".into(),
             },
             Ask::Format => match lsp::text_edits(&value) {
-                Some(edits) => {
+                Some(mut edits) => {
+                    let tab = self.tab();
+                    let given = tab.path.as_deref().map_or(0, |path| problems::given_part(path, &tab.text()));
+                    let own = tab.document.position(given);
+                    edits.retain(|edit| given == 0 || (edit.range.start.line, edit.range.start.utf16) >= (own.line, own.utf16));
                     self.apply(self.active, edits);
                 }
                 None => self.message = NONSENSE.into(),
@@ -2643,6 +2647,16 @@ impl Workspace {
     fn format(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.tab();
         let formatter = tab.path.as_deref().and_then(languages::for_path).and_then(|language| language.formatter);
+        let mut own_lines = None;
+        if let Some(path) = tab.path.as_deref().filter(|path| problems::are_supplied_tests(path)) {
+            let text = tab.text();
+            let given = problems::given_part(path, &text);
+            let Some(blank) = text[given..].find(|c: char| !c.is_whitespace()) else {
+                self.message = "These tests came with the problem, so they stay as they are. Format is for tests of your own below them.".into();
+                return;
+            };
+            own_lines = (given > 0).then(|| format!("--range={}-", tab.document.line_of(given + blank) + 1));
+        }
         let (Some((name, args)), Some(path)) = (formatter, tab.path.clone()) else {
             return self.ask(Ask::Format);
         };
@@ -2658,7 +2672,8 @@ impl Workspace {
         self.formatting.push(this_one.clone());
         let running = cx.background_spawn(async move {
             let text = text.to_string();
-            let formatted = pipe(&program, args, &path, text.clone(), Duration::from_secs(10))?;
+            let args: Vec<&str> = args[..1].iter().copied().chain(own_lines.as_deref()).chain(args[1..].iter().copied()).collect();
+            let formatted = pipe(&program, &args, &path, text.clone(), Duration::from_secs(10))?;
             Ok::<_, String>(small_edits(&text, &formatted))
         });
         cx.spawn_in(window, async move |this, cx| {

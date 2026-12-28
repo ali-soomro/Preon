@@ -243,6 +243,12 @@ pub(crate) fn are_supplied_tests(path: &Path) -> bool {
     PROBLEMS.iter().flat_map(|problem| &problem.versions).any(|version| is_same(path, &version.tests_path()))
 }
 
+/// How much of a problem's file came with it and isn't yours: its tests, or the description above
+/// your answer. A formatter would change those too, and then they couldn't be recognised any more.
+pub(crate) fn given_part(path: &Path, text: &str) -> usize {
+    version_of(path).map_or(0, |version| version.given_part(is_same(path, &version.tests_path()), text))
+}
+
 /// Whether an open file is this one. Open files have their real path.
 fn is_same(open: &Path, path: &Path) -> bool {
     open.file_name() == path.file_name() && real(path).is_ok_and(|path| path == open)
@@ -395,6 +401,17 @@ impl Version {
         let old_name = plain[..end].contains("namespace test {") && uses_old_space(&text[own..]);
         let start = if old_name { format!("{latest}\n\n{}", old_space(self.tests, &plain[..end])) } else { latest.to_string() };
         Some(Edit { range: 0..own, text: with_ends_of(text, &start) })
+    }
+
+    fn given_part(&self, in_tests: bool, text: &str) -> usize {
+        let plain = text.replace("\r\n", "\n");
+        let end = if in_tests {
+            if self.has_latest(text) { self.tests.trim_end().len() } else { known_part(&plain, &self.earlier_tests).unwrap_or(0) }
+        } else {
+            let top = &plain[..description(&plain)];
+            if top == &self.start[..description(self.start)] || self.earlier.contains(&fingerprint(top)) { top.len() } else { 0 }
+        };
+        place_in(text, end)
     }
 
     /// Where you start writing.
@@ -1172,6 +1189,21 @@ mod tests {
             }
         });
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn what_came_with_a_problem_is_known() {
+        for version in PROBLEMS.iter().flat_map(|problem| &problem.versions) {
+            let own = "\n\n// mine\n";
+            for ends in ["\n", "\r\n"] {
+                let tests = (version.tests.trim_end().to_string() + own).replace('\n', ends);
+                assert_eq!(&tests[version.given_part(true, &tests)..], own.replace('\n', ends), "{}", version.file);
+                let start = version.start.replace('\n', ends);
+                assert!(start[version.given_part(false, &start)..].starts_with(&ends.repeat(2)), "{}", version.file);
+            }
+            assert_eq!(version.given_part(false, &format!("x{}", version.start)), 0);
+            assert_eq!(version.given_part(true, "def test_mine(): pass"), 0);
+        }
     }
 
     #[test]
