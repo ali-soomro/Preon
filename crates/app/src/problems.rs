@@ -483,10 +483,21 @@ impl Version {
     /// Whether these results mean it's solved: all the tests it came with have passed, so
     /// removing one that fails doesn't count.
     fn is_solved_by(&self, results: &[TestResult]) -> bool {
-        let passed: HashSet<&str> = results.iter().filter(|result| result.status == Status::Passed).map(|result| result.name.as_str()).collect();
         let mut tests = test_names(self.tests);
-        results.iter().all(|result| result.status == Status::Passed) && tests.all(|name| passed.contains(name))
+        let passed = names_that_passed(results);
+        all_passed(results) && tests.all(|name| passed.contains(name))
     }
+}
+
+fn names_that_passed(results: &[TestResult]) -> HashSet<&str> {
+    results.iter().filter(|result| result.status == Status::Passed).map(|result| result.name.as_str()).collect()
+}
+
+/// Whether nothing failed or was left out. A test can be there twice, in both parts of an #if. Then
+/// it's enough if the one that's run passes.
+fn all_passed(results: &[TestResult]) -> bool {
+    let passed = names_that_passed(results);
+    !passed.is_empty() && results.iter().all(|result| result.status == Status::Passed || result.status == Status::Skipped && passed.contains(result.name.as_str()))
 }
 
 /// What Python has names for without importing anything.
@@ -796,7 +807,7 @@ impl Workspace {
     /// Ticks off a problem once its tests pass.
     pub(crate) fn check_solved(&mut self, file: &Path, results: &[TestResult]) {
         let found = PROBLEMS.iter().find_map(|problem| Some((problem, problem.versions.iter().find(|version| is_same(file, &version.tests_path()))?)));
-        let Some((problem, version)) = found.filter(|_| !results.is_empty() && results.iter().all(|result| result.status == Status::Passed)) else { return };
+        let Some((problem, version)) = found.filter(|_| all_passed(results)) else { return };
         // First, because older tests that you changed don't have the latest ones either.
         if !files::read_config(file).is_ok_and(|text| version.has_its_tests(&text)) {
             self.message = format!("All passed, but the tests were changed, so it isn't ticked off. Delete tests/test_{} to get them back.", version.file);
@@ -1210,6 +1221,14 @@ mod tests {
         assert!(rotate.tests.contains("list"));
         assert!(rotate.has_its_tests(&format!("{}\n\nlist = linked(1, 2, 3)\n", rotate.tests)));
         assert!(!version.has_its_tests(&format!("def invert(x): pass\n{}", version.tests)));
+    }
+
+    #[test]
+    fn a_test_in_both_parts_of_an_if_counts_once() {
+        let result = |name: &str, status| TestResult { name: name.into(), status, millis: 0., message: String::new(), sides: None, place: None, code: String::new(), output: String::new() };
+        let both = |other| all_passed(&[result("test_a", Status::Passed), result("test_b", Status::Passed), result("test_b", other)]);
+        assert!(both(Status::Skipped) && !both(Status::Failed));
+        assert!(!all_passed(&[result("test_a", Status::Passed), result("test_b", Status::Skipped)]) && !all_passed(&[]));
     }
 
     #[test]

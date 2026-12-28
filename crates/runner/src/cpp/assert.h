@@ -1,7 +1,8 @@
 // Used while the editor runs your tests, in place of the system's <assert.h>.
 // It works the same, but also reports both sides of a failed comparison.
 #if !defined(__cplusplus) || __cplusplus < 202002L
-// Tests have to fail even if the project turns assertions off. But a program does what it says.
+// Tests have to fail even if the project turns assertions off.
+// But a program does what the project says.
 #ifdef EDITOR_TEST_RUN
 #pragma push_macro("NDEBUG")
 #undef NDEBUG
@@ -116,8 +117,31 @@ inline std::string note;
 
 template <class T> inline constexpr bool is_number = std::is_arithmetic_v<std::remove_cvref_t<T>> || std::is_enum_v<std::remove_cvref_t<T>>;
 
-template <class L> struct Left {
+// A function, so a comma that isn't inside anything can't make the condition disappear. It takes
+// `const T&` because a bit-field, as in `a ? flags.b : flags.c`, can't be passed in another way.
+template <class T> constexpr bool holds(const T& condition) {
+    if constexpr (requires { static_cast<bool>(condition); }) return static_cast<bool>(condition);
+    else return static_cast<bool>(const_cast<T&>(condition));
+}
+
+// Without the const that `const T&` adds, for an operator that was written without it.
+template <class T> constexpr T& unlocked(const T& value) { return const_cast<T&>(value); }
+
+// As it was: something that can change, or a temporary. A number may have been either.
+template <class R, class T> constexpr decltype(auto) given(T& value) {
+    if constexpr (std::is_lvalue_reference_v<R> || is_number<T>) return (value);
+    else return std::move(value);
+}
+
+template <class L, bool Temporary = false> struct Left {
     const L& value;
+
+    // As it was: something that can change, or a temporary.
+    constexpr decltype(auto) mine() const {
+        if constexpr (std::is_function_v<L>) return (value);
+        else if constexpr (Temporary) return std::move(const_cast<L&>(value));
+        else return const_cast<L&>(value);
+    }
 
     template <class R> constexpr bool keep(bool ok, const R& other) const {
         if constexpr (!std::is_function_v<L> && !std::is_function_v<R>) {
@@ -137,8 +161,24 @@ template <class L> struct Left {
         if constexpr (std::is_pointer_v<L> && std::is_integral_v<std::remove_cvref_t<R>>) return keep(value op static_cast<L>(nullptr), null); \
         else EDITOR_TEST_PLAIN(op) \
     }
-    // The result of <=> can only be compared with the literal 0.
+    // The result of <=> can only be compared with the literal 0. And an operator may have been
+    // written without const, for either side, or only for something that can be moved. What a class
+    // does itself comes first, because without that it can still compare as something else: as a
+    // bool, if it converts to that. A const L stays const.
+#define EDITOR_TEST_TRY(op, mine, yours) \
+        if constexpr (!requires { value op other; } && requires { mine op yours; }) return keep(static_cast<bool>(mine op yours), other); else
 #define EDITOR_TEST_PLAIN(op) \
+        if constexpr (std::is_class_v<L> && is_number<R> && !requires { mine().operator op(given<R>(other)); } && requires { mine().operator op(unlocked(other)); }) return keep(static_cast<bool>(mine().operator op(unlocked(other))), other); else \
+        if constexpr (std::is_class_v<L> && requires { mine() op given<R>(other); }) return keep(static_cast<bool>(mine() op given<R>(other)), other); else \
+        if constexpr (!std::is_class_v<L> && !is_number<R> && requires { value op given<R>(other); }) return keep(static_cast<bool>(value op given<R>(other)), other); else \
+        EDITOR_TEST_TRY(op, const_cast<L&>(value), other) \
+        EDITOR_TEST_TRY(op, value, unlocked(other)) \
+        EDITOR_TEST_TRY(op, const_cast<L&>(value), unlocked(other)) \
+        EDITOR_TEST_TRY(op, value, std::move(unlocked(other))) \
+        EDITOR_TEST_TRY(op, const_cast<L&>(value), std::move(unlocked(other))) \
+        EDITOR_TEST_TRY(op, mine(), other) \
+        EDITOR_TEST_TRY(op, mine(), unlocked(other)) \
+        EDITOR_TEST_TRY(op, mine(), std::move(unlocked(other))) \
         if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<R>>) return keep(value op 0, other); \
         else if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<L>>) return keep(0 op other, other); \
         else return keep(static_cast<bool>(value op other), other);
@@ -154,19 +194,35 @@ template <class L> struct Left {
 #undef EDITOR_TEST_COMPARE
 #undef EDITOR_TEST_BOTH
 #undef EDITOR_TEST_PLAIN
+#undef EDITOR_TEST_TRY
     // These bind less tightly than a comparison, so they see this instead of the value.
 #define EDITOR_TEST_BITS(op) \
-    template <class R> requires(is_number<R>) constexpr decltype(auto) operator op(const R& other) && { return value op other; } \
-    template <class R> requires(!is_number<R>) constexpr decltype(auto) operator op(R&& other) && { return value op std::forward<R>(other); }
+    template <class R> requires(is_number<R>) constexpr decltype(auto) operator op(const R& other) && { \
+        if constexpr (std::is_class_v<L> && !requires { mine().operator op(other); } && requires { mine().operator op(unlocked(other)); }) return mine().operator op(unlocked(other)); \
+        else if constexpr (!std::is_class_v<L> && requires { value op other; }) return value op other; \
+        else if constexpr (requires { mine() op other; }) return mine() op other; \
+        else if constexpr (requires { value op unlocked(other); }) return value op unlocked(other); \
+        else return const_cast<L&>(value) op unlocked(other); \
+    } \
+    template <class R> requires(!is_number<R>) constexpr decltype(auto) operator op(R&& other) && { \
+        if constexpr (!std::is_class_v<L> && requires { value op std::forward<R>(other); }) return value op std::forward<R>(other); \
+        else return mine() op std::forward<R>(other); \
+    }
     EDITOR_TEST_BITS(&)
     EDITOR_TEST_BITS(|)
     EDITOR_TEST_BITS(^)
 #undef EDITOR_TEST_BITS
-    constexpr explicit operator bool() const { return static_cast<bool>(value); }
+    constexpr explicit operator bool() const {
+        if constexpr (Temporary && requires { static_cast<bool>(std::move(const_cast<L&>(value))); }) return static_cast<bool>(std::move(const_cast<L&>(value)));
+        else if constexpr (std::is_class_v<L> && requires { static_cast<bool>(const_cast<L&>(value)); }) return static_cast<bool>(const_cast<L&>(value));
+        else return holds(value);
+    }
 };
 
 struct Start {
-    template <class L> constexpr Left<L> operator<=(const L& value) const { return {value}; }
+    template <class L> requires(!std::is_class_v<L>) constexpr Left<L> operator<=(const L& value) const { return {value}; }
+    // Whether an object is const can matter. It can't be a bit-field.
+    template <class L> requires(std::is_class_v<std::remove_reference_t<L>>) constexpr Left<std::remove_reference_t<L>, !std::is_lvalue_reference_v<L>> operator<=(L&& value) const { return {value}; }
 };
 
 inline std::string json(std::string_view text) {
@@ -201,12 +257,6 @@ constexpr bool begin() {
     return true;
 }
 
-// A function, so a comma that isn't inside anything can't make the condition disappear. It takes
-// `const T&` because a bit-field, as in `a ? flags.b : flags.c`, can't be passed in another way.
-template <class T> constexpr bool holds(const T& condition) {
-    if constexpr (requires { static_cast<bool>(condition); }) return static_cast<bool>(condition);
-    else return static_cast<bool>(const_cast<T&>(condition));
-}
 template <class T> constexpr bool holds(const T& condition, std::string_view text) {
     bool ok = holds(condition);
     if (!ok && !std::is_constant_evaluated()) note = text;
