@@ -3339,7 +3339,8 @@ mod tests {
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| assert_eq!(w.goto_rows(), ["Two", "one"]));
         // Enter before they're there takes the one you typed, unless you've done something since.
-        for (name, more, found) in [("one", "", Some(20)), ("one", "e", None), ("three", "", None)] {
+        // If the box stays, it shows you the one it found.
+        for (name, more, closes, at) in [("one", "", true, 20), ("on", "e", false, 20), ("three", "", false, 0)] {
             workspace.update_in(cx, |w, window, cx| {
                 w.goto = None;
                 w.tab_mut().document.set_selections(vec![Selection::cursor(0)]);
@@ -3351,7 +3352,7 @@ mod tests {
             });
             cx.run_until_parked();
             workspace.read_with(cx, |w, _| {
-                assert_eq!((w.goto.is_none(), w.tab().document.newest()), (found.is_some(), found.unwrap_or(0)), "{name}{more}");
+                assert_eq!((w.goto.is_none(), w.tab().document.newest()), (closes, at), "{name}{more}");
             });
         }
     }
