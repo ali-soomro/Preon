@@ -2317,7 +2317,19 @@ impl Workspace {
                     self.message = "That can't be renamed".into();
                     return;
                 };
-                let files: Vec<_> = files.into_iter().map(|(path, edits)| (std::fs::canonicalize(&path).unwrap_or(path), edits)).collect();
+                // Pyright also lists a file under the name of a link to it, with the same edits.
+                let mut merged: Vec<Renamed> = vec![];
+                for (path, (version, edits)) in files {
+                    let path = std::fs::canonicalize(&path).unwrap_or(path);
+                    let Some((_, there)) = merged.iter_mut().find(|(other, _)| *other == path) else {
+                        merged.push((path, (version, edits)));
+                        continue;
+                    };
+                    there.0 = there.0.or(version);
+                    let more: Vec<TextEdit> = edits.into_iter().filter(|edit| !there.1.contains(edit)).collect();
+                    there.1.extend(more);
+                }
+                let files = merged;
                 let other = |(path, (version, _)): &Renamed| {
                     let tab = self.tabs.iter().find(|tab| tab.path.as_ref() == Some(path))?;
                     version.is_some_and(|version| version != tab.sent).then(|| tab.name())

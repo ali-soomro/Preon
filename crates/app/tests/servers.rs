@@ -347,3 +347,26 @@ fn a_rename_that_cant_be_made_everywhere_changes_nothing(cx: &mut TestAppContext
     cx.simulate_keystrokes("ctrl-tab");
     assert_eq!(text(&w, cx), "from defs import other\nother\n# end\n");
 }
+
+/// Pyright lists such a file twice, with the same edits.
+#[gpui::test]
+fn a_rename_changes_a_linked_file_once(cx: &mut TestAppContext) {
+    let edit = |line: usize, from: usize| json!({ "range": range(line, from, from + 5), "newText": "other" });
+    let used = [edit(0, 17), edit(1, 6)];
+    let changes = json!({ "ROOT/defs.py": [edit(0, 0)], "ROOT/main.py": used, "ROOT/link.py": used });
+    let files = [("defs.py", "value = 1\n"), ("main.py", "from defs import value\nprint(value)\n")];
+    let (_turn, folder) = project("linked", json!({ "answers": { "textDocument/rename": { "changes": changes } } }), &files);
+    std::os::unix::fs::symlink(folder.join("main.py"), folder.join("link.py")).unwrap();
+    for open in [false, true] {
+        let opened: Vec<_> = if open { vec!["main.py", "defs.py"] } else { vec!["defs.py"] };
+        let (w, cx) = start(cx, &opened.iter().map(|name| folder.join(name)).collect::<Vec<_>>());
+        cx.simulate_keystrokes("f2");
+        cx.simulate_input("other");
+        cx.simulate_keystrokes("enter");
+        wait("an answer", &w, cx, |w| !w.message().is_empty());
+        assert_eq!((text(&w, cx).as_str(), message(&w, cx).starts_with("Renamed in 2 files")), ("other = 1\n", true), "{}", message(&w, cx));
+        assert_eq!(w.read_with(cx, |w, _| w.tab_names().len()), 2);
+        cx.simulate_keystrokes("ctrl-tab");
+        assert_eq!(text(&w, cx), "from defs import other\nprint(other)\n");
+    }
+}
