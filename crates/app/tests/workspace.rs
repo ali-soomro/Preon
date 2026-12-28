@@ -1515,10 +1515,15 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     let older = include_str!("test_invert_binary_tree_1.py");
     w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
     cx.run_until_parked();
+    // Nothing is taken out of the tab and put back, so your cursor stays in what's new in them.
+    let new = now_tests.lines().position(|line| line == "def test_every_call_starts_fresh():").unwrap();
+    for _ in 0..new { cx.simulate_keystrokes("down"); }
+    let cursor = w.read_with(cx, |w, _| w.cursor());
     fs::write(&tests, older).unwrap();
     w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
     wait("the tests", &w, cx, |w| !w.tests_running());
     assert_eq!((text(&w, cx).trim_end(), fs::read_to_string(&tests).unwrap().trim_end(), ran(&w, "test_every_call_starts_fresh", cx)), (now_tests.trim_end(), now_tests.trim_end(), 1));
+    assert_eq!((cursor.line, w.read_with(cx, |w, _| w.cursor())), (new, cursor));
     // Something that isn't a file is never waited for.
     fs::remove_file(&tests).unwrap();
     assert!(std::process::Command::new("mkfifo").arg(&tests).status().unwrap().success());
@@ -1560,6 +1565,25 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
         cx.simulate_keystrokes("cmd-l cmd-w cmd-w");
         cx.run_until_parked();
     }
+    // While you're writing in older tests, the old ones in the answer stay too.
+    fs::write(&tests, older).unwrap();
+    w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-down");
+    cx.simulate_input("# Mine\n");
+    cx.simulate_keystrokes("cmd-l");
+    cx.simulate_input("invert");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let half = fs::read_to_string(&file).unwrap();
+    assert!(half.contains("# ---- Tests ----") && half.contains(now.lines().find(|line| line.contains("Press Cmd+B")).unwrap()), "{half}");
+    assert_eq!((text(&w, cx), fs::read_to_string(&tests).unwrap()), (half, older.to_string()));
+    cx.simulate_keystrokes("cmd-l cmd-w cmd-w cmd-w");
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Don't Save");
+    cx.run_until_parked();
+    fs::write(&file, &mine).unwrap();
+    fs::write(&tests, &now_tests).unwrap();
     // While you're writing in the tests, only the answer is updated.
     w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
     cx.run_until_parked();
