@@ -148,8 +148,11 @@ fn uses_test_globally(code: &str) -> bool {
     if !hidden.is_empty() {
         return TEST.is_match(&code);
     }
-    // Not one in something else, such as `mine::test` or `thing.test`.
-    let own = |before: &str| !["::", ".", "->"].iter().any(|mark| before.trim_end().ends_with(mark));
+    // Not one in something else, such as `mine::test` or `thing.test`, or one that's only used.
+    let own = |before: &str| {
+        let used = before.rsplit([';', '{', '}', ',']).next().is_some_and(|start| start.contains('='));
+        !used && !["::", ".", "->"].iter().any(|mark| before.trim_end().ends_with(mark))
+    };
     TEST.find_iter(&outside).any(|found| own(&outside[..found.start()]))
 }
 
@@ -634,6 +637,7 @@ impl Workspace {
             let disk = files::write(&tests_path, found_tests, std::iter::once(new_tests.as_str()))?;
             if let Some(index) = tests {
                 self.show_new_contents(index, &new_tests, disk);
+                self.report_saved(index);
             }
         }
         if new != text {
@@ -643,6 +647,7 @@ impl Workspace {
                     let disk = files::write(&path, found, std::iter::once(new.as_str()))?;
                     // One by one, so that your cursors stay where they are.
                     self.show_edits(index, version.renewal(&text), disk);
+                    self.report_saved(index);
                 }
                 Some(index) => {
                     let edits = version.renewal(&text);
@@ -973,11 +978,12 @@ mod tests {
         for answer in [
             "int f(int test) { return test; }", "int f() { int test = 1; return test; }", "struct S { int test; void g() { test = 1; } };",
             "#define test(x) (x)\nint one = test(1);", "#define all(x) \\\n  test(x)\nint two;",
+            "namespace mine { bool test(int); }\nusing namespace mine;\nconst bool positive = test(1);",
             "namespace mine { int test() { return 1; } }\nint n = mine::test();", "int m = thing.test + other->test;", "enum class Kind { test };", "// test\nint one;", "int x[] = {test};",
         ] {
             assert!(version.renewed_tests(&format!("{old}\n\n#include \"mine.h\"\n"), answer).contains(OLD_SPACE), "{answer}");
         }
-        for answer in ["int test = 1;", "struct test {};", "extern \"C\" { int test(); }", "enum { test };", "enum Kind : int { one, test };", "  # define test 1", "void f() {\n#if A\n}\n#else\n}\n#endif\nint test;"] {
+        for answer in ["int test = 1;", "struct test {};", "extern \"C\" { int test(); }", "enum { test };", "enum { one = 1, test };", "int one = 1, test = 2;", "enum Kind : int { one, test };", "  # define test 1", "void f() {\n#if A\n}\n#else\n}\n#endif\nint test;"] {
             assert!(!version.renewed_tests(&format!("{old}\n\n#include \"mine.h\"\n"), answer).contains(OLD_SPACE), "{answer}");
         }
         // It isn't there if they don't, because an answer can have a function with that name.

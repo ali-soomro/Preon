@@ -493,6 +493,8 @@ fn cpp_tests_are_what_the_compiler_sees() {
     for header in ["sys/cdefs.h", "cstdio"] {
         let (results, _) = run(&write("system.cpp", &format!("#include <{header}>\nvoid test_a() {{}}\nvoid __CONCAT(test_, b)() {{ __builtin_abort(); }}\n")));
         assert_eq!(status(&results), expect(&[("test_a", Passed), ("test_b", Failed)]), "{header}: {results:#?}");
+        let (results, _) = run(&write("alias.cpp", &format!("#include <{header}>\n#define CAT __CONCAT\nvoid CAT(test_, a)() {{}}\n")));
+        assert_eq!(status(&results), expect(&[("test_a", Passed)]), "{header}: {results:#?}");
     }
     for (name, code, expected) in [
         // Two can have the same name, and then only one of them is run.
@@ -518,6 +520,11 @@ fn cpp_tests_are_what_the_compiler_sees() {
         fs::write(&file, format!("{start}\n#include \"half.cpp\"\n#endif\nvoid test_a() {{}}\n")).unwrap();
         assert_eq!(status(&run_with(&file, true).0), expect(&expected), "{start}");
     }
+    // Also if a macro has its name, or if it has a #line.
+    let answer = write("named.cpp", "#line 100\nvoid test_own() {}\n");
+    let file = answer.with_file_name("test_named.cpp");
+    fs::write(&file, "#define ANSWER \"named.cpp\"\n#include ANSWER\nvoid test_a() {}\n#ifdef NO\nvoid test_b() {}\n#endif\n").unwrap();
+    assert_eq!(status(&run_with(&file, true).0), expect(&[("test_a", Passed), ("test_own", Passed), ("test_b", Skipped)]));
     // Text over several lines doesn't move what comes after it.
     let grid = |number: usize| format!("void test_{number}() {{\n    const char* grid = R\"(\n#..\nx)\n\"\n{{{{\n'.\n# 7 \"no\"\n)\";\n    all({number} == 9);\n}}\n");
     let grids: String = (1..5).map(grid).collect();
@@ -529,9 +536,12 @@ fn cpp_tests_are_what_the_compiler_sees() {
         assert_eq!(text.lines().nth(line(result) - 1).unwrap().trim(), format!("all({} == 9);", number + 1));
     }
     // Nor does a macro's call over several lines, or a pragma that a macro makes.
-    let text = "#include <cassert>\n#define all(x) x\n#define FAST _Pragma(\"GCC unroll 8\")\nnamespace fast {\nint sum(int n) {\n    int s = 0;\n    FAST for (int i = 0; i < n; i++) {\n        s += i;\n    }\n    return s;\n}\nvoid test_a() {\n    assert(sum(all(3)) ==\n        4); }\nvoid test_b() { assert(sum(\n    3) == 5); }\nvoid test_c() {\n    int s = 0;\n    FAST for (int i = 0; i < 3; i++) {\n        s += i;\n    }\n    assert(s == 4);\n}\nvoid test_d() { assert(sum(3) == 3); }\n}\n#define CHECK(name) void test_##name()\nCHECK(e) { // }\n    const char* s = R\"(\n}\")\"; assert(\n        s == nullptr); }\nvoid test_f() {}\n#define SOLVE(f) int solve(int x) { return f(x); }\nint same(int x) { return x; }\nSOLVE(same)\nvoid test_g() { assert(solve(\n    1) == 2); }\n";
+    let text = "#include <cassert>\n#define all(x) x\n#define FAST _Pragma(\"GCC unroll 8\")\nnamespace fast {\nint sum(int n) {\n    int s = 0;\n    FAST for (int i = 0; i < n; i++) {\n        s += i;\n    }\n    return s;\n}\nvoid test_a() {\n    assert(sum(all(3)) ==\n        4); }\nvoid test_b() { assert(sum(\n    3) == 5); }\nvoid test_c() {\n    int s = 0;\n    FAST for (int i = 0; i < 3; i++) {\n        s += i;\n    }\n    assert(s == 4);\n}\nvoid test_d() { assert(sum(3) == 3); }\n}\n#define CHECK(name) void test_##name()\nCHECK(e) { // }\n    const char* s = R\"(\n}\")\"; assert(\n        s == nullptr); }\nvoid test_f() {}\n#define SOLVE(f) int solve(int x) { return f(x); }\nint same(int x) { return x; }\nSOLVE(same)\nvoid test_g() { assert(solve(\n    1) == 2); }\n#define WITH(name, body) void test_##name() { body }\nWITH(h,\n    int n = 1; // )\n    assert(n == 2);\n)\nint helper() {\n    return 1;\n}\nWITH(i, assert(helper() == 2);)\nvoid test_j() {}\n#define SAME(name, ...) void test_##name() { assert((__VA_ARGS__)); }\nstruct Two { int a, b; bool operator==(const Two&) const = default; };\nSAME(k,\n    Two{1, 2} ==\n    Two{1, 3}\n)\n";
     let (results, _) = run(&write("calls.cpp", text));
-    assert_eq!(status(&results), expect(&[("fast::test_a", Failed), ("fast::test_b", Failed), ("fast::test_c", Failed), ("fast::test_d", Passed), ("test_e", Failed), ("test_f", Passed), ("test_g", Failed)]), "{results:#?}");
+    assert_eq!(status(&results), expect(&[("fast::test_a", Failed), ("fast::test_b", Failed), ("fast::test_c", Failed), ("fast::test_d", Passed), ("test_e", Failed), ("test_f", Passed), ("test_g", Failed), ("test_h", Failed), ("test_i", Failed), ("test_j", Passed), ("test_k", Failed)]), "{results:#?}");
+    assert!(results[10].code.ends_with("Two{1, 3}"), "{}", results[10].code);
+    assert_eq!(results[8].code, "WITH(i, assert(helper() == 2);)");
+    assert!(results[7].code.starts_with("WITH(h,") && !results[7].code.contains("helper"), "{}", results[7].code);
     assert_eq!(results[6].code, "void test_g() { assert(solve(\n    1) == 2); }");
     assert!(results[4].code.ends_with("\n        s == nullptr); }"), "{}", results[4].code);
     let code: Vec<&str> = results.iter().map(|result| result.code.as_str()).collect();
@@ -556,6 +566,11 @@ fn cpp_tests_are_what_the_compiler_sees() {
     let (results, note) = run(&write("own.cpp", own));
     assert_eq!((status(&results), note.contains("macros")), (expect(&[("own.cpp", Failed)]), true), "{results:#?}");
     assert_eq!(results[0].output, "FAILED: 1 + 1 == 3");
+    // Beside the tests that are for it, those only its main can judge don't count.
+    let answer = write("own.cpp", own);
+    let file = answer.with_file_name("test_own.cpp");
+    fs::write(&file, "#include \"own.cpp\"\nvoid test_a() {}\n").unwrap();
+    assert_eq!(status(&run_with(&file, true).0), expect(&[("test_a", Passed)]));
     // Nor one whose tests can't be called.
     for (code, expected) in [("int main() { return 0; }\n", ("answer.cpp", Passed)), ("int one() { return 1; }\n", ("test_a", Skipped))] {
         let answer = write("answer.cpp", code);
@@ -822,9 +837,11 @@ void test_picky_differs() { Picky box; int n = 2; assert(box == n); }
 template <class T> struct Shared { T* p; operator bool() const { return p != nullptr; } bool operator==(Shared& other) { return p == other.p; } bool operator!=(const Shared& other) { return p != other.p; } bool operator&(const Shared& other) { return p == other.p; } };
 struct Row : vector<int> { using vector<int>::vector; bool operator<(const Row& other) { return size() < other.size(); } };
 struct Kinds { explicit operator bool() const & { return true; } explicit operator bool() & { return false; } bool operator<(const Kinds&) const { return true; } bool operator<(Kinds&) { return false; } };
+struct Item { int key; bool operator<(Item&) { return false; } };
+bool operator<(const Item& a, const Item& b) { return a.key < b.key; }
 struct Score { operator int() const { return 7; } bool operator==(int& other) { return other == 8; } };
 struct Both { operator bool() const { return false; } operator bool() { return true; } };
-void test_own() { int a = 1, b = 2; Shared<int> x{&a}, y{&b}, z{&a}; assert(x != y); assert(x == z); assert(x & z); Row one{5}, two{1, 2}; assert(one < two); assert(Kinds{}); Kinds kinds; assert(kinds < Kinds{}); Both both; assert(both); const Both fixed; assert(!fixed); const Shared<int> c{&a}, d{&b}; assert(c == d); const Loose e{1}; assert(e.x == 1); const string s = "a"; assert(s == "a" && "a" == s); }
+void test_own() { int a = 1, b = 2; Shared<int> x{&a}, y{&b}, z{&a}; assert(x != y); assert(x == z); assert(x & z); Row one{5}, two{1, 2}; assert(one < two); assert(Kinds{}); Kinds kinds; assert(kinds < Kinds{}); Item first{1}; const Item second{2}; assert(first < second); Both both; assert(both); const Both fixed; assert(!fixed); const Shared<int> c{&a}, d{&b}; assert(c == d); const Loose e{1}; assert(e.x == 1); const string s = "a"; assert(s == "a" && "a" == s); }
 void test_own_differs() { int a = 1, b = 2; Shared<int> x{&a}, y{&b}; assert(x == y); }
 void test_own_order() { Row two{1, 2}, one{5}; assert(two < one); }
 void test_own_number() { Score score; int n = 7; assert(score == n); }
@@ -906,6 +923,8 @@ fn assertions_count_whatever_the_options() {
     }
     for (name, flags, code) in [
         ("release.c", "-DNDEBUG\n", "#include <assert.h>\nvoid test_bad(void) { assert(0); }\nvoid test_flag(void) {\n#ifndef NDEBUG\n    assert(0);\n#endif\n}\n"),
+        ("forced.c", "-DNDEBUG\n-include\nassert.h\n", "void test_bad(void) { assert(0); }\nvoid test_flag(void) {}\n"),
+        ("newer.cpp", "-std=c++20\n-DNDEBUG\n", "#include <cassert>\nvoid test_bad() { assert(0); }\nvoid test_flag() {}\n"),
         ("release.cpp", "-std=c++17\n-DNDEBUG\n", "#include <cassert>\nvoid test_bad() { assert(0); }\nvoid test_flag() {\n#ifndef NDEBUG\n    assert(0);\n#endif\n}\n"),
     ] {
         let file = write(name, code);

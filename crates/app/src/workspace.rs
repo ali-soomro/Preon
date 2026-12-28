@@ -1062,8 +1062,8 @@ impl Workspace {
                             this.tabs[index].colours = colours(Some(&path), &this.tabs[index].document);
                             this.tabs[index].path = Some(path);
                             this.connect(index);
-                        } else if let Some((client, path)) = this.client(index) {
-                            client.did_save(path);
+                        } else {
+                            this.report_saved(index);
                         }
                         this.message = format!("Saved {}", this.tabs[index].name());
                         if let Some((asked, version)) = this.tabs[index].save_again.take().filter(|_| this.tabs[index].document.is_modified()) {
@@ -1809,6 +1809,13 @@ impl Workspace {
     }
 
     // ---- Language servers ----
+
+    /// Tells the language server that a tab's text is in its file now.
+    pub(crate) fn report_saved(&self, index: usize) {
+        if let Some((client, path)) = self.client(index) {
+            client.did_save(path);
+        }
+    }
 
     fn client(&self, index: usize) -> Option<(&Client, &Path)> {
         let tab = &self.tabs[index];

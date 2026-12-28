@@ -161,7 +161,7 @@ template <class L, bool Temporary = false> struct Left {
 #define EDITOR_TEST_TRY(op, mine, yours) \
         if constexpr (!requires { value op other; } && requires { mine op yours; }) return keep(static_cast<bool>(mine op yours), other); else
 #define EDITOR_TEST_PLAIN(op) \
-        if constexpr (std::is_class_v<L> && !requires { const_cast<L&>(value).operator op(given<R>(other)); } && requires { const_cast<L&>(value).operator op(unlocked(other)); }) return keep(static_cast<bool>(const_cast<L&>(value).operator op(unlocked(other))), other); else \
+        if constexpr (std::is_class_v<L> && is_number<R> && !requires { const_cast<L&>(value).operator op(given<R>(other)); } && requires { const_cast<L&>(value).operator op(unlocked(other)); }) return keep(static_cast<bool>(const_cast<L&>(value).operator op(unlocked(other))), other); else \
         if constexpr (std::is_class_v<L> && requires { const_cast<L&>(value) op given<R>(other); }) return keep(static_cast<bool>(const_cast<L&>(value) op given<R>(other)), other); else \
         EDITOR_TEST_TRY(op, const_cast<L&>(value), other) \
         EDITOR_TEST_TRY(op, value, unlocked(other)) \
@@ -256,7 +256,11 @@ template <class T> constexpr bool holds(const T& condition, std::string_view tex
 #endif
 
 #undef assert
+#if defined(NDEBUG) && !defined(EDITOR_TEST_RUN)
+#define assert(...) ((void)0)
+#else
 #define assert(...) \
     ((::editor_test::begin() && ::editor_test::holds(::editor_test::Start{} <= __VA_ARGS__)) \
          ? (void)0 : ::editor_test::fail(#__VA_ARGS__, __FILE__, __LINE__))
+#endif
 #endif

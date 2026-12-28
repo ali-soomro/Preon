@@ -191,7 +191,7 @@ static C_SYSTEM_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b_[_A-Z]"
 static C_ATTRIBUTE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\[[^\]]*\]\]|\b(?:__attribute__|alignas)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)").unwrap());
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct CTests {
     /// With their namespaces, such as `math::test_add`.
     names: Vec<String>,
@@ -349,12 +349,14 @@ fn lines_inside(text: &str, start: usize, end: usize) -> (usize, usize) {
     if first <= last { (first, last) } else { (line(start), line(start)) }
 }
 
-/// The lines inside the first braces that open on this line, or after it.
+/// The lines of a test that a macro on this line makes: inside the braces after its call, as in
+/// `TEST(a) {`, or inside the call itself, as in `TEST(a, ...)`.
 fn lines_from(text: &str, line: usize) -> Option<(usize, usize)> {
     let from = text.split_inclusive('\n').take(line - 1).map(str::len).sum::<usize>();
     let mut chars = text[from..].chars().peekable();
     let at = |chars: &std::iter::Peekable<std::str::Chars>| text.len() - chars.clone().map(char::len_utf8).sum::<usize>();
-    let (mut depth, mut start, mut previous) = (0, 0, ' ');
+    // What closes the part that's being read, how deep it is, and where it starts.
+    let (mut close, mut depth, mut start, mut previous) = (' ', 0, 0, ' ');
     while let Some(c) = chars.next() {
         let before = std::mem::replace(&mut previous, c);
         match c {
@@ -369,14 +371,17 @@ fn lines_from(text: &str, line: usize) -> Option<(usize, usize)> {
             '"' if before == 'R' => skip_raw(&mut chars),
             '\'' if before.is_ascii_hexdigit() => {}
             '"' | '\'' => drop(skip_quotes(&mut chars, c)),
-            '{' => {
-                if depth == 0 {
-                    start = at(&chars);
+            '(' | '{' if depth == 0 => (close, depth, start) = (if c == '(' { ')' } else { '}' }, 1, at(&chars)),
+            '(' if close == ')' => depth += 1,
+            '{' if close == '}' => depth += 1,
+            _ if c == close && depth > 1 => depth -= 1,
+            _ if c == close && depth == 1 => {
+                let end = at(&chars) - 1;
+                if c == '}' || !text[end + 1..].trim_start().starts_with(['(', '{']) {
+                    return Some(lines_inside(text, start, end));
                 }
-                depth += 1;
+                depth = 0;
             }
-            '}' if depth == 1 => return Some(lines_inside(text, start, at(&chars) - 1)),
-            '}' if depth > 1 => depth -= 1,
             _ => {}
         }
     }
@@ -482,7 +487,12 @@ fn c_tests(text: &str) -> CTests {
                 match word {
                     "line" | "" if !skipped => tests.renumbered |= !condition.is_empty(),
                     "define" if !skipped => {
-                        tests.depends |= !C_PLAIN_MACRO.is_match(condition) || C_MACRO_WORDS.is_match(condition);
+                        tests.depends |= !C_PLAIN_MACRO.is_match(condition) || C_MACRO_WORDS.is_match(condition) || C_SYSTEM_NAME.is_match(condition);
+                        // It can be the name of a file that's included.
+                        if quoted.contains('.') {
+                            tests.depends = true;
+                            tests.includes.push(quoted);
+                        }
                         tests.macros.extend(condition.split_whitespace().next().map(str::to_string));
                     }
                     "include" | "import" if !skipped && !quoted.is_empty() => tests.includes.push(quoted),
@@ -1162,6 +1172,11 @@ impl Job {
         let mut read: Vec<CTests> = texts.iter().map(|text| c_tests(text)).collect();
         let mut left_out = vec![];
         for ((written, there), file) in written.iter().zip(&mut read).zip(files) {
+            if written.renumbered {
+                // What the compiler says about its lines can't be matched with them.
+                *there = written.clone();
+                continue;
+            }
             there.by_macro = !there.names.is_empty() && !there.starts.iter().any(|start| written.starts.contains(start));
             // The compiler puts all of a macro's call on its first line, and what's after it too. So
             // where a test ends is taken from what's written, unless that's in the next one.
@@ -1199,6 +1214,10 @@ impl Job {
         // Not the main of the file that these tests are for.
         let (mut found, mut origins) = (CTests { main: read[0].main, ..Default::default() }, Vec::<Origin>::new());
         for (file, more) in files.iter().zip(read) {
+            // The same for an answer. Then its own tests only run with the answer itself.
+            if *file != self.file && more.main && more.by_macro {
+                continue;
+            }
             origins.extend(more.bodies.iter().map(|body| (file.clone(), *body)));
             found.names.extend(more.names);
             found.unusable.extend(more.unusable);
@@ -1220,6 +1239,7 @@ impl Job {
         command
             .args(["-g", "-w", "-fno-omit-frame-pointer", "-fno-color-diagnostics"])
             .arg("-fno-sanitize-recover=all")
+            .args((!is_program).then_some(IN_TESTS))
             .args(self.language_flags(extension, &scratch.0))
             // Room for deep recursion, which is often a good answer. Without it, there's 8 MB.
             .args(cfg!(target_os = "macos").then_some("-Wl,-stack_size,0x10000000"))
@@ -1268,10 +1288,6 @@ impl Job {
     /// that's only done if there's something that it could do that with.
     fn can_hide_tests(&self, files: &[PathBuf]) -> bool {
         let known: Vec<PathBuf> = files.iter().cloned().chain(tested_file(&self.file)).map(tidy).collect();
-        // Then its answer couldn't be matched with what's written.
-        if files.iter().any(|file| c_tests(self.text(file)).renumbered) {
-            return false;
-        }
         let hides = |file: &PathBuf| {
             let tests = c_tests(&fs::read_to_string(file).unwrap_or_default());
             let folder = file.parent().unwrap_or(Path::new("/"));
@@ -1296,18 +1312,18 @@ impl Job {
     fn preprocessed(&self, compiler: &Path, extension: &str, scratch: &Path, source: &Path, files: &[PathBuf]) -> io::Result<Option<(bool, Vec<String>)>> {
         static PLACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^# (\d+) "(.*)""#).unwrap());
         let mut lines: Vec<Vec<String>> = vec![vec![]; files.len()];
-        let files: Vec<PathBuf> = files.iter().map(|file| tidy(file.clone())).collect();
+        let files: Vec<Option<PathBuf>> = files.iter().map(|file| (!c_tests(self.text(file)).renumbered).then(|| tidy(file.clone()))).collect();
         // The file and the line that the next one belongs to.
         let mut at: Option<(usize, usize)> = None;
         // How the text in R"(...)" that hasn't ended yet will. The compiler prints it as it is, but
         // counts all of it as one line.
         let mut raw: Option<String> = None;
         let mut command = self.command(compiler);
-        command.args(self.language_flags(extension, scratch)).args(["-E", "-w"]).arg(source);
+        command.arg(IN_TESTS).args(self.language_flags(extension, scratch)).args(["-E", "-w"]).arg(source);
         let ended = self.watch(&mut command, None, |text, kind| {
             if kind != Pipe::Output {
             } else if let Some(place) = PLACE.captures(&text).filter(|_| raw.is_none()) {
-                let file = files.iter().position(|file| *file == tidy(unescaped(&place[2])));
+                let file = files.iter().position(|file| *file == Some(tidy(unescaped(&place[2]))));
                 at = file.zip(place[1].parse().ok());
             } else if raw.is_none() && text.starts_with('#') {
                 // A pragma from a macro, and the rest of its line comes in one of its own.
@@ -1369,6 +1385,8 @@ impl Job {
     }
 }
 
+/// For assert.h. It's an option, because the project's options can include that before anything else.
+const IN_TESTS: &str = "-DEDITOR_TEST_RUN";
 const ASSERT: &str = include_str!("cpp/assert.h");
 /// What a `main` of yours is called while tests run, because there can only be one.
 const YOUR_MAIN: &str = "editor_test_your_main";
@@ -1378,8 +1396,7 @@ const PRINTING: &str = "#include <stdio.h>\n__attribute__((constructor)) static 
 /// Everything that comes before a file with tests. An #if in it can depend on that.
 fn before_tests(cpp: bool) -> String {
     let headers = if cpp { "#include <exception>\n#include <cstring>\n#include <assert.h>\n" } else { "" };
-    // The first is for assert.h.
-    format!("#define EDITOR_TEST_RUN\n{PRINTING}{headers}#define main {YOUR_MAIN}\n")
+    format!("{PRINTING}{headers}#define main {YOUR_MAIN}\n")
 }
 
 /// Your file can have changed what these mean.
