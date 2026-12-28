@@ -268,6 +268,12 @@ impl Document {
         self.composed = true;
     }
 
+    /// Makes the next edit part of the typing that's going on, if so. The system does that to what
+    /// was just typed, such as when you hold a key and choose an accent.
+    pub fn correct_typing(&mut self) {
+        self.composed = self.group_open;
+    }
+
     fn edit_as(&mut self, mut edits: Vec<Edit>, kind: Kind) {
         let composed = std::mem::take(&mut self.composed);
         edits.retain(|edit| !(edit.range.is_empty() && edit.text.is_empty()));
@@ -281,7 +287,7 @@ impl Document {
         let undo = self.apply(&edits);
         let step = Step { undo, before, kind };
         let last = self.undo.last().and_then(|group| group.steps.last()).map(|step| step.kind);
-        let joins = if composed { last == Some(Kind::Composing) } else { self.group_open && last == Some(kind) };
+        let joins = if composed { matches!(last, Some(Kind::Composing | Kind::Typing)) } else { self.group_open && last == Some(kind) };
         if joins {
             self.undo.last_mut().unwrap().steps.push(step);
         } else {

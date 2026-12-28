@@ -2777,10 +2777,9 @@ impl EntityInputHandler for Workspace {
             self.marked = ranges.first().cloned();
             let selections = ranges.into_iter().map(|range| Selection { anchor: range.start, head: range.end });
             let document = self.input_document();
+            // First, because moving the cursor ends the typing.
+            if composed { document.finish_composing() } else { document.correct_typing() }
             document.set_selections(selections.collect());
-            if composed {
-                document.finish_composing();
-            }
         }
         self.typed(text);
         self.marked = None;
@@ -3162,6 +3161,22 @@ mod tests {
             assert_eq!(w.text(), "´ ´ ´");
             w.replace_text_in_range(None, "é", window, cx);
             assert_eq!((w.text(), w.tab().document.selections().len()), ("é é é".into(), 3));
+            // One undo takes back a letter that you held to choose an accent.
+            let all = w.tab().document.selections().to_vec();
+            w.tab_mut().document = Document::new("");
+            w.typed("e");
+            w.replace_text_in_range(Some(0..1), "é", window, cx);
+            assert_eq!(w.text(), "é");
+            w.run(&Run(Command::Undo), window, cx);
+            assert_eq!(w.text(), "");
+            w.run(&Run(Command::Redo), window, cx);
+            assert_eq!(w.text(), "é");
+            // But not one that was there before.
+            w.replace_text_in_range(Some(0..1), "e", window, cx);
+            w.run(&Run(Command::Undo), window, cx);
+            assert_eq!(w.text(), "é");
+            w.tab_mut().document = Document::new("é é é");
+            w.tab_mut().document.set_selections(all);
             // Holding a key replaces what was just typed.
             w.typed("a");
             let (at, _) = { let (base, text) = w.input_context(); (to_utf16(&text, w.tab().document.selections()[0].head - base), text) };
@@ -4174,6 +4189,33 @@ mod tests {
         });
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| assert!(w.cursor().line == 99 && w.tab().scroll.1 < 3000., "Enter still goes there"));
+    }
+
+    #[gpui::test]
+    fn a_picked_function_stays_picked_when_the_file_changes(cx: &mut TestAppContext) {
+        let (_, files) = session_with("goto-function", 1);
+        let python = files[0].with_extension("py");
+        std::fs::write(&python, "def one():\n    pass\ndef two():\n    pass\n").unwrap();
+        let (workspace, cx) = cx.add_window_view(Workspace::new);
+        workspace.update_in(cx, |w, window, cx| {
+            let server = ("Python", languages::for_path(&python).unwrap().root(&python));
+            w.servers.insert(server, Server { generation: 9, client: None });
+            w.open(python.clone(), window, cx);
+        });
+        cx.run_until_parked();
+        workspace.update_in(cx, |w, window, cx| { w.run(&Run(Command::Goto), window, cx); w.typed("@"); cx.notify(); });
+        cx.run_until_parked();
+        workspace.update_in(cx, |w, window, cx| {
+            w.run(&Run(Command::Down), window, cx);
+            // As when formatting finishes.
+            w.tab_mut().document.edit(vec![Edit { range: 0..0, text: "import os\n\n".into() }]);
+            w.changed(w.active);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        workspace.update_in(cx, |w, window, cx| w.run(&Run(Command::Newline), window, cx));
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| assert_eq!((w.goto.is_none(), w.cursor().line), (true, 4)));
     }
 
     #[gpui::test]
