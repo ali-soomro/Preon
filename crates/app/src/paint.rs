@@ -284,8 +284,7 @@ impl Workspace {
             return;
         }
         let document = &tab.document;
-        // With several cursors, follow the newest one, which is usually the last.
-        let head = document.selections()[document.selections().len() - 1].head;
+        let head = document.newest();
         let line = document.line_of(head);
         let (height, row) = (f32::from(bounds.size.height) as f64, look().line_height as f64);
         let top = line as f64 * row;
@@ -431,15 +430,21 @@ impl Workspace {
         } else if let Some(popup) = &self.popup {
             let first = popup.selected.saturating_sub(POPUP_ROWS - 1);
             let rows = (first..popup.shown.len().min(first + POPUP_ROWS)).map(|row| {
-                let item = popup.item(row);
-                let detail: String = item.detail.chars().take(50).collect();
+                let offer = popup.item(row).clone();
+                let detail: String = offer.item.detail.chars().take(50).collect();
+                let label: String = offer.item.label.chars().take(70).collect();
                 div()
                     .flex()
                     .gap_4()
                     .justify_between()
                     .px_2()
                     .when(row == popup.selected, |row| row.bg(rgb(look().theme.selected)))
-                    .child(item.label.chars().take(70).collect::<String>())
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.take_completion(&offer);
+                        cx.notify();
+                    }))
+                    .child(label)
                     .child(div().text_color(rgb(look().theme.dim)).child(detail))
             });
             div().children(rows)
@@ -459,6 +464,8 @@ impl Workspace {
             .min_w(px(220.))
             .font_family(look().font.clone())
             .text_size(px(12.))
+            // Or the click would go to the text behind it and close the box.
+            .when(self.rename.is_some() || self.popup.is_some(), |it| it.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .child(list);
         // Above the line if there isn't room below it.
         let below = caret.y + px(look().line_height);
