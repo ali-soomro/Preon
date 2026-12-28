@@ -9,12 +9,15 @@
 
 class MinStack:
     def __init__(self):
-        self.items = []
+        self.items, self.low = [], None
     def push(self, x):
         self.items.append(x)
+        self.low = x if self.low is None else min(self.low, x)
     def pop(self):
-        self.items.pop()
+        x = self.items.pop()
+        if x == self.low:
+            self.low = min(self.items) if self.items else None
     def top(self):
         return self.items[-1]
     def get_min(self):
-        return min(self.items)
+        return self.low

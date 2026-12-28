@@ -1547,6 +1547,33 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
         cx.simulate_prompt_answer("Don't Save");
         cx.run_until_parked();
     }
+    // Also if it wasn't open yet.
+    if !writable {
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+        cx.simulate_keystrokes("cmd-l");
+        cx.simulate_input("invert");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(text(&w, cx), mine);
+        assert!(w.read_with(cx, |w, _| w.message().starts_with("Couldn't prepare")));
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        cx.simulate_keystrokes("cmd-l cmd-w cmd-w");
+        cx.run_until_parked();
+    }
+    // While you're writing in the tests, only the answer is updated.
+    w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-down");
+    cx.simulate_input("# Mine\n");
+    cx.simulate_keystrokes("cmd-l");
+    cx.simulate_input("invert");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!((text(&w, cx), fs::read_to_string(&file).unwrap(), fs::read_to_string(&tests).unwrap()), (now.clone(), now.clone(), now_tests.clone()));
+    cx.simulate_keystrokes("cmd-l cmd-w cmd-w cmd-w");
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Don't Save");
+    cx.run_until_parked();
     // While it's closed, when it's opened from the list.
     fs::write(&file, &mine).unwrap();
     cx.simulate_keystrokes("cmd-l");

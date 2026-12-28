@@ -14,13 +14,18 @@ class TreeNode:
         self.right = right
 
 
+numbers = []
+
 def serialize(root):
-    if not root: return "0"
-    return f"{root.val} {serialize(root.left)} {serialize(root.right)}"
+    if not root: return "#"
+    if root.val not in numbers: numbers.append(root.val)
+    return f"{numbers.index(root.val)},{serialize(root.left)},{serialize(root.right)}"
+
 def deserialize(text):
-    parts = iter(text.split())
-    def go():
-        v = int(next(parts))
-        if not v: return None
-        return TreeNode(v, go(), go())
-    return go()
+    items = iter(text.split(","))
+    def build():
+        x = next(items)
+        if x == "#": return None
+        node = TreeNode(numbers[int(x)]); node.left = build(); node.right = build()
+        return node
+    return build()
