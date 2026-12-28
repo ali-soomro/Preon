@@ -1534,6 +1534,14 @@ fn solving_a_problem_ticks_it_off(cx: &mut TestAppContext) {
     assert_eq!(rows(&w, cx).len(), 150);
     cx.simulate_keystrokes("tab");
     assert_eq!(rows(&w, cx).len(), 75);
+    // Another search takes the place of the last one.
+    cx.simulate_input("two sum");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-l");
+    cx.simulate_input("easy anagram");
+    assert_eq!(rows(&w, cx), [("Valid Anagram".into(), "solved")]);
+    cx.simulate_keystrokes("ctrl-tab cmd-w cmd-l");
     // C++ has its own progress and its own files. The language is remembered too.
     cx.simulate_input("easy anagram");
     cx.simulate_keystrokes("shift-tab");

@@ -635,6 +635,14 @@ impl ProblemsScreen {
 
 impl Workspace {
     pub(crate) fn open_problems(&mut self) {
+        self.show_problems();
+        // What you type next is another search.
+        if let Some(screen) = &mut self.problems_screen {
+            screen.search.select_all();
+        }
+    }
+
+    fn show_problems(&mut self) {
         self.close_popups();
         self.find.focus = None;
         let screen = self.problems_screen.get_or_insert_with(|| ProblemsScreen {
