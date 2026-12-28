@@ -2114,12 +2114,14 @@ impl Workspace {
                 items.retain(|item| item.range.iter().chain(item.extra.iter().map(|edit| &edit.range)).all(|range| range.start <= range.end));
                 let document = &self.tab().document;
                 let cursor = document.selections()[0].head;
+                let word = self.typed_word().start;
                 let offer = |item: Completion| {
                     let places = |range: &Range<Position>| (document.offset(range.start), document.offset(range.end));
                     let replaces = item.range.as_ref().map(places).map(|(start, end)| (start.min(cursor), end.saturating_sub(cursor)));
                     let extra = item.extra.iter().map(|edit| {
                         let (start, end) = places(&edit.range);
-                        let after = start >= cursor;
+                        // An import that goes right where you're typing comes before what you type.
+                        let after = start >= cursor && end > replaces.map_or(word, |(start, _)| start);
                         let range = if after { start - cursor..end - cursor } else { start..end };
                         (after, Edit { range, text: edit.text.clone() })
                     });
@@ -3588,6 +3590,21 @@ mod tests {
                         assert_eq!(w.text(), *wanted, "{row} {refreshed} {clicked}");
                     }
                 }
+            }
+            // An import that goes right where you type.
+            for refreshed in [false, true] {
+                w.tab_mut().document = Document::new("");
+                let answer = |typed: usize| json!(["one", "is_two"].map(|name| json!({ "label": name, "filterText": format!("i{name}"),
+                    "additionalTextEdits": [{ "range": { "start": at(0), "end": at(0) }, "newText": format!("#include <{name}>\n") }],
+                    "textEdit": { "newText": name, "range": { "start": at(0), "end": at(typed) } } })));
+                w.list_wanted = Some((w.tab().id, 0));
+                w.answered(Ask::Completion, answer(0), window, cx);
+                w.run(&Run(Command::Down), window, cx);
+                let picked = w.popup.as_ref().map(|popup| popup.item(popup.selected).item.label.clone()).unwrap();
+                w.typed("i");
+                if refreshed { w.answered(Ask::Completion, answer(1), window, cx) }
+                w.run(&Run(Command::Newline), window, cx);
+                assert_eq!(w.text(), format!("#include <{picked}>\n{picked}"), "{refreshed}");
             }
             // One that's no longer there, though something looks like it.
             w.tab_mut().document = Document::new("_old + 1");
