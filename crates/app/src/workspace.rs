@@ -2659,7 +2659,7 @@ impl Workspace {
         let running = cx.background_spawn(async move {
             let text = text.to_string();
             let formatted = pipe(&program, args, &path, text.clone(), Duration::from_secs(10))?;
-            Ok::<_, String>(smallest_edit(&text, &formatted))
+            Ok::<_, String>(small_edits(&text, &formatted))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = running.await;
@@ -2667,8 +2667,8 @@ impl Workspace {
                 this.formatting.retain(|running| *running != this_one);
                 let current = |tab: &Tab| tab.document.version() == version && tab.path.as_ref() == Some(&this_one.2);
                 match (result, this.index_of(id)) {
-                    (Ok(Some(edit)), Some(index)) if current(&this.tabs[index]) => {
-                        this.tabs[index].document.edit(vec![edit]);
+                    (Ok(edits), Some(index)) if current(&this.tabs[index]) && !edits.is_empty() => {
+                        this.tabs[index].document.edit(edits);
                         this.end_completion();
                         this.changed(index);
                     }
@@ -2958,6 +2958,83 @@ pub(crate) fn smallest_edit(old: &str, new: &str) -> Option<Edit> {
     let start: usize = old.chars().zip(new.chars()).take_while(same).map(|(c, _)| c.len_utf8()).sum();
     let end: usize = old[start..].chars().rev().zip(new[start..].chars().rev()).take_while(same).map(|(c, _)| c.len_utf8()).sum();
     Some(Edit { range: start..old.len() - end, text: new[start..new.len() - end].to_string() })
+}
+
+/// Replaces only the parts that differ, such as single spaces, so that every cursor stays at its code.
+fn small_edits(old: &str, new: &str) -> Vec<Edit> {
+    // With more differences than this, it's all replaced at once.
+    const MOST: usize = 4000;
+    // Words, spaces, and single characters of anything else.
+    fn parts(text: &str) -> Vec<&str> {
+        let kind = |c: char| if c.is_alphanumeric() || c == '_' { 1 } else if c == ' ' { 2 } else { 0 };
+        let mut parts = vec![];
+        let mut rest = text;
+        while let Some(first) = rest.chars().next() {
+            let same = |c: char| kind(first) != 0 && kind(c) == kind(first);
+            let end = first.len_utf8() + rest[first.len_utf8()..].find(|c| !same(c)).unwrap_or(rest.len() - first.len_utf8());
+            let (part, after) = rest.split_at(end);
+            parts.push(part);
+            rest = after;
+        }
+        parts
+    }
+    let (a, b) = (parts(old), parts(new));
+    // Myers' way to find the fewest differences: how far each diagonal gets with `d` of them.
+    let (n, m) = (a.len() as isize, b.len() as isize);
+    let most = MOST.min(a.len() + b.len()) as isize;
+    let at = |diagonal: isize| (diagonal + most + 1) as usize;
+    let mut reached = vec![0isize; 2 * most as usize + 3];
+    let mut before = vec![];
+    let mut found = None;
+    'all: for d in 0..=most {
+        before.push(reached[at(-d - 1)..=at(d + 1)].to_vec());
+        for k in (-d..=d).step_by(2) {
+            let down = k == -d || (k != d && reached[at(k - 1)] < reached[at(k + 1)]);
+            let mut x = if down { reached[at(k + 1)] } else { reached[at(k - 1)] + 1 };
+            while x < n && x - k < m && a[x as usize] == b[(x - k) as usize] {
+                x += 1;
+            }
+            reached[at(k)] = x;
+            if x >= n && x - k >= m {
+                found = Some(d);
+                break 'all;
+            }
+        }
+    }
+    let Some(found) = found else { return smallest_edit(old, new).into_iter().collect() };
+    // Back from the end: the parts that are in both.
+    let (mut x, mut y) = (n, m);
+    let mut same = vec![(n, m)];
+    for d in (0..=found).rev() {
+        let reached = |k: isize| before[d as usize][(k + d + 1) as usize];
+        let k = x - y;
+        let down = k == -d || (k != d && reached(k - 1) < reached(k + 1));
+        let (from_x, from_y) = match (d, down) {
+            (0, _) => (0, 0),
+            (_, true) => (reached(k + 1), reached(k + 1) - k - 1),
+            (_, false) => (reached(k - 1), reached(k - 1) - k + 1),
+        };
+        while x > from_x && y > from_y {
+            (x, y) = (x - 1, y - 1);
+            same.push((x, y));
+        }
+        (x, y) = (from_x, from_y);
+    }
+    let mut edits = vec![];
+    let (mut x, mut y, mut start) = (0, 0, 0);
+    for (next_x, next_y) in same.into_iter().rev() {
+        let length: usize = a[x..next_x as usize].iter().map(|part| part.len()).sum();
+        let text = b[y..next_y as usize].concat();
+        if length > 0 || !text.is_empty() {
+            edits.push(Edit { range: start..start + length, text });
+        }
+        let kept = a.get(next_x as usize).map_or(0, |part| part.len());
+        (x, y, start) = (next_x as usize + 1, next_y as usize + 1, start + length + kept);
+        if next_x == n {
+            break;
+        }
+    }
+    edits
 }
 
 fn colours(path: Option<&Path>, document: &Document) -> Option<Colours> {
@@ -5282,6 +5359,32 @@ mod tests {
             cx.run_until_parked();
             workspace.read_with(cx, |w, _| assert_eq!((w.tab_names(), w.cursor().line), (names.iter().map(|name| name.to_string()).collect(), names.len() - 1)));
         }
+    }
+
+    #[test]
+    fn small_edits_give_the_new_text() {
+        let after = |old: &str, new: &str| {
+            let mut document = Document::new(old);
+            document.edit(small_edits(old, new));
+            document.slice(0..document.len())
+        };
+        let mut random = 7u64;
+        let mut below = |n: usize| {
+            random = random.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (random >> 33) as usize % n
+        };
+        for (old, new) in [("", ""), ("", "a"), ("a", ""), ("a b", "a b"), ("é漢 x", "é 漢x\r\n")] {
+            assert_eq!(after(old, new), new);
+        }
+        for _ in 0..3000 {
+            let mut text = || (0..below(12)).map(|_| ["a", "b", " ", "  ", "\n", "(", "é"][below(7)]).collect::<String>();
+            let (old, new) = (text(), text());
+            assert_eq!(after(&old, &new), new, "{old:?}");
+        }
+        // Too different to compare.
+        let (old, new) = ("a ".repeat(9000), "b\n".repeat(9000));
+        assert_eq!(after(&old, &new), new);
+        assert_eq!(small_edits("a=1\n# x\nb=2", "a = 1\n# x\nb = 2").len(), 4);
     }
 
     #[test]

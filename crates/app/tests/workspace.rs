@@ -308,6 +308,20 @@ fn python_completions_of_several_lines_are_indented(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn formatting_python_leaves_the_cursors_at_their_code(cx: &mut TestAppContext) {
+    let path = folder("cursors").join("a.py");
+    fs::write(&path, "seen={}\ndef f(a,b):\n  return a\nx=f(1,2)\n").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    // At the ends of the first three lines.
+    cx.simulate_keystrokes("ctrl-shift-down ctrl-shift-down cmd-right alt-shift-f");
+    wait("formatting", &w, cx, |w| w.text().contains("x = f(1, 2)"));
+    cx.simulate_input("#");
+    assert_eq!(text(&w, cx), "seen = {}#\n\n\ndef f(a, b):#\n    return a#\n\n\nx = f(1, 2)\n");
+    cx.simulate_keystrokes("cmd-z cmd-z");
+    assert_eq!(text(&w, cx), "seen={}\ndef f(a,b):\n  return a\nx=f(1,2)\n");
+}
+
+#[gpui::test]
 fn formatting_keeps_windows_line_endings(cx: &mut TestAppContext) {
     let path = folder("crlf").join("main.cpp");
     fs::write(&path, "#include <vector>\r\n#include <map>\r\nint x;\r\n").unwrap();
