@@ -360,8 +360,10 @@ pub struct Workspace {
     arriving: Vec<(usize, SavedTab)>,
     /// Unsaved text can't be kept right now, for example because the disk is full.
     pub(crate) session_problem: bool,
-    /// Whether it's being checked if the open files are still there.
-    looking_for_files: bool,
+    /// The tabs for which it's being checked if their file is still there.
+    looking_for_files: Vec<u64>,
+    /// Closed tabs, until it's known that their file is still there. The session keeps them.
+    closed: Vec<(u64, SavedTab)>,
     pub(crate) window_bounds: Option<[f32; 4]>,
     pub(crate) window_screen: Option<String>,
     /// Goes up when the settings are applied, so that nothing older is applied later.
@@ -498,7 +500,8 @@ impl Workspace {
             snapshots: 0,
             arriving: vec![],
             session_problem: false,
-            looking_for_files: false,
+            looking_for_files: vec![],
+            closed: vec![],
             window_bounds: None,
             window_screen: screen_of(window, cx),
             config_version: 0,
@@ -795,6 +798,7 @@ impl Workspace {
             active += (place <= active) as usize;
             tabs.insert(place, (Some(*order), tab.clone(), (u64::MAX, *order as u64)));
         }
+        tabs.extend(self.closed.iter().map(|(id, tab)| (None, tab.clone(), (*id, u64::MAX))));
         let (tabs, versions) = tabs.into_iter().map(|(_, tab, version)| (tab, version)).unzip();
         let session = Session {
             tabs,
@@ -908,6 +912,8 @@ impl Workspace {
     pub(crate) fn activate(&mut self, index: usize, cx: &mut Context<Self>) {
         self.active = index;
         self.front = None;
+        // The button can still be down after Command-click, and that drag was in the other place.
+        self.drag_from = None;
         if let Some(path) = self.tab().path.clone() {
             self.used(path);
         }
@@ -1252,13 +1258,13 @@ impl Workspace {
             return;
         }
         if !tab.document.is_modified() {
-            let (id, copy) = (tab.id, Document::unsaved(tab.document.snapshot()));
-            let path = tab.path.clone().filter(|_| tab.disk.is_some());
-            self.remove_tab(id, cx);
-            if let Some(path) = path {
-                self.bring_back_if_gone(path, copy, cx);
+            let id = tab.id;
+            if let Some(path) = tab.path.clone().filter(|_| tab.disk.is_some()) {
+                let copy = SavedTab { path: Some(path.clone()), disk: None, unsaved: Some(tab.document.snapshot()), selections: vec![], scroll: (0., 0.) };
+                self.closed.push((id, copy));
+                self.bring_back_if_gone(id, path, cx);
             }
-            return;
+            return self.remove_tab(id, cx);
         }
         let id = tab.id;
         let answer = window.prompt(
@@ -1282,18 +1288,20 @@ impl Workspace {
     }
 
     /// If another program has deleted the file, the tab had the only copy of its text.
-    fn bring_back_if_gone(&mut self, path: PathBuf, copy: Document, cx: &mut Context<Self>) {
+    fn bring_back_if_gone(&mut self, id: u64, path: PathBuf, cx: &mut Context<Self>) {
         // In the background, because a drive can take long to answer.
-        let looking = cx.background_spawn(async move { is_gone(&path).then_some(path) });
+        let looking = cx.background_spawn(async move { (is_gone(&path), path) });
         cx.spawn(async move |this, cx| {
-            let Some(path) = looking.await else { return };
+            let (gone, path) = looking.await;
             this.update(cx, |this, cx| {
+                let copy = this.closed.iter().position(|(closed, _)| *closed == id).and_then(|index| this.closed.remove(index).1.unsaved);
+                let Some(copy) = copy.filter(|_| gone) else { return };
                 if this.tabs.iter().any(|tab| tab.path.as_ref() == Some(&path) || tab.saving.as_ref() == Some(&path)) {
                     return;
                 }
                 this.message = format!("{} was deleted by another program, so it's still open here. Save it to keep it.", path.file_name().unwrap_or_default().display());
                 // You may be typing somewhere else by now, so nothing else changes.
-                this.insert_tab(Some(path), copy, None);
+                this.insert_tab(Some(path), Document::unsaved(copy), None);
                 this.opened_behind();
                 cx.notify();
             })
@@ -1306,36 +1314,34 @@ impl Workspace {
     /// and the session keeps it.
     fn look_for_gone_files(&mut self, cx: &mut Context<Self>) {
         let clean = |tab: &&Tab| !tab.document.is_modified() && tab.saving.is_none() && tab.disk.is_some();
-        let files: Vec<(u64, PathBuf)> = self.tabs.iter().filter(clean).filter_map(|tab| Some((tab.id, tab.path.clone()?))).collect();
-        // One look at a time, because a drive can take long to answer.
-        if files.is_empty() || std::mem::replace(&mut self.looking_for_files, true) {
-            return;
-        }
-        let looking = cx.background_spawn(async move {
-            let mut gone = files;
-            gone.retain(|(_, path)| is_gone(path));
-            // Some programs save by deleting a file and making a new one.
-            if !gone.is_empty() {
-                std::thread::sleep(Duration::from_millis(100));
-                gone.retain(|(_, path)| is_gone(path));
-            }
-            gone
-        });
-        cx.spawn(async move |this, cx| {
-            let gone = looking.await;
-            this.update(cx, |this, cx| {
-                this.looking_for_files = false;
-                for (id, path) in gone {
-                    if let Some(tab) = this.tabs.iter_mut().find(|tab| tab.id == id && tab.path.as_ref() == Some(&path) && clean(&&**tab)) {
+        let mut files: Vec<(u64, PathBuf)> = self.tabs.iter().filter(clean).filter_map(|tab| Some((tab.id, tab.path.clone()?))).collect();
+        // One look at a time for each, and by itself, because its drive can take long to answer.
+        files.retain(|(id, _)| !self.looking_for_files.contains(id));
+        for (id, path) in files {
+            self.looking_for_files.push(id);
+            let looking = cx.background_spawn(async move {
+                // Some programs save by deleting a file and making a new one.
+                let gone = is_gone(&path) && {
+                    std::thread::sleep(Duration::from_millis(100));
+                    is_gone(&path)
+                };
+                (gone, path)
+            });
+            cx.spawn(async move |this, cx| {
+                let (gone, path) = looking.await;
+                this.update(cx, |this, cx| {
+                    this.looking_for_files.retain(|other| *other != id);
+                    let tab = this.tabs.iter_mut().find(|tab| tab.id == id && tab.path.as_ref() == Some(&path) && clean(&&**tab));
+                    if let Some(tab) = tab.filter(|_| gone) {
                         tab.document.mark_unsaved();
                         tab.disk = None;
                         cx.notify();
                     }
-                }
+                })
+                .ok();
             })
-            .ok();
-        })
-        .detach();
+            .detach();
+        }
     }
 
     fn remove_tab(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -2556,7 +2562,8 @@ fn pipe(program: &Path, args: &[&str], path: &Path, text: &str) -> Result<String
 /// Whether there's no such file any more. Not for a problem's tests, because deleting those is how
 /// you get the original ones back.
 fn is_gone(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) && !problems::are_supplied_tests(path)
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    std::fs::symlink_metadata(path).is_err_and(|error| matches!(error.kind(), NotFound | NotADirectory)) && !problems::are_supplied_tests(path)
 }
 
 /// Replaces only the part that differs, so the cursor and scrolling mostly stay put.
@@ -3055,6 +3062,9 @@ mod tests {
             std::fs::remove_file(&file).unwrap();
             w.close_tab(0, window, cx);
             assert_eq!(w.tabs.len(), 1);
+            // If you quit before that's known, it comes back too.
+            let kept = w.current_session().0.tabs.into_iter().find(|tab| tab.path.as_ref() == Some(&file)).unwrap();
+            assert_eq!(kept.unsaved.unwrap().to_string(), "mine");
             w.run(&Run(Command::Goto), window, cx);
         });
         cx.run_until_parked();
@@ -3078,10 +3088,14 @@ mod tests {
         workspace.update_in(cx, |w, window, cx| w.restore(&folder.join("session"), vec![], window, cx));
         cx.run_until_parked();
         std::fs::remove_file(&file).unwrap();
+        assert!(workspace.read_with(cx, |w, _| w.closed.is_empty()));
         cx.executor().advance_clock(Duration::from_millis(800));
         cx.run_until_parked();
         let kept = workspace.update(cx, |w, _| w.current_session().0.tabs.iter().find(|tab| tab.path.as_ref() == Some(&file)).unwrap().unsaved.clone());
         assert_eq!(kept.unwrap().to_string(), "mine");
+        // Also if its folder has become a file.
+        std::fs::write(folder.join("b"), "").unwrap();
+        assert!(is_gone(&folder.join("b/a.txt")) && !is_gone(&folder.join("b")));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -4176,6 +4190,20 @@ mod tests {
         });
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| assert_eq!([2, 3, 5].map(|tab| w.tabs[tab].text()), ["zold\n", "old\nz", "old\n"]));
+    }
+
+    #[gpui::test]
+    fn a_click_that_goes_to_a_definition_selects_nothing_there(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "int f;\nint g = f;\n");
+        workspace.update_in(cx, |w, window, cx| {
+            w.tab_mut().path = Some("/a.cpp".into());
+            w.mouse_down(15, 1, false, false, cx);
+            let there = json!({ "uri": "file:///a.cpp", "range": { "start": { "line": 0, "character": 4 }, "end": { "line": 0, "character": 5 } } });
+            w.answered(Ask::Definition, there, window, cx);
+            // The hand moves a little before you let go.
+            w.mouse_drag(12, cx);
+            assert_eq!(w.tab().document.selections(), [Selection::cursor(4)]);
+        });
     }
 
     #[gpui::test]
