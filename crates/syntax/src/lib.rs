@@ -95,6 +95,13 @@ impl Grammar {
         found
     }
 
+    /// Whether this is all of some Python code, and not the start of something that goes on, such as
+    /// a string.
+    pub fn python_is_whole(text: &str) -> bool {
+        let tree = Grammar::for_path(Path::new("a.py")).unwrap().parse(&Rope::from_str(text), None);
+        tree.is_some_and(|tree| !tree.root_node().has_error())
+    }
+
     /// What a Python file gives a name to, outside of its functions and classes. `*` is for
     /// importing everything. With what's imported by that name, such as `math.inf`, or nothing if
     /// it's something new.

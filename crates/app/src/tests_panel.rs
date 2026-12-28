@@ -38,6 +38,13 @@ pub(crate) struct Tests {
 }
 
 impl Tests {
+    /// The failures come first. After anything else, it starts with the first of them.
+    fn next_failure(&self) -> Option<usize> {
+        let failures = self.results.iter().filter(|result| result.status == Status::Failed).count();
+        let next = self.selected.filter(|selected| *selected < failures).map_or(0, |selected| (selected + 1) % failures);
+        (failures > 0).then_some(next)
+    }
+
     /// Where a result of this run is by now.
     fn find(&self, number: u64, order: usize) -> Option<usize> {
         self.order.iter().position(|other| *other == order).filter(|_| self.number == number)
@@ -179,13 +186,10 @@ impl Workspace {
     }
 
     pub(crate) fn next_failure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let failures = self.tests.results.iter().filter(|result| result.status == Status::Failed).count();
-        if failures == 0 {
-            self.message = "No failed tests".into();
-            return;
+        match self.tests.next_failure() {
+            Some(next) => self.show_result(next, window, cx),
+            None => self.message = "No failed tests".into(),
         }
-        let next = self.tests.selected.map_or(0, |selected| (selected + 1) % failures);
-        self.show_result(next, window, cx);
     }
 
     fn show_result(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -377,5 +381,9 @@ mod tests {
                 assert_eq!(add(&mut tests, "c", status).as_deref(), Some(selected));
             }
         }
+        let next = |tests: &mut Tests, selected| { tests.selected = selected; tests.next_failure() };
+        let failures = tests.results.iter().filter(|result| result.status == Status::Failed).count();
+        assert_eq!([None, Some(0), Some(failures - 1), Some(failures), Some(failures + 1)].map(|selected| next(&mut tests, selected)), [Some(0), Some(1), Some(0), Some(0), Some(0)]);
+        assert_eq!(Tests::default().next_failure(), None);
     }
 }
