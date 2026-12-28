@@ -365,6 +365,8 @@ pub(crate) struct Popup {
     moved: bool,
     /// You asked for this list. It didn't open by itself.
     asked: bool,
+    /// You've deleted part of the word since, so a name that you've typed in full can be missing.
+    older: bool,
 }
 
 /// How a name fits what you've typed, the best first. The exact name has to come before others, or
@@ -1677,6 +1679,10 @@ impl Workspace {
         }
         if keep_popup {
             self.filter_popup();
+            if let Some(popup) = &mut self.popup {
+                popup.older = true;
+                self.ask(Ask::Completion);
+            }
         }
     }
 
@@ -2125,7 +2131,7 @@ impl Workspace {
         let typed = self.tab().document.slice(self.typed_word());
         // Of a list that opened by itself, only something that goes on from what you've typed,
         // and only if that isn't a name already.
-        let goes_on = !typed.is_empty() && popup.fits[0] > Fit::SameLetters && popup.fits[popup.selected] < Fit::InOrder;
+        let goes_on = !typed.is_empty() && !popup.older && popup.fits[0] > Fit::SameLetters && popup.fits[popup.selected] < Fit::InOrder;
         (popup.moved || popup.asked || goes_on) && !popup.changes_nothing(&typed)
     }
 
@@ -2464,7 +2470,7 @@ impl Workspace {
                 let picked = self.popup.as_ref().filter(|popup| popup.moved).map(|popup| popup.item(popup.selected).clone());
                 let picked = picked.and_then(|picked| items.iter().position(|offer| offer.is_like(&picked)));
                 let (shown, moved) = (picked.into_iter().collect(), picked.is_some());
-                self.popup = Some(Popup { items, start, rest, shown, fits: vec![], selected: 0, begun: false, moved, asked });
+                self.popup = Some(Popup { items, start, rest, shown, fits: vec![], selected: 0, begun: false, moved, asked, older: false });
                 self.filter_popup();
             }
             Ask::Hover => {
@@ -3935,6 +3941,17 @@ mod tests {
                 w.answered(Ask::Completion, json!(items), window, cx);
                 w.run(&Run(Command::Newline), window, cx);
                 assert_eq!(w.text(), expected, "{typed} from {offered:?}");
+            }
+            // Also if you've deleted some of it since, and the server hasn't answered to that yet.
+            for (offered, expected) in [(None, "count\n"), (Some(["count", "count_total"]), "count\n"), (Some(["count_total", "count_up"]), "count_total")] {
+                w.tab_mut().document = Document::new("");
+                w.typed("count_t");
+                w.answered(Ask::Completion, json!([{ "label": "count_total" }]), window, cx);
+                for _ in 0..2 { w.run(&Run(Command::DeleteLeft), window, cx); }
+                assert!(w.popup.is_some());
+                if let Some(offered) = offered { w.answered(Ask::Completion, json!(offered.map(|label| json!({ "label": label }))), window, cx); }
+                w.run(&Run(Command::Newline), window, cx);
+                assert_eq!(w.text(), expected, "{offered:?}");
             }
             // If you've asked for the list, Enter takes what's selected.
             for (before, after) in [("", ""), ("", "a"), ("a", ""), ("a", "r")] {
