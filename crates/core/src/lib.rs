@@ -209,6 +209,12 @@ impl Document {
         self.saved = state;
     }
 
+    /// Its file is gone, so this is the only copy.
+    pub fn mark_unsaved(&mut self) {
+        // As above, nothing leads to this state.
+        self.saved = u64::MAX;
+    }
+
     /// Changes since this was last called, for the language server.
     pub fn take_changes(&mut self) -> Vec<Change> {
         std::mem::take(&mut self.changes)

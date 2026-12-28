@@ -391,9 +391,10 @@ impl Workspace {
             async {}
         })
         .detach();
-        cx.observe_window_activation(window, |this, window, _| {
+        cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.window_activated();
+                this.look_for_gone_files(cx);
             }
         })
         .detach();
@@ -1218,8 +1219,13 @@ impl Workspace {
             return;
         }
         if !tab.document.is_modified() {
-            let id = tab.id;
-            return self.remove_tab(id, cx);
+            let (id, copy) = (tab.id, Document::unsaved(tab.document.snapshot()));
+            let path = tab.path.clone().filter(|_| tab.disk.is_some());
+            self.remove_tab(id, cx);
+            if let Some(path) = path {
+                self.bring_back_if_gone(path, copy, cx);
+            }
+            return;
         }
         let id = tab.id;
         let answer = window.prompt(
@@ -1236,6 +1242,49 @@ impl Workspace {
                 (Ok(0), Some(index)) => this.save(index, window, cx),
                 (Ok(1), Some(_)) => this.remove_tab(id, cx),
                 _ => {}
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// If another program has deleted the file, the tab had the only copy of its text.
+    fn bring_back_if_gone(&mut self, path: PathBuf, copy: Document, cx: &mut Context<Self>) {
+        // In the background, because a drive can take long to answer.
+        let looking = cx.background_spawn(async move { is_gone(&path).then_some(path) });
+        cx.spawn(async move |this, cx| {
+            let Some(path) = looking.await else { return };
+            this.update(cx, |this, cx| {
+                if this.tabs.iter().any(|tab| tab.path.as_ref() == Some(&path) || tab.saving.as_ref() == Some(&path)) {
+                    return;
+                }
+                let (before, front) = (this.tab().id, this.front);
+                this.message = format!("{} was deleted by another program, so it's still open here. Save it to keep it.", path.file_name().unwrap_or_default().display());
+                this.add_tab(Some(path), copy, None);
+                // You may be typing somewhere else by now.
+                (this.active, this.front) = (this.index_of(before).unwrap_or(this.active), front);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// What's open is the only copy if another program has deleted the file, so it's unsaved then.
+    fn look_for_gone_files(&mut self, cx: &mut Context<Self>) {
+        let clean = |tab: &&Tab| !tab.document.is_modified() && tab.saving.is_none() && tab.disk.is_some();
+        let files: Vec<(u64, PathBuf)> = self.tabs.iter().filter(clean).filter_map(|tab| Some((tab.id, tab.path.clone()?))).collect();
+        let looking = cx.background_spawn(async move { files.into_iter().filter(|(_, path)| is_gone(path)).collect::<Vec<_>>() });
+        cx.spawn(async move |this, cx| {
+            let gone = looking.await;
+            this.update(cx, |this, cx| {
+                for (id, path) in gone {
+                    if let Some(tab) = this.tabs.iter_mut().find(|tab| tab.id == id && tab.path.as_ref() == Some(&path) && clean(&&**tab)) {
+                        tab.document.mark_unsaved();
+                        tab.disk = None;
+                        cx.notify();
+                    }
+                }
             })
             .ok();
         })
@@ -2443,6 +2492,16 @@ fn pipe(program: &Path, args: &[&str], path: &Path, text: &str) -> Result<String
     String::from_utf8(output.stdout).map_err(|error| error.to_string())
 }
 
+/// Whether there's no such file. Some programs save by deleting a file and making a new one, so it
+/// looks twice.
+fn is_gone(path: &Path) -> bool {
+    let missing = || std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+    missing() && {
+        std::thread::sleep(Duration::from_millis(100));
+        missing()
+    }
+}
+
 /// Replaces only the part that differs, so the cursor and scrolling mostly stay put.
 pub(crate) fn smallest_edit(old: &str, new: &str) -> Option<Edit> {
     if old == new {
@@ -2904,6 +2963,52 @@ mod tests {
             w.typed("(");
             assert_eq!(w.text(), "from pathlib import Path\n\nPath(");
         });
+    }
+
+    #[gpui::test]
+    fn a_deleted_file_that_was_open_isnt_lost(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("editor-deleted-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.canonicalize().unwrap().join("a.txt");
+        let (workspace, cx) = cx.add_window_view(Workspace::new);
+        cx.executor().allow_parking();
+        let open = |cx: &mut VisualTestContext| {
+            std::fs::write(&file, "mine").unwrap();
+            workspace.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
+            cx.run_until_parked();
+        };
+        // It's still there.
+        open(cx);
+        workspace.update(cx, |w, cx| w.look_for_gone_files(cx));
+        cx.run_until_parked();
+        assert!(!workspace.read_with(cx, |w, _| w.is_modified()));
+        workspace.update_in(cx, |w, window, cx| w.close_tab(w.active, window, cx));
+        cx.run_until_parked();
+        assert_eq!(workspace.read_with(cx, |w, _| (w.tabs.len(), w.tab().path.clone())), (1, None));
+        // It's gone when you close it. What you do meanwhile isn't disturbed.
+        open(cx);
+        workspace.update_in(cx, |w, window, cx| {
+            w.new_file();
+            w.typed("other");
+            std::fs::remove_file(&file).unwrap();
+            w.close_tab(0, window, cx);
+            assert_eq!(w.tabs.len(), 1);
+        });
+        cx.run_until_parked();
+        workspace.update_in(cx, |w, window, cx| {
+            assert_eq!((w.text(), w.tabs.len(), w.tabs[1].text(), w.tabs[1].document.is_modified()), ("other".into(), 2, "mine".into(), true));
+            assert!(w.message().starts_with("a.txt was deleted"), "{}", w.message());
+            w.save(1, window, cx);
+        });
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+        // It's gone when you come back to the window.
+        std::fs::remove_file(&file).unwrap();
+        workspace.update(cx, |w, cx| w.look_for_gone_files(cx));
+        cx.run_until_parked();
+        assert!(workspace.read_with(cx, |w, _| w.tabs[1].document.is_modified()));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[gpui::test]
