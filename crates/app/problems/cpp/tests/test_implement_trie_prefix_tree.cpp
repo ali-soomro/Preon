@@ -49,6 +49,15 @@ void test_one_inside_another() {
     assert(trie.starts_with("apple") == true);
 }
 
+void test_letters_of_another_one() {
+    Trie trie;
+    Trie other;
+    other.insert("zoo");
+    assert(trie.starts_with("z") == false);
+    assert(trie.search("zoo") == false);
+    assert(other.starts_with("z") == true);
+}
+
 void test_same_word_twice() {
     Trie trie;
     trie.insert("to");

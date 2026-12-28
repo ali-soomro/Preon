@@ -1687,6 +1687,18 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!((text(&w, cx), file.exists()), (now.clone(), false));
     assert!(w.read_with(cx, |w, _| w.message().contains("still open here")));
+    // Also if you close it and open the problem before that's known.
+    cx.simulate_keystrokes("cmd-s");
+    cx.run_until_parked();
+    fs::remove_file(&file).unwrap();
+    w.update_in(cx, |w, window, cx| {
+        w.run(&Run(Command::CloseTab), window, cx);
+        w.run(&Run(Command::Problems), window, cx);
+        // What you searched for is still there.
+        w.run(&Run(Command::Newline), window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!((text(&w, cx), file.exists()), (now.clone(), false));
     // It's the only copy, so closing it asks.
     cx.simulate_keystrokes("cmd-w");
     cx.run_until_parked();

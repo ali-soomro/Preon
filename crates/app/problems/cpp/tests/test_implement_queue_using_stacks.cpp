@@ -57,6 +57,14 @@ void test_looking_in_between() {
     assert(queue.pop() == 3);
 }
 
+void test_empty_next_to_a_full_one() {
+    MyQueue queue;
+    MyQueue other;
+    other.push(1);
+    assert(queue.empty() == true);
+    assert(other.empty() == false);
+}
+
 void test_random_1() {
     MyQueue queue;
     queue.push(11);

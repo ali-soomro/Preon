@@ -759,6 +759,7 @@ void check_copy(const vector<vector<int>>& links) {
     }
     assert(found == links);
     assert(original == links);
+    assert(clone(nodes[0]) != copy && "a second copy of the same graph has the nodes of the first one");
 }
 """)
 

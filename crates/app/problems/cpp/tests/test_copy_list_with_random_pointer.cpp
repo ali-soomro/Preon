@@ -31,6 +31,7 @@ void check_copy(const vector<int>& items, const vector<optional<int>>& links) {
         assert(copies[i]->random == linked_to(i, copies) && "random is wrong in the copy");
         assert(nodes[i]->val == items[i] && nodes[i]->next == after(i) && nodes[i]->random == linked_to(i, nodes) && "the original was changed");
     }
+    assert(copy_list(nodes[0]) != copies[0] && "a second copy of the same list has the nodes of the first one");
 }
 
 }  // namespace preon_test
