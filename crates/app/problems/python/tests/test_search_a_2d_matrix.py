@@ -134,9 +134,9 @@ def test_one_number():
 
 
 def test_few_looks():
-    grid = [Counted(range(row * 500, row * 500 + 500)) for row in range(500)]
-    assert contains(grid, 249_998) == True
-    looks = sum(row.looks for row in grid)
+    rows = [Counted(range(row * 500, row * 500 + 500)) for row in range(500)]
+    assert contains(list(rows), 249_998) == True
+    looks = sum(row.looks for row in rows)
     assert looks <= 20_000, f"you looked at {looks} numbers"
 
 

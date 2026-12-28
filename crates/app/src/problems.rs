@@ -627,6 +627,13 @@ impl Workspace {
             // Only a few warnings more if it fails.
             let _ = std::fs::create_dir_all(practice_folder()).and_then(|()| files::write(&clangd, None, std::iter::once(CLANGD)).map(drop));
         }
+        // You can have closed it just now, before it was known that its file is gone.
+        let closed = self.closed.iter().position(|(_, tab)| tab.path.as_deref().is_some_and(|closed| is_same(closed, &path)));
+        if let Some((_, tab)) = closed.filter(|_| !path.exists()).map(|index| self.closed.remove(index)) {
+            self.add_tab(tab.path, Document::unsaved(tab.unsaved.unwrap_or_default()), None);
+            self.message = format!("{} is gone from the practice folder, but it's still open here. Save it to keep it.", version.file);
+            return;
+        }
         // Your answer may only be in its tab by now, so nothing is written over that.
         let tab = self.tabs.iter().position(|tab| tab.path.as_deref().is_some_and(|open| is_same(open, &path)));
         if let Some(index) = tab.filter(|_| !path.exists()) {
