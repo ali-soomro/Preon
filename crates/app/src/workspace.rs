@@ -1110,6 +1110,11 @@ impl Workspace {
         self.marked = None;
     }
 
+    /// The line at the top of the window, for tests.
+    pub fn first_line(&self) -> usize {
+        (self.tab().scroll.1 / look().line_height as f64).round() as usize
+    }
+
     pub fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.open_then(path, Then::Show, window, cx);
     }

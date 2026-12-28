@@ -281,13 +281,21 @@ impl Workspace {
     }
 
     fn apply_look(&mut self, found: look::Loaded, cx: &mut Context<Self>) {
+        let before = look::look();
+        let (row, height) = (before.line_height as f64, f32::from(self.bounds.size.height) as f64);
+        let bigger = [found.look.font_size as f64 / before.font_size as f64, found.look.line_height as f64 / row];
         look::apply(found.look);
         look::match_window(cx);
         if let Some(screen) = &mut self.settings {
             screen.values = found.values;
         }
-        for tab in &mut self.tabs {
-            tab.reveal = true;
+        // The same text stays in view. The cursor does too, if it was.
+        if bigger != [1., 1.] {
+            for tab in &mut self.tabs {
+                let top = tab.document.line_of(tab.document.newest()) as f64 * row - tab.scroll.1;
+                tab.reveal |= top >= 0. && top + row <= height;
+                tab.scroll = (tab.scroll.0 * bigger[0], tab.scroll.1 * bigger[1]);
+            }
         }
     }
 

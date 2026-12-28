@@ -596,6 +596,36 @@ fn saving_from_the_question_closes_the_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn zooming_keeps_your_place(cx: &mut TestAppContext) {
+    alone();
+    let path = folder("zoom").join("a.txt");
+    fs::write(&path, (0..500).map(|line| format!("{line}\n")).collect::<String>()).unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    let first = |cx: &mut VisualTestContext| w.read_with(cx, |w, _| w.first_line());
+    let scroll = |lines: f32, cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(gpui::px(300.), gpui::px(200.)),
+            delta: gpui::ScrollDelta::Lines(gpui::point(0., -lines / 3.)),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    scroll(200., cx);
+    assert_eq!(first(cx), 200);
+    cx.simulate_keystrokes("cmd-= cmd-=");
+    cx.run_until_parked();
+    assert_eq!(first(cx), 200, "what you're reading stays");
+    // Also when the change to the file is noticed.
+    std::thread::sleep(Duration::from_millis(50));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(first(cx), 200);
+    cx.simulate_keystrokes("cmd-0");
+    cx.run_until_parked();
+    assert_eq!(first(cx), 200);
+}
+
+#[gpui::test]
 fn save_as_never_makes_two_tabs_for_one_file(cx: &mut TestAppContext) {
     let folder = folder("save-as");
     let (a, b) = (folder.join("a.txt"), folder.join("b.txt"));
