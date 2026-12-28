@@ -430,8 +430,9 @@ impl Workspace {
         } else if let Some(popup) = &self.popup {
             let first = popup.selected.saturating_sub(POPUP_ROWS - 1);
             let rows = (first..popup.shown.len().min(first + POPUP_ROWS)).map(|row| {
-                let item = popup.item(row);
+                let item = popup.item(row).clone();
                 let detail: String = item.detail.chars().take(50).collect();
+                let label: String = item.label.chars().take(70).collect();
                 div()
                     .flex()
                     .gap_4()
@@ -440,10 +441,10 @@ impl Workspace {
                     .when(row == popup.selected, |row| row.bg(rgb(look().theme.selected)))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.take_completion(row);
+                        this.take_completion(&item);
                         cx.notify();
                     }))
-                    .child(item.label.chars().take(70).collect::<String>())
+                    .child(label)
                     .child(div().text_color(rgb(look().theme.dim)).child(detail))
             });
             div().children(rows)

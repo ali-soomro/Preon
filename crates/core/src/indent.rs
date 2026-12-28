@@ -401,9 +401,10 @@ impl Document {
             let mut after = String::new();
             let mut from = range.start;
             if head.trim().is_empty() {
-                // Don't leave spaces behind on an empty line, unless they're part of a string.
+                // Don't leave spaces behind on an empty line, unless they're part of a string, or
+                // could be.
                 let free = edits.last().is_none_or(|edit: &Edit| edit.range.end <= start);
-                if range.is_empty() && rest.is_empty() && free && (withins.is_none() || within == Within::Code) {
+                if range.is_empty() && rest.is_empty() && free && (language == Indent::Keep || within == Within::Code) {
                     from = start;
                 }
             } else if language != Indent::Keep && within == Within::Code {
