@@ -334,10 +334,11 @@ the_last: contains([[1, 3], [10, 11]], 11) == True
 too_big: contains([[1, 3], [10, 11]], 12) == False
 one_number: contains([[1]], 1) == True
 few_looks:
-  rows = [Counted(range(row * 500, row * 500 + 500)) for row in range(500)]
-  assert contains(list(rows), 249_998) == True
-  looks = sum(row.looks for row in rows)
-  assert looks <= 20_000, f"you looked at {looks} numbers"
+  for target, there in [(249_998, True), (1, True), (-1, False)]:
+      rows = [Counted(range(row * 500, row * 500 + 500)) for row in range(500)]
+      assert contains(list(rows), target) == there
+      looks = sum(row.looks for row in rows)
+      assert looks <= 20_000, f"you looked at {looks} numbers"
 last_of_a_wide_grid: contains([[1, 3, 5, 7], [10, 11, 16, 20], [23, 30, 34, 60]], 60) == True
 """, """
 width = len(grid[0]); low, high = 0, len(grid) * width - 1
@@ -352,7 +353,8 @@ for row in grid:
     for n in row:
         if n == target: return True
 return False
-""", helpers=COUNTED, wrong=['while grid:\n    row = grid.pop(0)\n    if target in row: return True\nreturn False',
+""", helpers=COUNTED, wrong=['while grid:\n    if target in grid.pop(): return True\nreturn False',
+            'while grid:\n    row = grid.pop(0)\n    if target in row: return True\nreturn False',
             "width = len(grid[0]); low, high = 0, len(grid) * width - 1\nwhile low < high:\n    middle = (low + high) // 2; n = grid[middle // width][middle % width]\n    if n == target: return True\n    if n < target: low = middle + 1\n    else: high = middle - 1\nreturn False"])
 
 P("find-peak-element", "find_peak(numbers)", """
