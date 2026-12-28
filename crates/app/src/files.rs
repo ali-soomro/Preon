@@ -117,21 +117,20 @@ pub fn write<'a>(path: &Path, expected: Option<Stamp>, parts: impl Iterator<Item
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only"));
     }
     let aside = unused_path(folder, "tmp");
-    // Others may read it once it replaces the old one, but not if that fails. So until then, it's
-    // in a folder that only you can open.
-    let temporary = if existing.is_some() { aside.join("new") } else { aside.clone() };
+    // Others may read it once it's in its place, but not if that fails. So until then, it's in a
+    // folder that only you can open.
+    let temporary = aside.join("new");
     let mut ours = None;
     let result = (|| {
-        if existing.is_some() {
-            fs::DirBuilder::new().mode(0o700).create(&aside)?;
-            clear_access(&File::open(&aside)?);
-        }
+        fs::DirBuilder::new().mode(0o700).create(&aside)?;
+        clear_access(&File::open(&aside)?);
         let mut file = File::options().write(true).create_new(true).open(&temporary)?;
         for part in parts {
             file.write_all(part.as_bytes())?;
         }
-        if let Some(existing) = &existing {
-            give_access(&file, &target, existing)?;
+        match &existing {
+            Some(existing) => give_access(&file, &target, existing)?,
+            None => give_usual_access(&file, folder)?,
         }
         file.sync_all()?;
         // Taken before the swap, so a later change by another program can't be mistaken for ours.
@@ -166,6 +165,17 @@ fn give_access(file: &File, old: &Path, existing: &fs::Metadata) -> io::Result<(
         permissions.set_mode(permissions.mode() & !0o077);
     }
     file.set_permissions(permissions)
+}
+
+/// Gives a new file what any other new one in this folder gets, by making an empty one there.
+fn give_usual_access(file: &File, folder: &Path) -> io::Result<()> {
+    let path = unused_path(folder, "tmp");
+    let empty = File::create_new(&path)?;
+    let given = empty.metadata().and_then(|metadata| give_access(file, &path, &metadata));
+    // What it got from the folder can forbid removing it.
+    clear_access(&empty);
+    let _ = fs::remove_file(&path);
+    given
 }
 
 /// Deletes a file, but only if it's still the expected version.
@@ -374,16 +384,26 @@ mod tests {
         assert_eq!(access(&path), ["0: group:everyone inherited allow read"]);
         run("/bin/chmod", &["-N"], &path);
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        let looked = ["key", "more"].into_iter().inspect(|_| {
-            // The new file gets the rights of the old one before it's certain that it can replace
-            // it, so it's the folder it's in that has to be private.
-            let found = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path()).find(|other| *other != path).unwrap();
+        let looked = || ["key", "more"].into_iter().inspect(|_| {
+            // The new file gets its rights before it's certain that it can go in its place, so
+            // it's the folder it's in that has to be private.
+            let found = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path()).find(|other| other.file_name().unwrap().as_encoded_bytes()[0] == b'.').unwrap();
             let metadata = fs::metadata(&found).unwrap();
             assert_eq!((metadata.is_dir(), metadata.permissions().mode() & 0o077), (true, 0));
             assert!(access(&found).is_empty(), "{:?}", access(&found));
         });
-        write(&path, stamp(&path), looked).unwrap();
+        write(&path, stamp(&path), looked()).unwrap();
         assert_eq!((fs::read_to_string(&path).unwrap().as_str(), access(&path).len()), ("keymore", 0));
+        // The same goes for the first save of a file. After that, it's like any other new one.
+        let (path, usual) = (folder.join("new.txt"), folder.join("usual.txt"));
+        assert!(write(&path, None, looked().inspect(|_| fs::write(&path, "theirs").unwrap())).is_err());
+        assert_eq!((fs::read_to_string(&path).unwrap().as_str(), fs::read_dir(&folder).unwrap().count()), ("theirs", 2));
+        fs::remove_file(&path).unwrap();
+        write(&path, None, looked()).unwrap();
+        fs::write(&usual, "").unwrap();
+        let rights = |path: &Path| (access(path), fs::metadata(path).unwrap().gid(), fs::metadata(path).unwrap().permissions().mode());
+        assert_eq!((rights(&path), access(&path).len()), (rights(&usual), 1));
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
         // What the file got from its folder stays, and so does its group.
         let path = folder.join("b.txt");
         fs::write(&path, "old").unwrap();
