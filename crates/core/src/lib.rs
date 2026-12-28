@@ -7,7 +7,7 @@ mod indent;
 pub use indent::Indent;
 pub use ropey::Rope;
 use std::ops::Range;
-use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
+use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete, UnicodeSegmentation};
 
 /// A cursor, or a selection from `anchor` to `head`. The cursor is drawn at `head`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +82,8 @@ pub enum Motion {
 enum Kind {
     Typing,
     Deleting,
+    /// Characters that aren't finished, such as an accent that waits for its letter.
+    Composing,
     Other,
 }
 
@@ -105,11 +107,17 @@ pub struct Document {
     selections: Vec<Selection>,
     /// The column that up and down try to keep, in graphemes, for each selection.
     goals: Vec<Option<usize>>,
+    /// The head of the selection that was just added to others.
+    added: Option<usize>,
     version: u64,
     undo: Vec<Group>,
     redo: Vec<Group>,
     /// Whether the next edit may join the current undo group.
     group_open: bool,
+    /// Whether the next edit belongs to the characters that were being composed.
+    composed: bool,
+    /// The state and the cursors when a save ended the typing that was going on.
+    interrupted: (u64, Vec<Selection>),
     /// Identifies the current text. Undo returns to earlier states; every edit makes a new one.
     state: u64,
     newest_state: u64,
@@ -126,10 +134,13 @@ impl Document {
             text: Rope::from_str(text),
             selections: vec![Selection::cursor(0)],
             goals: vec![None],
+            added: None,
             version: 0,
             undo: vec![],
             redo: vec![],
             group_open: false,
+            composed: false,
+            interrupted: Default::default(),
             state: 0,
             newest_state: 0,
             saved: 0,
@@ -193,6 +204,10 @@ impl Document {
     pub fn selections(&self) -> &[Selection] {
         &self.selections
     }
+    /// Where the newest cursor is, which is usually the last.
+    pub fn newest(&self) -> usize {
+        self.added.unwrap_or(self.selections[self.selections.len() - 1].head)
+    }
     pub fn is_modified(&self) -> bool {
         self.state != self.saved
     }
@@ -200,8 +215,14 @@ impl Document {
     /// Call when taking the snapshot to save, then pass the result to [`Self::mark_saved`]
     /// once it's written. The text may change in between.
     pub fn begin_save(&mut self) -> u64 {
-        self.group_open = false;
+        self.interrupted = if std::mem::take(&mut self.group_open) { (self.state, self.selections.clone()) } else { Default::default() };
         self.state
+    }
+
+    /// That save didn't happen after all. If you've done nothing since, your typing goes on.
+    pub fn cancel_save(&mut self) {
+        let (state, selections) = std::mem::take(&mut self.interrupted);
+        self.group_open |= state == self.state && !selections.is_empty() && selections == self.selections;
     }
 
     /// Records that the text from that `begin_save` is what's on disk.
@@ -222,12 +243,20 @@ impl Document {
 
     /// Positions past the end of a line or of the text are moved back to it.
     pub fn offset(&self, position: Position) -> usize {
+        let at = self.offset_in_ending(position);
+        at.min(self.line_end(self.line_of(at)))
+    }
+
+    /// The same, but it can be inside a Windows line ending. Servers count the "\r" as a part of
+    /// the line, so their changes can start or end after it. No cursor belongs there.
+    pub fn offset_in_ending(&self, position: Position) -> usize {
         if position.line >= self.line_count() {
             return self.len();
         }
         let start = self.text.char_to_utf16_cu(self.text.line_to_char(position.line));
         let unit = start.saturating_add(position.utf16).min(self.text.len_utf16_cu());
-        self.text.char_to_byte(self.text.utf16_cu_to_char(unit)).min(self.line_end(position.line))
+        let end = if position.line + 1 < self.line_count() { self.line_start(position.line + 1) - 1 } else { self.len() };
+        self.text.char_to_byte(self.text.utf16_cu_to_char(unit)).min(end)
     }
 
     // ---- Changing text ----
@@ -238,7 +267,26 @@ impl Document {
         self.edit_as(edits, Kind::Other);
     }
 
+    /// Like `edit`, for characters that are still being composed. If they replace what was composed
+    /// so far, it `continues` that, so that one undo takes away all of it.
+    pub fn compose(&mut self, edits: Vec<Edit>, continues: bool) {
+        self.composed = continues;
+        self.edit_as(edits, Kind::Composing);
+    }
+
+    /// Makes the next edit the last one of what was being composed.
+    pub fn finish_composing(&mut self) {
+        self.composed = true;
+    }
+
+    /// Makes the next edit part of the typing that's going on, if so. The system does that to what
+    /// was just typed, such as when you hold a key and choose an accent.
+    pub fn correct_typing(&mut self) {
+        self.composed = self.group_open;
+    }
+
     fn edit_as(&mut self, mut edits: Vec<Edit>, kind: Kind) {
+        let composed = std::mem::take(&mut self.composed);
         edits.retain(|edit| !(edit.range.is_empty() && edit.text.is_empty()));
         if edits.is_empty() {
             return;
@@ -249,9 +297,8 @@ impl Document {
         let before = self.selections.clone();
         let undo = self.apply(&edits);
         let step = Step { undo, before, kind };
-        let joins = self.group_open
-            && kind != Kind::Other
-            && self.undo.last().and_then(|group| group.steps.last()).is_some_and(|last| last.kind == kind);
+        let last = self.undo.last().and_then(|group| group.steps.last()).map(|step| step.kind);
+        let joins = if composed { matches!(last, Some(Kind::Composing | Kind::Typing)) } else { self.group_open && last == Some(kind) };
         if joins {
             self.undo.last_mut().unwrap().steps.push(step);
         } else {
@@ -260,7 +307,7 @@ impl Document {
         self.newest_state += 1;
         self.state = self.newest_state;
         self.redo.clear();
-        self.group_open = kind != Kind::Other;
+        self.group_open = matches!(kind, Kind::Typing | Kind::Deleting);
         self.goals = vec![None; self.selections.len()];
     }
 
@@ -362,6 +409,27 @@ impl Document {
         self.insert_each(|_, _| text.to_string(), kind);
     }
 
+    /// Inserts spaces at every cursor, up to the next column that's a multiple of `width`. A tab is
+    /// always that wide too, as it's drawn.
+    pub fn insert_to_step(&mut self, width: usize) {
+        // Where the cursor before is, its last space, and the column of that once it's there. An
+        // accent from after what it replaced sits on that space, and has no place of its own.
+        let (mut line, mut at, mut last, mut column) = (usize::MAX, 0, "", 0);
+        let mut spaces = vec![];
+        for range in self.selections.iter().map(Selection::range) {
+            if line != self.line_of(range.start) {
+                line = self.line_of(range.start);
+                (at, last, column) = (self.line_start(line), "", 0);
+            }
+            let before = last.to_string() + &self.slice(at..range.start);
+            column += before.graphemes(true).map(|shown| if shown == "\t" { width } else { 1 }).sum::<usize>();
+            let count = width - column % width;
+            spaces.push(" ".repeat(count));
+            (line, at, last, column) = (self.line_of(range.end), range.end, " ", column + count - 1);
+        }
+        self.insert_each(|_, i| spaces[i].clone(), Kind::Other);
+    }
+
     /// Pastes. If there is one line per cursor, each cursor gets its own line. Lines end like
     /// the ones they're pasted into.
     pub fn paste(&mut self, text: &str) {
@@ -388,7 +456,7 @@ impl Document {
     }
 
     /// How this line ends, or the one before if it's the last.
-    fn line_ending(&self, line: usize) -> &'static str {
+    pub fn line_ending(&self, line: usize) -> &'static str {
         let next = if line + 1 < self.line_count() { self.line_start(line + 1) } else { self.line_start(line) };
         if next >= 2 && self.text.byte(next - 2) == b'\r' { "\r\n" } else { "\n" }
     }
@@ -414,19 +482,23 @@ impl Document {
 
     /// Deletes selections, or from each cursor to where `motion` leads.
     pub fn delete(&mut self, motion: Motion) {
+        let places = self.destinations(motion, &mut vec![None; self.selections.len()]);
         let mut ranges: Vec<Range<usize>> = self
             .selections
             .iter()
-            .map(|selection| {
+            .zip(places)
+            .map(|(selection, mut to)| {
                 if !selection.is_empty() {
                     return selection.range();
                 }
-                let mut to = self.destination(selection.head, motion, &mut None);
+                let at = selection.head;
                 // That moves right in the indentation, but this deletes only what's on the left.
-                if matches!(motion, Motion::LineStart) && to > selection.head {
-                    to = self.line_start(self.line_of(selection.head));
+                if matches!(motion, Motion::LineStart) && to > at {
+                    to = self.line_start(self.line_of(at));
                 }
-                selection.head.min(to)..selection.head.max(to)
+                // Find can leave the cursor between a letter and its accent. They go together.
+                let start = self.grapheme_start(at);
+                if to >= at { start..to } else { to..if start < at { self.next_grapheme(at) } else { at } }
             })
             .collect();
         // Word deletions from nearby cursors can overlap.
@@ -510,73 +582,117 @@ impl Document {
         self.group_open = false;
         let mut goals = self.goals.clone();
         goals.resize(self.selections.len(), None);
-        let moved: Vec<Selection> = self
-            .selections
-            .iter()
-            .zip(&mut goals)
-            .map(|(selection, goal)| {
-                // Left and right first collapse a selection to that side.
-                let head = match motion {
-                    Motion::Left if !extend && !selection.is_empty() => selection.range().start,
-                    Motion::Right if !extend && !selection.is_empty() => selection.range().end,
-                    _ => self.destination(selection.head, motion, goal),
-                };
-                if !matches!(motion, Motion::Up | Motion::Down | Motion::Rows(_)) {
-                    *goal = None;
-                }
-                Selection { anchor: if extend { selection.anchor } else { head }, head }
-            })
-            .collect();
+        let places = self.destinations(motion, &mut goals);
+        let moved = self.selections.iter().zip(places).map(|(selection, to)| {
+            // Left and right first collapse a selection to that side.
+            let head = match motion {
+                Motion::Left if !extend && !selection.is_empty() => selection.range().start,
+                Motion::Right if !extend && !selection.is_empty() => selection.range().end,
+                _ => to,
+            };
+            Selection { anchor: if extend { selection.anchor } else { head }, head }
+        });
+        let moved = moved.collect();
         self.selections = moved;
         self.goals = goals;
         self.normalize();
     }
 
-    fn destination(&self, at: usize, motion: Motion, goal: &mut Option<usize>) -> usize {
-        let line = self.line_of(at);
-        match motion {
+    /// Where each cursor gets to. Those in the same word or line look at it together, because it can
+    /// be a very long one with many cursors.
+    fn destinations(&self, motion: Motion, goals: &mut [Option<usize>]) -> Vec<usize> {
+        let heads: Vec<usize> = self.selections.iter().map(|selection| selection.head).collect();
+        let rows = match motion {
+            Motion::Up => Some(-1),
+            Motion::Down => Some(1),
+            Motion::Rows(rows) => Some(rows),
+            _ => None,
+        };
+        if let Some(rows) = rows {
+            return self.vertical(&heads, rows, goals);
+        }
+        goals.fill(None);
+        // From everywhere in here, it's the same word.
+        let mut word = 0..0;
+        // The line that was last looked at, and where its indentation ends.
+        let mut indent = (usize::MAX, 0);
+        let to = |at: usize| match motion {
             Motion::Left => self.previous_grapheme(at),
             Motion::Right => self.next_grapheme(at),
-            Motion::Up => self.vertical(at, -1, goal),
-            Motion::Down => self.vertical(at, 1, goal),
-            Motion::Rows(rows) => self.vertical(at, rows, goal),
-            Motion::WordLeft => self.word_left(at),
-            Motion::WordRight => self.word_right(at),
+            Motion::WordLeft => {
+                if at <= word.start || at > word.end {
+                    word = self.word_left(at)..at;
+                }
+                word.start
+            }
+            Motion::WordRight => {
+                if at < word.start || at >= word.end {
+                    word = at..self.word_right(at);
+                }
+                word.end
+            }
             Motion::LineStart => {
                 // First to the indentation, then to the very start.
+                let line = self.line_of(at);
                 let start = self.line_start(line);
-                let text = self.slice(start..self.line_end(line));
-                let indent = start + text.len() - text.trim_start_matches([' ', '\t']).len();
-                if at == indent { start } else { indent }
+                if indent.0 != line {
+                    let blank = self.text.byte_slice(start..).bytes().take_while(|byte| matches!(byte, b' ' | b'\t'));
+                    indent = (line, start + blank.count());
+                }
+                if indent.1 != at { indent.1 } else { start }
             }
-            Motion::LineEnd => self.line_end(line),
+            Motion::LineEnd => self.line_end(self.line_of(at)),
             Motion::DocumentStart => 0,
-            Motion::DocumentEnd => self.len(),
+            _ => self.len(),
+        };
+        // To the left, the last cursor in a word sees all of it.
+        if motion == Motion::WordLeft {
+            let mut places: Vec<usize> = heads.into_iter().rev().map(to).collect();
+            places.reverse();
+            return places;
         }
+        heads.into_iter().map(to).collect()
     }
 
-    fn vertical(&self, at: usize, rows: isize, goal: &mut Option<usize>) -> usize {
-        let line = self.line_of(at);
-        let column = *goal.get_or_insert_with(|| {
-            let (mut i, mut column) = (self.line_start(line), 0);
-            while i < at {
+    /// Where cursors get to when they move by `rows`. They have to be in order. Those in the same
+    /// line go through it together, because it can be a very long one.
+    fn vertical(&self, heads: &[usize], rows: isize, goals: &mut [Option<usize>]) -> Vec<usize> {
+        let lines: Vec<usize> = heads.iter().map(|at| self.line_of(*at)).collect();
+        let (mut line, mut i, mut column) = (usize::MAX, 0, 0);
+        for n in 0..heads.len() {
+            if line != lines[n] {
+                (line, i, column) = (lines[n], self.line_start(lines[n]), 0);
+            }
+            if goals[n].is_none() {
+                while i < heads[n] {
+                    i = self.next_grapheme(i);
+                    column += 1;
+                }
+                goals[n] = Some(column);
+            }
+        }
+        let last = self.line_count() - 1;
+        let mut order: Vec<usize> = (0..heads.len()).collect();
+        order.sort_by_key(|n| (lines[*n].saturating_add_signed(rows).min(last), goals[*n]));
+        let mut found = vec![0; heads.len()];
+        let mut line = usize::MAX;
+        for n in order {
+            let target = lines[n].saturating_add_signed(rows).min(last);
+            if target == lines[n] {
+                found[n] = if rows < 0 { 0 } else { self.len() };
+                continue;
+            }
+            if line != target {
+                (line, i, column) = (target, self.line_start(target), 0);
+            }
+            let end = self.line_end(target);
+            while i < end && Some(column) < goals[n] {
                 i = self.next_grapheme(i);
                 column += 1;
             }
-            column
-        });
-        let target = line.saturating_add_signed(rows).min(self.line_count() - 1);
-        if target == line {
-            return if rows < 0 { 0 } else { self.len() };
+            found[n] = i.min(end);
         }
-        let (mut i, end) = (self.line_start(target), self.line_end(target));
-        for _ in 0..column {
-            if i >= end {
-                break;
-            }
-            i = self.next_grapheme(i);
-        }
-        i.min(end)
+        found
     }
 
     fn next_grapheme(&self, at: usize) -> usize {
@@ -628,41 +744,55 @@ impl Document {
         }
     }
 
-    fn word_right(&self, at: usize) -> usize {
-        let mut index = self.text.byte_to_char(at);
-        let mut chars = self.text.chars_at(index).peekable();
-        while chars.next_if(|c| c.is_whitespace()).is_some() {
-            index += 1;
-        }
-        if let Some(class) = chars.peek().map(|c| Self::class(*c)) {
-            while chars.next_if(|c| Self::class(*c) == class).is_some() {
-                index += 1;
+    /// Where the visible character that `at` is in starts.
+    fn grapheme_start(&self, at: usize) -> usize {
+        if at < self.len() { self.previous_grapheme(self.next_grapheme(at)) } else { at }
+    }
+
+    /// How far characters of this class go on from `at`. Accents and the like, which can be code
+    /// points of their own, belong to the letter before them.
+    fn class_end(&self, mut at: usize, class: u8) -> usize {
+        for c in self.text.chars_at(self.text.byte_to_char(at)) {
+            if Self::class(c) != class && (c.is_ascii() || self.grapheme_start(at) == at) {
+                break;
             }
+            at += c.len_utf8();
         }
-        self.text.char_to_byte(index)
+        at
+    }
+
+    /// The same to the left.
+    fn class_start(&self, at: usize, class: u8) -> usize {
+        let (mut start, mut before) = (at, at);
+        for c in self.text.chars_at(self.text.byte_to_char(at)).reversed() {
+            before -= c.len_utf8();
+            if !c.is_ascii() && self.grapheme_start(before) != before {
+                continue;
+            }
+            if Self::class(c) != class {
+                break;
+            }
+            start = before;
+        }
+        start
+    }
+
+    fn word_right(&self, at: usize) -> usize {
+        let start = self.class_end(self.grapheme_start(at), 0);
+        let next = self.text.get_char(self.text.byte_to_char(start));
+        next.map_or(start, |c| self.class_end(start, Self::class(c)))
     }
 
     fn word_left(&self, at: usize) -> usize {
-        let mut index = self.text.byte_to_char(at);
-        let mut chars = self.text.chars_at(index).reversed().peekable();
-        while chars.next_if(|c| c.is_whitespace()).is_some() {
-            index -= 1;
-        }
-        if let Some(class) = chars.peek().map(|c| Self::class(*c)) {
-            while chars.next_if(|c| Self::class(*c) == class).is_some() {
-                index -= 1;
-            }
-        }
-        self.text.char_to_byte(index)
+        let end = self.class_start(at, 0);
+        let next = self.text.get_char(self.text.byte_to_char(self.previous_grapheme(end)));
+        next.map_or(end, |c| self.class_start(end, Self::class(c)))
     }
 
     /// The word touching `at`, or an empty range.
     pub fn word_at(&self, at: usize) -> Range<usize> {
-        let index = self.text.byte_to_char(at);
-        let word = |c: &char| Self::class(*c) == 1;
-        let after = self.text.chars_at(index).take_while(word).count();
-        let before = self.text.chars_at(index).reversed().take_while(word).count();
-        self.text.char_to_byte(index - before)..self.text.char_to_byte(index + after)
+        let at = self.grapheme_start(at);
+        self.class_start(at, 1)..self.class_end(at, 1)
     }
 
     pub fn select_all(&mut self) {
@@ -677,25 +807,35 @@ impl Document {
 
     /// Adds a cursor on the line above the first one, or below the last one.
     pub fn add_cursor(&mut self, down: bool) {
-        let from = if down { self.selections[self.selections.len() - 1] } else { self.selections[0] };
+        let index = if down { self.selections.len() - 1 } else { 0 };
+        let from = self.selections[index];
         let line = self.line_of(from.head);
         if (down && line + 1 >= self.line_count()) || (!down && line == 0) {
             return;
         }
-        let at = self.vertical(from.head, if down { 1 } else { -1 }, &mut None);
-        let mut selections = self.selections.clone();
-        selections.push(Selection::cursor(at));
-        self.set_selections(selections);
+        // In the column that the first of them had, also after a shorter line.
+        let mut goal = [self.goals[index]];
+        let at = self.vertical(&[from.head], if down { 1 } else { -1 }, &mut goal)[0];
+        self.goals[index] = goal[0];
+        self.goals.push(goal[0]);
+        self.selections.push(Selection::cursor(at));
+        self.normalize();
+        self.added = Some(at);
+        self.group_open = false;
     }
 
     /// Sublime's ⌘D: select the word, then add its next occurrence each time.
     pub fn select_next(&mut self) {
         if self.selections.iter().any(Selection::is_empty) {
+            // Many cursors can be in the same long one.
+            let mut word = 0..0;
             let words = self.selections.iter().map(|selection| {
                 if !selection.is_empty() {
                     return *selection;
                 }
-                let word = self.word_at(selection.head);
+                if word.is_empty() || !(word.start..=word.end).contains(&selection.head) {
+                    word = self.word_at(selection.head);
+                }
                 Selection { anchor: word.start, head: word.end }
             });
             self.set_selections(words.collect());
@@ -705,14 +845,16 @@ impl Document {
         let needle = self.slice(last.clone());
         // Search a copy: simple, and only runs when the key is pressed.
         let text = self.text.to_string();
-        let taken = |start: usize| self.selections.iter().any(|s| s.range().start == start);
-        let after = text[last.end..].match_indices(&needle).map(|(i, _)| i + last.end);
-        let wrapped = text[..last.start].match_indices(&needle).map(|(i, _)| i);
-        let found = after.chain(wrapped).find(|start| !taken(*start));
+        // Between the selections, so it can't overlap one.
+        let ends = std::iter::once(0).chain(self.selections.iter().map(|s| s.range().end));
+        let before = ends.zip(self.selections.iter().map(|s| s.range().start)).map(|(end, start)| end..start);
+        let gaps = std::iter::once(last.end..text.len()).chain(before);
+        let found = gaps.into_iter().find_map(|gap| Some(gap.start + text[gap].find(&needle)?));
         if let Some(start) = found {
             let mut selections = self.selections.clone();
             selections.push(Selection { anchor: start, head: start + needle.len() });
             self.set_selections(selections);
+            self.added = Some(start + needle.len());
         }
     }
 
@@ -733,6 +875,7 @@ impl Document {
 
     /// Sorts selections and merges any that overlap or coincide.
     fn normalize(&mut self) {
+        self.added = None;
         let mut goals = std::mem::take(&mut self.goals);
         goals.resize(self.selections.len(), None);
         let mut all: Vec<_> = std::mem::take(&mut self.selections).into_iter().zip(goals).collect();

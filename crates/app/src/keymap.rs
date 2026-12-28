@@ -67,6 +67,15 @@ commands! {
     RunTests "test.run", StopTests "test.stop", NextFailure "test.next_failure", ToggleTests "test.toggle_panel",
 }
 
+impl Command {
+    /// Whether it does the same on every screen, such as Settings, because it isn't about text.
+    pub(crate) fn works_everywhere(self) -> bool {
+        use Command::*;
+        matches!(self, New | Open | OpenFolder | Quit | Settings | SettingsFile | Keybindings | KeybindingsFile | SyncNow
+            | Goto | GotoCommand | GotoFolder | Problems | ZoomIn | ZoomOut | ZoomReset)
+    }
+}
+
 /// Where a shortcut applies, if not everywhere.
 const PLACES: &[&str] = &["find"];
 
@@ -78,10 +87,16 @@ pub struct Binding {
     when: Option<String>,
 }
 
-/// Runs a command. This is the only GPUI action, so keys, menus and later plugins all agree.
+/// Runs a command. Keys, menus and later plugins all use this, so they agree.
 #[derive(Clone, PartialEq, Debug, Action)]
 #[action(namespace = editor, no_json)]
 pub struct Run(pub Command);
+
+/// Runs `Command::Quit`. It's apart from the others because it has to work without a window in
+/// front. They must not: in the system's save dialog, ⌘V would go to the file behind it.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = editor, no_json)]
+pub struct QuitEditor;
 
 pub const DEFAULTS: &str = include_str!("default_keybindings.json");
 
@@ -307,9 +322,11 @@ fn normalize(keys: &str) -> String {
             return lowercase(key);
         }
         let key = lowercase(key);
-        let parts: Vec<&str> = key.split('+').collect();
+        // The key itself can be a plus.
+        let (held, plus) = key.strip_suffix("++").map_or((&*key, ""), |held| (held, "-+"));
+        let parts: Vec<&str> = held.split('+').collect();
         parts.iter().map(|part| match *part { "super" | "command" => "cmd", "option" => "alt", "control" => "ctrl", part => part })
-            .collect::<Vec<_>>().join("-")
+            .collect::<Vec<_>>().join("-") + plus
     };
     keys.split_whitespace().map(one).collect::<Vec<_>>().join(" ")
 }
@@ -325,7 +342,7 @@ fn set_menus(cx: &App) {
             item("Keyboard Shortcuts…", Keybindings),
             item("Sync Now", SyncNow),
             line(),
-            item("Quit", Quit),
+            MenuItem::action("Quit", QuitEditor),
         ]),
         Menu::new("File").items([
             item("New", New),
@@ -613,6 +630,7 @@ pub fn apply(user: Vec<Binding>, cx: &mut App) {
             let when = when.and_then(|when| KeyBindingContextPredicate::parse(&when).ok()).map(Rc::new);
             // Turning a shortcut off must also hide one that applies everywhere.
             let action: Box<dyn Action> = match command {
+                Some(Command::Quit) => Box::new(QuitEditor),
                 Some(command) => Box::new(Run(command)),
                 None => Box::new(NoAction {}),
             };
@@ -667,6 +685,9 @@ mod tests {
         assert_eq!(canonical("shift-cmd-d"), canonical("super+shift+D"));
         assert_eq!(canonical("cmd-shift-]"), Some("cmd-}".into()), "as a real keyboard reports it");
         assert_eq!(canonical("cmd--"), Some("cmd--".into()));
+        for (keys, wanted) in [("super++", "cmd-+"), ("ctrl++", "ctrl-+"), ("super+alt++", "alt-cmd-+"), ("super+k super++", "cmd-k cmd-+"), ("super+-", "cmd--"), ("cmd-+", "cmd-+"), ("+", "+")] {
+            assert_eq!(canonical(keys).as_deref(), Some(wanted), "{keys}");
+        }
         assert_eq!(canonical("cmd-nonsense-x"), None);
         assert_eq!(pretty("ctrl-alt-cmd-shift-up"), "⌃⌥⇧⌘↑");
         assert_eq!(pretty("cmd-k cmd-i"), "⌘K ⌘I");

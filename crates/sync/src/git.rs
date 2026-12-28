@@ -86,10 +86,8 @@ impl Remote {
     /// Asks a tool something that has nothing to do with a repository.
     fn ask(&self, program: &str, args: &[&str]) -> Result<Result<String, String>, Error> {
         let mut command = Command::new(program);
-        command.args(args).env("PATH", &self.search_path).env("LC_ALL", "C").current_dir("/");
-        for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("GIT_")) {
-            command.env_remove(name);
-        }
+        command.args(args).env("PATH", &self.search_path).env("LC_ALL", "C");
+        outside_repositories(&mut command);
         tool(command)
     }
 
@@ -104,6 +102,15 @@ impl Remote {
             ssh += " -o BatchMode=yes -o ConnectTimeout=15";
         }
         Ok(ssh)
+    }
+}
+
+/// Leaves out the settings of the folder that the editor was started from, which can be someone
+/// else's repository. They can make Git run any program.
+pub(crate) fn outside_repositories(command: &mut Command) {
+    command.current_dir("/");
+    for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("GIT_")) {
+        command.env_remove(name);
     }
 }
 

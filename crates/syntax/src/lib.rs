@@ -66,7 +66,7 @@ impl Grammar {
 
     /// The functions and classes in a file: their names and where they are.
     pub fn symbols(&self, tree: &Tree, text: &Rope) -> Vec<(String, usize)> {
-        let (mut found, mut waiting) = (vec![], vec![tree.root_node()]);
+        let (mut found, mut waiting, mut cursor) = (vec![], vec![tree.root_node()], tree.walk());
         while let Some(node) = waiting.pop() {
             let name = match node.kind() {
                 "class_definition" => node.child_by_field_name("name"),
@@ -89,9 +89,7 @@ impl Grammar {
             {
                 found.push((text.to_string(), name.start_byte()));
             }
-            for i in 0..node.child_count() {
-                waiting.extend(node.child(i as _));
-            }
+            waiting.extend(node.children(&mut cursor));
         }
         found.sort_by_key(|(_, at)| *at);
         found

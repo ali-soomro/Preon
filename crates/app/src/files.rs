@@ -4,8 +4,9 @@ use serde_json::{Value, json};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, Write},
-    os::unix::fs::MetadataExt,
-    path::Path,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, fchown},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, SystemTime},
 };
 
@@ -46,26 +47,36 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
     fs::metadata(path).ok().map(|metadata| Stamp::of(&metadata))
 }
 
-pub fn read(path: &Path) -> io::Result<(String, Option<Stamp>)> {
-    let stamp = stamp(path);
-    // Showing damaged text would mean damaging the file on the next save, so refuse instead.
-    let text = String::from_utf8(fs::read(path)?)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "it isn't UTF-8 text"))?;
-    Ok((text, stamp))
+/// Opens a file to read it. Anything but an ordinary file, such as a pipe, could wait forever or
+/// never end.
+fn open(path: &Path) -> io::Result<File> {
+    // Then opening doesn't wait either, if it's replaced by a pipe just now.
+    const DONT_WAIT: i32 = if cfg!(target_os = "macos") { 4 } else { 0o4000 };
+    let check = |metadata: fs::Metadata| if metadata.is_file() { Ok(()) } else { Err(io::Error::other("it isn't a file")) };
+    check(fs::metadata(path)?)?;
+    let file = File::options().read(true).custom_flags(DONT_WAIT).open(path)?;
+    check(file.metadata()?)?;
+    Ok(file)
 }
 
-/// Reads a file from the settings folder. Anything but an ordinary file, such as a pipe, could
-/// wait forever.
+pub fn read(path: &Path) -> io::Result<(String, Option<Stamp>)> {
+    let mut file = open(path)?;
+    let stamp = Stamp::of(&file.metadata()?);
+    let mut bytes = vec![];
+    file.read_to_end(&mut bytes)?;
+    // Showing damaged text would mean damaging the file on the next save, so refuse instead.
+    let text = String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "it isn't UTF-8 text"))?;
+    Ok((text, Some(stamp)))
+}
+
+/// Reads a file of the editor's own, such as one from the settings folder.
 pub fn read_config(path: &Path) -> io::Result<String> {
     Ok(read_config_with_time(path)?.0)
 }
 
 /// Also when this text was written. If the file is replaced meanwhile, both are of the old one.
 pub fn read_config_with_time(path: &Path) -> io::Result<(String, Option<SystemTime>)> {
-    if !fs::metadata(path)?.is_file() {
-        return Err(io::Error::other("it isn't a file"));
-    }
-    read_settled(File::open(path)?, || ())
+    read_settled(open(path)?, || ())
 }
 
 /// The text and the time have to belong together, but another program can write in the file
@@ -84,6 +95,14 @@ fn read_settled(mut file: File, mut meanwhile: impl FnMut()) -> io::Result<(Stri
     Err(io::Error::other("another program keeps changing it"))
 }
 
+/// A path that nothing has yet. The name of the file isn't in it, because that can be as long as
+/// names can get.
+fn unused_path(folder: &Path, ending: &str) -> PathBuf {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_nanos());
+    folder.join(format!(".{}-{}-{time}-{}.{ending}", crate::NAME, std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)))
+}
+
 /// Writes a new file next to the old one, then swaps it in. A crash at any point leaves
 /// either the complete old file or the complete new one.
 ///
@@ -93,22 +112,25 @@ pub fn write<'a>(path: &Path, expected: Option<Stamp>, parts: impl Iterator<Item
     // Save through a symlink instead of replacing it.
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let folder = target.parent().ok_or_else(|| io::Error::other("no folder to save in"))?;
-    let name = target.file_name().ok_or_else(|| io::Error::other("no file name"))?.to_string_lossy();
     let existing = fs::metadata(&target).ok();
     if existing.as_ref().is_some_and(|metadata| metadata.permissions().readonly()) {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only"));
     }
-    let unique = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_nanos());
-    let temporary = folder.join(format!(".{name}.{}-{unique}.tmp", std::process::id()));
+    let aside = unused_path(folder, "tmp");
+    // Others may read it once it's in its place, but not if that fails. So until then, it's in a
+    // folder that only you can open.
+    let temporary = aside.join("new");
     let mut ours = None;
     let result = (|| {
+        fs::DirBuilder::new().mode(0o700).create(&aside)?;
+        clear_access(&File::open(&aside)?);
         let mut file = File::options().write(true).create_new(true).open(&temporary)?;
         for part in parts {
             file.write_all(part.as_bytes())?;
         }
-        if let Some(existing) = &existing {
-            file.set_permissions(existing.permissions())?;
-            keep_extras(&target, &file);
+        match &existing {
+            Some(existing) => give_access(&file, &target, existing)?,
+            None => give_usual_access(&file, folder)?,
         }
         file.sync_all()?;
         // Taken before the swap, so a later change by another program can't be mistaken for ours.
@@ -117,7 +139,7 @@ pub fn write<'a>(path: &Path, expected: Option<Stamp>, parts: impl Iterator<Item
         replace(&temporary, &target, expected).inspect_err(|_| {
             // Who may use the old file was copied too, and that can forbid removing ours.
             if stamp(&temporary) == ours {
-                allow_removing(&file);
+                clear_access(&file);
             }
         })?;
         Ok(written)
@@ -126,14 +148,40 @@ pub fn write<'a>(path: &Path, expected: Option<Stamp>, parts: impl Iterator<Item
         // Makes the new name survive a power cut too. Not every drive can do this.
         let _ = File::open(folder).and_then(|folder| folder.sync_all());
     }
-    clean_up(&temporary, ours, result)
+    let result = clean_up(&temporary, ours, result);
+    // Only works if nothing had to be kept in it.
+    let _ = fs::remove_dir(&aside);
+    result
+}
+
+/// Gives a new file, which nobody else can get to so far, what the old one had.
+fn give_access(file: &File, old: &Path, existing: &fs::Metadata) -> io::Result<()> {
+    let mut permissions = existing.permissions();
+    // Its rights are for the old group. If that can't be kept, no other group gets them.
+    if file.metadata()?.gid() != existing.gid() && fchown(file, None, Some(existing.gid())).is_err() {
+        permissions.set_mode(permissions.mode() & !0o070);
+    }
+    if !keep_extras(old, file) {
+        permissions.set_mode(permissions.mode() & !0o077);
+    }
+    file.set_permissions(permissions)
+}
+
+/// Gives a new file what any other new one in this folder gets, by making an empty one there.
+fn give_usual_access(file: &File, folder: &Path) -> io::Result<()> {
+    let path = unused_path(folder, "tmp");
+    let empty = File::create_new(&path)?;
+    let given = empty.metadata().and_then(|metadata| give_access(file, &path, &metadata));
+    // What it got from the folder can forbid removing it.
+    clear_access(&empty);
+    let _ = fs::remove_file(&path);
+    given
 }
 
 /// Deletes a file, but only if it's still the expected version.
 pub fn remove(path: &Path, expected: Stamp) -> io::Result<()> {
     let folder = path.parent().ok_or_else(|| io::Error::other("no folder"))?;
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let aside = folder.join(format!(".{name}.{}.deleted", std::process::id()));
+    let aside = unused_path(folder, "deleted");
     // Move it out of the way first. Then nobody can change it between checking and deleting.
     fs::rename(path, &aside)?;
     if stamp(&aside) == Some(expected) {
@@ -196,28 +244,41 @@ fn put_back(held: &Path, target: &Path, mut placed: Option<Stamp>) -> io::Result
 }
 
 /// Copies what else belongs to a file, such as its tags in the Finder and who may use it. Not
-/// every drive has these, and the text matters more.
+/// every drive has these, and the text matters more. Returns whether the same people are kept out.
 #[cfg(target_os = "macos")]
-fn keep_extras(from: &Path, to: &File) {
+fn keep_extras(from: &Path, to: &File) -> bool {
     use std::{ffi::{c_int, c_void}, os::fd::AsRawFd};
-    const ACCESS: u32 = 1;
     const ATTRIBUTES: u32 = 4;
     unsafe extern "C" {
         fn fcopyfile(from: c_int, to: c_int, state: *mut c_void, flags: u32) -> c_int;
+        fn acl_get_fd(file: c_int) -> *mut c_void;
+        fn acl_set_fd(file: c_int, list: *mut c_void) -> c_int;
+        fn acl_free(list: *mut c_void) -> c_int;
     }
-    let Ok(from) = File::open(from) else { return };
-    for flags in [ATTRIBUTES, ACCESS] {
-        // SAFETY: both files stay open during the call, and it needs no state.
-        unsafe { fcopyfile(from.as_raw_fd(), to.as_raw_fd(), std::ptr::null_mut(), flags) };
+    let Ok(from) = open(from) else { return false };
+    // SAFETY: both files stay open during the calls, copying needs no state, and the list is
+    // freed here.
+    unsafe {
+        fcopyfile(from.as_raw_fd(), to.as_raw_fd(), std::ptr::null_mut(), ATTRIBUTES);
+        // `fcopyfile` would leave out what the old file got from its folder.
+        let list = acl_get_fd(from.as_raw_fd());
+        if list.is_null() {
+            return true;
+        }
+        let kept = acl_set_fd(to.as_raw_fd(), list) == 0;
+        acl_free(list);
+        kept
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn keep_extras(_: &Path, _: &File) {}
+fn keep_extras(_: &Path, _: &File) -> bool {
+    true
+}
 
-/// Takes the access list off a file of our own.
+/// Takes the access list off a file or folder of our own.
 #[cfg(target_os = "macos")]
-fn allow_removing(file: &File) {
+fn clear_access(file: &File) {
     use std::{ffi::{c_int, c_void}, os::fd::AsRawFd};
     unsafe extern "C" {
         fn acl_init(count: c_int) -> *mut c_void;
@@ -235,7 +296,7 @@ fn allow_removing(file: &File) {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn allow_removing(_: &File) {}
+fn clear_access(_: &File) {}
 
 /// Swaps two files in one step, or moves `new` to `target` if nothing is there.
 #[cfg(target_os = "macos")]
@@ -260,7 +321,7 @@ fn exchange(_: &Path, _: &Path, _: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::symlink;
 
     fn folder(name: &str) -> std::path::PathBuf {
         let folder = std::env::temp_dir().join(format!("editor-files-{}-{name}", std::process::id()));
@@ -303,6 +364,83 @@ mod tests {
         assert_eq!(run("/usr/bin/xattr", &["-p", "com.apple.metadata:_kMDItemUserTags"]).trim(), "red");
         assert!(run("/bin/ls", &["-le"]).contains("deny execute"));
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn only_those_who_may_read_the_file_can_read_it_during_a_save() {
+        use std::process::Command;
+        let folder = folder("private");
+        let run = |program: &str, args: &[&str], path: &Path| {
+            let output = Command::new(program).args(args).arg(path).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let access = |path: &Path| run("/bin/ls", &["-led"], path).lines().skip(1).map(|line| line.trim().to_string()).collect::<Vec<_>>();
+        // New files in this folder can be read by everyone, and this one only by you.
+        run("/bin/chmod", &["+a", "everyone allow read,file_inherit,directory_inherit"], &folder);
+        let path = folder.join("a.txt");
+        fs::write(&path, "old").unwrap();
+        assert_eq!(access(&path), ["0: group:everyone inherited allow read"]);
+        run("/bin/chmod", &["-N"], &path);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let looked = || ["key", "more"].into_iter().inspect(|_| {
+            // The new file gets its rights before it's certain that it can go in its place, so
+            // it's the folder it's in that has to be private.
+            let found = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path()).find(|other| other.file_name().unwrap().as_encoded_bytes()[0] == b'.').unwrap();
+            let metadata = fs::metadata(&found).unwrap();
+            assert_eq!((metadata.is_dir(), metadata.permissions().mode() & 0o077), (true, 0));
+            assert!(access(&found).is_empty(), "{:?}", access(&found));
+        });
+        write(&path, stamp(&path), looked()).unwrap();
+        assert_eq!((fs::read_to_string(&path).unwrap().as_str(), access(&path).len()), ("keymore", 0));
+        // The same goes for the first save of a file. After that, it's like any other new one.
+        let (path, usual) = (folder.join("new.txt"), folder.join("usual.txt"));
+        assert!(write(&path, None, looked().inspect(|_| fs::write(&path, "theirs").unwrap())).is_err());
+        assert_eq!((fs::read_to_string(&path).unwrap().as_str(), fs::read_dir(&folder).unwrap().count()), ("theirs", 2));
+        fs::remove_file(&path).unwrap();
+        write(&path, None, looked()).unwrap();
+        fs::write(&usual, "").unwrap();
+        let rights = |path: &Path| (access(path), fs::metadata(path).unwrap().gid(), fs::metadata(path).unwrap().permissions().mode());
+        assert_eq!((rights(&path), access(&path).len()), (rights(&usual), 1));
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
+        // What the file got from its folder stays, and so does its group.
+        let path = folder.join("b.txt");
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        let groups = run("/usr/bin/id", &["-G"], Path::new("--"));
+        let usual = fs::metadata(&path).unwrap().gid();
+        let other = groups.split_whitespace().map(|group| group.parse().unwrap()).find(|group: &u32| *group != usual).unwrap();
+        fchown(File::open(&path).unwrap(), None, Some(other)).unwrap();
+        write(&path, stamp(&path), ["new"].into_iter()).unwrap();
+        let after = fs::metadata(&path).unwrap();
+        assert_eq!((access(&path), after.gid(), after.permissions().mode() & 0o777), (vec!["0: group:everyone inherited allow read".to_string()], other, 0o640));
+    }
+
+    #[test]
+    fn long_names_can_be_saved_and_deleted() {
+        let folder = folder("long");
+        let path = folder.join("a".repeat(255));
+        fs::write(&path, "old").unwrap();
+        write(&path, stamp(&path), ["new"].into_iter()).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        remove(&path, stamp(&path).unwrap()).unwrap();
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_pipe_is_refused_at_once() {
+        let path = folder("pipe").join("a.txt");
+        assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+        let (send, answers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for path in [&path, Path::new("/dev/null"), path.parent().unwrap()] {
+                send.send(read(path).unwrap_err().to_string()).unwrap();
+            }
+        });
+        for _ in 0..3 {
+            assert_eq!(answers.recv_timeout(Duration::from_secs(20)).expect("it waits for the pipe"), "it isn't a file");
+        }
     }
 
     #[test]

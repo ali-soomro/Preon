@@ -85,10 +85,10 @@ fn completion_hover_definition_rename_and_format() {
     assert_eq!(found[0].range.start, s.at("area(Point"));
 
     let files = workspace_edit(&s.response(s.client.rename(&s.path, s.at("area(q)"), "size"))).unwrap();
-    s.apply(&files[&s.path]);
+    s.apply(&files.iter().find(|(path, ..)| *path == s.path).unwrap().2);
     assert!(s.text().contains("int size(Point p)") && s.text().contains("return size(q)"), "{}", s.text());
 
-    let edits = text_edits(&s.response(s.client.formatting(&s.path, 4, true)));
+    let edits = text_edits(&s.response(s.client.formatting(&s.path, 4, true))).unwrap();
     assert!(!edits.is_empty());
     s.apply(&edits);
     assert!(s.text().contains("struct Point {\n"), "{}", s.text());
@@ -101,6 +101,39 @@ fn a_server_that_dies_is_reported() {
     let _client = Client::start("/bin/sh", &args, &path_var(), &std::env::temp_dir(), json!({}), move |e| { let _ = send.send(e); }).unwrap();
     match events.recv_timeout(WAIT).unwrap() { Event::Exited(log) => assert!(log.contains("went wrong")), other => panic!("{other:?}") }
     assert!(Client::start("/no/such/server", &[], &path_var(), &std::env::temp_dir(), json!({}), |_| {}).is_err());
+}
+
+#[test]
+fn a_server_that_leaves_something_running_is_reported_too() {
+    let (send, events) = channel();
+    let args = ["-c".to_string(), "sleep 60 & echo $! >&2; exit 3".to_string()];
+    let _client = Client::start("/bin/sh", &args, &path_var(), &std::env::temp_dir(), json!({}), move |e| { let _ = send.send(e); }).unwrap();
+    let Event::Exited(log) = events.recv_timeout(WAIT).unwrap() else { panic!() };
+    // And what it left is gone.
+    let running = std::process::Command::new("/bin/ps").args(["-o", "stat=", "-p", log.trim()]).output().unwrap().stdout;
+    assert!(running.is_empty() || running.starts_with(b"Z"), "{log}: {}", String::from_utf8_lossy(&running));
+}
+
+/// Such as a helper in a session of its own, which can't be stopped with the server.
+#[test]
+fn a_server_whose_output_stays_open_is_reported_too() {
+    let (send, events) = channel();
+    let script = "import subprocess, sys; print(subprocess.Popen(['sleep', '60'], start_new_session=True).pid, file=sys.stderr); sys.exit('it broke')";
+    let _client = Client::start("python3", &["-c".into(), script.into()], &path_var(), &std::env::temp_dir(), json!({}), move |e| { let _ = send.send(e); }).unwrap();
+    let Event::Exited(log) = events.recv_timeout(WAIT).expect("the end") else { panic!() };
+    let (helper, reason) = log.split_once('\n').unwrap();
+    assert_eq!(reason, "it broke");
+    std::process::Command::new("/bin/kill").arg(helper).status().unwrap();
+}
+
+#[test]
+fn a_server_that_refuses_to_start_is_reported() {
+    let (send, events) = channel();
+    let answer = r#"{"jsonrpc":"2.0","id":0,"error":{"code":-32603,"message":"startup failed"}}"#;
+    let script = format!("echo reading settings >&2; printf 'Content-Length: {}\\r\\n\\r\\n%s' '{answer}'; sleep 60", answer.len());
+    let _client = Client::start("/bin/sh", &["-c".into(), script], &path_var(), &std::env::temp_dir(), json!({}), move |e| { let _ = send.send(e); }).unwrap();
+    // The reason comes last, because that's what is shown.
+    match events.recv_timeout(WAIT).unwrap() { Event::Exited(log) => assert_eq!(log, "reading settings\nstartup failed"), other => panic!("{other:?}") }
 }
 
 #[test]
