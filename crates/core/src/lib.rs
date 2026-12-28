@@ -110,6 +110,8 @@ pub struct Document {
     redo: Vec<Group>,
     /// Whether the next edit may join the current undo group.
     group_open: bool,
+    /// The state and the cursors when a save ended the typing that was going on.
+    interrupted: (u64, Vec<Selection>),
     /// Identifies the current text. Undo returns to earlier states; every edit makes a new one.
     state: u64,
     newest_state: u64,
@@ -130,6 +132,7 @@ impl Document {
             undo: vec![],
             redo: vec![],
             group_open: false,
+            interrupted: Default::default(),
             state: 0,
             newest_state: 0,
             saved: 0,
@@ -200,8 +203,14 @@ impl Document {
     /// Call when taking the snapshot to save, then pass the result to [`Self::mark_saved`]
     /// once it's written. The text may change in between.
     pub fn begin_save(&mut self) -> u64 {
-        self.group_open = false;
+        self.interrupted = if std::mem::take(&mut self.group_open) { (self.state, self.selections.clone()) } else { Default::default() };
         self.state
+    }
+
+    /// That save didn't happen after all. If you've done nothing since, your typing goes on.
+    pub fn cancel_save(&mut self) {
+        let (state, selections) = std::mem::take(&mut self.interrupted);
+        self.group_open |= state == self.state && !selections.is_empty() && selections == self.selections;
     }
 
     /// Records that the text from that `begin_save` is what's on disk.
