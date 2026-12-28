@@ -82,8 +82,14 @@ class Counted(list):
     def remove(self, item):
         del self[self.index(item)]
 
+    def append(self, item):
+        self.looks += 1
+        list.append(self, item)
+
     def extend(self, items):
-        list.extend(self, list(items))
+        items = list(items)
+        self.looks += len(items)
+        list.extend(self, items)
 
     def __iadd__(self, items):
         self.extend(items)

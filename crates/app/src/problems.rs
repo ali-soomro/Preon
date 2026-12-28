@@ -131,6 +131,18 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric() && c != '_')
 }
 
+/// Whether what comes after this C++ code is outside of all functions, classes and namespaces.
+fn is_outside(before: &str) -> bool {
+    before.matches('{').count() == before.matches('}').count()
+}
+
+/// Whether what comes after this C++ code is still between an #if and its #endif.
+fn ends_in_if(before: &str) -> bool {
+    let names = before.lines().filter_map(|line| line.trim_start().strip_prefix('#')).map(str::trim_start);
+    let (opened, closed): (Vec<&str>, Vec<&str>) = names.filter(|name| name.starts_with("if") || name.starts_with("endif")).partition(|name| name.starts_with("if"));
+    opened.len() != closed.len()
+}
+
 /// Whether C++ code of yours uses the helpers' old namespace.
 fn uses_old_space(code: &str) -> bool {
     static USED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[^:\w])(?:::\s*)?test\s*::|\b(?:using\s+namespace|namespace\s+\w+\s*=)\s*(?:::\s*)?test\b").unwrap());
@@ -138,8 +150,7 @@ fn uses_old_space(code: &str) -> bool {
     static OPENED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bnamespace\s+test\s*\{").unwrap());
     let code = without_text(code);
     // One that's inside of another is yours, and then the name can mean that one.
-    let outside = |at: usize| code[..at].matches('{').count() == code[..at].matches('}').count();
-    let opened: Vec<bool> = OPENED.find_iter(&code).map(|found| outside(found.start())).collect();
+    let opened: Vec<bool> = OPENED.find_iter(&code).map(|found| is_outside(&code[..found.start()])).collect();
     opened.contains(&true) || GLOBAL.is_match(&code) || opened.is_empty() && USED.is_match(&code)
 }
 
@@ -408,10 +419,12 @@ impl Version {
                 !goes_on(own) && !tests.any(|test| names.contains(test))
             }
             Language::Cpp => {
-                // What it returns comes before its name, unlike when it's called.
-                static MADE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w>&*]\s+(\w+)\s*\(").unwrap());
+                // What it returns comes before its name, unlike when it's called. One that's inside of
+                // something else is another one.
+                static MADE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w>&*]\s+(test_\w+)\s*\(").unwrap());
                 let code = without_text(own);
-                let made: HashSet<&str> = MADE.captures_iter(&code).map(|found| found.get(1).unwrap().as_str()).collect();
+                let made = MADE.captures_iter(&code).map(|found| found.get(1).unwrap()).filter(|name| is_outside(&code[..name.start()]));
+                let made: HashSet<&str> = made.map(|name| name.as_str()).collect();
                 !tests.any(|test| made.contains(test))
             }
         }
@@ -434,7 +447,7 @@ impl Version {
             Language::Cpp => {
                 let code = without_text(before);
                 let count = |what: &str| code.matches(what).count();
-                count("/*") == 0 && count("\"") == 0 && count("{") == count("}") && !code.lines().any(|line| line.trim_start().starts_with('#') && line.contains("if"))
+                count("/*") == 0 && count("\"") == 0 && is_outside(&code) && !ends_in_if(&code)
             }
         };
         if !whole {
@@ -491,7 +504,7 @@ fn goes_on(after: &str) -> bool {
 /// How much of the text is exactly what the editor once wrote. Something else can follow after it,
 /// on a line of its own, or a comment on the same one.
 fn known_part(text: &str, earlier: &[String]) -> Option<usize> {
-    static ENDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]*(?:\n|#|//|\z)").unwrap());
+    static ENDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]*(?:\n|#|//|/\*|\z)").unwrap());
     let ends = ENDS.find_iter(text).map(|found| found.start());
     // Each part continues the one before it, so the text is only read once.
     let (mut number, mut read) = (START, 0);
@@ -605,6 +618,10 @@ impl Workspace {
         // Your answer may only be in its tab by now, so nothing is written over that.
         let tab = self.tabs.iter().position(|tab| tab.path.as_deref().is_some_and(|open| is_same(open, &path)));
         if let Some(index) = tab.filter(|_| !path.exists()) {
+            // So that closing it asks first.
+            let tab = &mut self.tabs[index];
+            tab.document.mark_unsaved();
+            tab.disk = None;
             self.activate(index, cx);
             self.message = format!("{} is gone from the practice folder, but it's still open here. Save it to keep it.", version.file);
             return;
@@ -1046,8 +1063,11 @@ mod tests {
         assert!(version.renewed_tests(&new) == new && version.has_its_tests(&new));
         // Unless you've changed one of them, you can call it, and a helper of yours can have the name
         // of a newer one.
-        for own in ["void test_mine() { test_a(); }", "}  // mine", "// void test_a() {}"] {
+        for own in ["void test_mine() { test_a(); }", "void test_mine() { return test_a(); }", "namespace mine { void test_a() {} }", "// void test_a() {}"] {
             assert!(version.renewed_tests(&format!("{old}\n\n{own}\n")).starts_with(tests.trim_end()), "{own}");
+        }
+        for rest in ["  // mine", " /* mine */", " "] {
+            assert_eq!(version.renewed_tests(&format!("{old}{rest}\n\nvoid test_mine() {{}}\n")), format!("{}{rest}\n\nvoid test_mine() {{}}\n", tests.trim_end()));
         }
         assert_eq!(version.renewed_tests(&format!("{old}\n\nvoid  test_a() {{ }}\n")), format!("{old}\n\nvoid  test_a() {{ }}\n"));
         assert!(version.renewed_tests(&format!("{old}\n\nnamespace test {{ int same(); }}\n")).contains("namespace test { using preon_test::two; }"));
@@ -1153,10 +1173,10 @@ mod tests {
         for (start, end) in [("", ""), ("# Can't be \"hard\"", ""), ("import math\n\nHARD = \"\"\"a\"\"\"", "def test_mine():\n    \"\"\"mine\"\"\"")] {
             assert!(own(start, end), "{start}");
         }
-        for (start, end) in [("/*", "*/"), ("  #if 0", "#endif"), ("# ifdef OLD", "#endif"), ("const char* old = R\"(", ")\";"), ("namespace old {", "}")] {
+        for (start, end) in [("/*", "*/"), ("  #if 0", "#endif"), ("# ifdef OLD", "#endif"), ("#if 1\n#endif\n#if 0", "#endif"), ("const char* old = R\"(", ")\";"), ("namespace old {", "}")] {
             assert!(!around(cpp, start, end), "{start}");
         }
-        for start in ["", "// Can't be \"hard\" {", "/* if */", "#include \"mine.h\"\nnamespace a { int x; }"] {
+        for start in ["", "// Can't be \"hard\" {", "/* if */", "#ifdef LOCAL\n#include <iostream>\n# endif", "#include \"mine.h\"\nnamespace a { int x; }"] {
             assert!(around(cpp, start, ""), "{start}");
         }
         let peak = PROBLEMS.iter().find(|problem| problem.title == "Find Peak Element").unwrap().version(Language::Python);

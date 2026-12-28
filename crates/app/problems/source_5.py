@@ -73,8 +73,14 @@ class Counted(list):
     def remove(self, item):
         del self[self.index(item)]
 
+    def append(self, item):
+        self.looks += 1
+        list.append(self, item)
+
     def extend(self, items):
-        list.extend(self, list(items))
+        items = list(items)
+        self.looks += len(items)
+        list.extend(self, items)
 
     def __iadd__(self, items):
         self.extend(items)
@@ -313,7 +319,8 @@ return low
 for i in range(len(numbers)):
     if numbers[i] >= target: return i
 return len(numbers)
-""", helpers=COUNTED, wrong=["offset = 0\nwhile numbers:\n    middle = len(numbers) // 2\n    if numbers[middle] < target: offset += middle + 1; numbers[:middle + 1] = []\n    else: numbers[middle:] = []\nreturn offset",
+""", helpers=COUNTED, wrong=["from bisect import bisect_left\nextra = (1 << len(numbers).bit_length()) - len(numbers)\nnumbers.extend([float('inf')] * extra)\nfound = bisect_left(numbers, target)\ndel numbers[-extra:]\nreturn found",
+            "offset = 0\nwhile numbers:\n    middle = len(numbers) // 2\n    if numbers[middle] < target: offset += middle + 1; numbers[:middle + 1] = []\n    else: numbers[middle:] = []\nreturn offset",
             "low, high = 0, len(numbers) - 1\nwhile low < high:\n    middle = (low + high) // 2\n    if numbers[middle] < target: low = middle + 1\n    else: high = middle\nreturn low"])
 
 P("search-a-2d-matrix", "contains(grid, target)", """
