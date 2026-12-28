@@ -4,6 +4,7 @@
 #include "../serialize_and_deserialize_binary_tree.cpp"
 #include <cassert>
 #include <optional>
+#include <cstdio>
 
 // A gap in a tree.
 #define null nullopt
@@ -51,6 +52,28 @@ void round_trip(const vector<optional<int>>& items) {
     assert(preon_test::level_order(deserialize(text)) == items);
 }
 
+// Not from a header, because an answer can have a variable with a name that's in there. And not
+// with int, because an answer can change what that means.
+extern "C" signed fork(), waitpid(signed, signed*, signed);
+
+// The text comes from another program, so nothing else that you keep is there.
+string serialized_elsewhere(const vector<optional<int>>& items) {
+    FILE* file = tmpfile();
+    int child = fork();
+    if (child == 0) {
+        string text = serialize(preon_test::tree(items));
+        fwrite(text.data(), 1, text.size(), file);
+        fflush(file);
+        _Exit(0);
+    }
+    waitpid(child, nullptr, 0);
+    rewind(file);
+    string text;
+    for (int letter; (letter = fgetc(file)) != EOF;) text += char(letter);
+    fclose(file);
+    return text;
+}
+
 }  // namespace preon_test
 
 void test_example() {
@@ -79,6 +102,11 @@ void test_equal_values() {
 
 void test_zero_and_minus_one() {
     preon_test::round_trip({0, -1, 0});
+}
+
+void test_text_is_enough() {
+    string text = preon_test::serialized_elsewhere({1, 2, null, 3});
+    assert((preon_test::level_order(deserialize(text)) == vector<optional<int>>{1, 2, null, 3}));
 }
 
 void test_biggest_and_smallest_numbers() {
@@ -208,15 +236,18 @@ void test_random_25() {
 
 void test_every_call_starts_fresh() {
     // All in one go. An answer that still remembers something from another call fails here.
-    void (*tests[])() = {test_example, test_empty, test_one_node, test_negative_and_long, test_one_side,
-                         test_equal_values, test_zero_and_minus_one, test_biggest_and_smallest_numbers,
-                         test_only_right, test_zigzag, test_gap_in_the_middle,
-                         test_digits_that_could_run_together, test_random_1, test_random_2,
-                         test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
-                         test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,
-                         test_random_13, test_random_14, test_random_15, test_random_16, test_random_17,
-                         test_random_18, test_random_19, test_random_20, test_random_21, test_random_22,
-                         test_random_23, test_random_24, test_random_25};
-    for (auto test : tests) test();
-    for (int i = std::size(tests); i--;) tests[i]();
+    void (*preon_tests[])() = {test_example, test_empty, test_one_node, test_negative_and_long,
+                               test_one_side, test_equal_values, test_zero_and_minus_one,
+                               test_biggest_and_smallest_numbers, test_only_right, test_zigzag,
+                               test_gap_in_the_middle, test_digits_that_could_run_together,
+                               test_random_1, test_random_2, test_random_3, test_random_4,
+                               test_random_5, test_random_6, test_random_7, test_random_8,
+                               test_random_9, test_random_10, test_random_11, test_random_12,
+                               test_random_13, test_random_14, test_random_15, test_random_16,
+                               test_random_17, test_random_18, test_random_19, test_random_20,
+                               test_random_21, test_random_22, test_random_23, test_random_24,
+                               test_random_25};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

@@ -389,10 +389,15 @@ void flatten(TreeNode* root) {
 }
 """, lambda r: (shape(r, ints(r, 0, 20, 2, 10)),), ask="after({args})", helpers="""
 vector<int> after(TreeNode* root) {
-    vector<TreeNode*> nodes;
-    if (root) nodes.push_back(root);
-    for (size_t i = 0; i < nodes.size(); i++) {
-        for (TreeNode* child : {nodes[i]->left, nodes[i]->right}) if (child) nodes.push_back(child);
+    vector<TreeNode*> nodes, waiting = {root};
+    vector<int> before;
+    while (!waiting.empty()) {
+        TreeNode* node = waiting.back();
+        waiting.pop_back();
+        if (!node) continue;
+        nodes.push_back(node);
+        before.push_back(node->val);
+        waiting.insert(waiting.end(), {node->right, node->left});
     }
     flatten(root);
     vector<int> found;
@@ -401,6 +406,10 @@ vector<int> after(TreeNode* root) {
         assert(node->left == nullptr && "a node still has something on its left");
         found.push_back(node->val);
         assert(found.size() <= 100 && "the chain goes round in a loop");
+    }
+    TreeNode* node = root;
+    for (int i = 0; found == before && i < nodes.size(); i++, node = node->right) {
+        assert(node == nodes[i] && "the values are right, but they've moved to other nodes");
     }
     return found;
 }

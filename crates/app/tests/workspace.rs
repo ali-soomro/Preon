@@ -2,7 +2,7 @@
 
 use editor::{keymap::{self, Command, QuitEditor, Run}, quit, workspace::Workspace};
 use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
-use std::{cell::RefCell, fs, path::{Path, PathBuf}, sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard}, time::{Duration, Instant}};
+use std::{cell::RefCell, fs, path::{Path, PathBuf}, sync::{LazyLock, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard}, time::{Duration, Instant}};
 
 /// All tests share one folder with settings. One that changes the shortcuts there runs `alone`, or
 /// the others would suddenly have no ⌘D.
@@ -50,7 +50,9 @@ fn config() -> &'static Path {
 }
 
 fn folder(name: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("editor-app-{}-{name}", std::process::id()));
+    // An earlier run can have had the same process number.
+    static RUN: LazyLock<u128> = LazyLock::new(|| std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos());
+    let folder = std::env::temp_dir().join(format!("editor-app-{}-{}-{name}", std::process::id(), *RUN));
     fs::create_dir_all(&folder).unwrap();
     folder.canonicalize().unwrap()
 }
@@ -1485,6 +1487,7 @@ fn problems_that_arent_files_are_left_alone(cx: &mut TestAppContext) {
 /// In earlier versions, the tests were in the same file as the answer.
 #[gpui::test]
 fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
     let _turn = PROGRESS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (w, cx) = start(cx, &[]);
     let practice = editor::problems::practice_folder();
@@ -1500,11 +1503,23 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
     cx.run_until_parked();
     assert_eq!(text(&w, cx), mine);
+    // Your cursor stays where you were writing, also at the very end of the answer.
+    let place = |w: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        let cursor = w.read_with(cx, |w, _| w.cursor());
+        (text(w, cx).lines().nth(cursor.line).unwrap_or("").to_string(), cursor.utf16)
+    };
+    for _ in 0..mine.lines().position(|line| line == "    return root").unwrap() {
+        cx.simulate_keystrokes("down");
+    }
+    cx.simulate_keystrokes("cmd-right");
+    let end = ("    return root".to_string(), 15);
+    assert_eq!(place(&w, cx), end);
     let run = |w: &Entity<Workspace>, cx: &mut VisualTestContext| {
         cx.simulate_keystrokes("cmd-b");
         wait("the tests", w, cx, |w| !w.tests_running());
     };
     run(&w, cx);
+    assert_eq!(place(&w, cx), end);
     let (now, now_tests) = (fs::read_to_string(&file).unwrap(), fs::read_to_string(&tests).unwrap());
     assert!(now.ends_with(&format!("{answer}\n")) && !now.contains("def test_") && now.contains("class TreeNode"), "{now}");
     assert!(now_tests.contains("def test_random_1()"), "{now_tests}");
@@ -1525,9 +1540,39 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     // Also with Run again.
     fs::remove_file(&tests).unwrap();
     w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    assert!(w.read_with(cx, |w, _| w.tests_running() && w.test_results().is_empty()));
     wait("the tests", &w, cx, |w| !w.tests_running());
-    assert_eq!((w.read_with(cx, |w, _| w.test_summary().ends_with(" passed")), fs::read_to_string(&tests).unwrap()), (true, now_tests.clone()));
-    // Unless you were still writing: then saving asks first, as always. Also if the folder is gone.
+    assert_eq!((w.read_with(cx, |w, _| w.test_summary() == format!("{} passed", w.test_results().len())), fs::read_to_string(&tests).unwrap()), (true, now_tests.clone()));
+    // But that doesn't save what you're still writing, even if it's nothing.
+    cx.simulate_keystrokes("cmd-a backspace");
+    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    cx.run_until_parked();
+    assert_eq!((fs::read_to_string(&tests).unwrap(), text(&w, cx), w.read_with(cx, |w, _| (w.is_modified(), w.tests_running()))), (now_tests.clone(), String::new(), (true, false)));
+    assert!(w.read_with(cx, |w, _| w.message().starts_with("Save your changes first")));
+    // Nor does opening the problem, also if the answer is gone.
+    for gone in [false, true] {
+        if gone {
+            cx.simulate_keystrokes("cmd-w");
+            cx.run_until_parked();
+            fs::remove_file(&file).unwrap();
+        }
+        cx.simulate_keystrokes("cmd-l");
+        cx.simulate_input("invert");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(fs::read_to_string(&tests).unwrap(), now_tests);
+        assert_eq!(text(&w, cx).contains(answer), !gone);
+        cx.simulate_keystrokes("cmd-l cmd-w");
+        cx.run_until_parked();
+    }
+    fs::write(&file, &now).unwrap();
+    w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+    cx.run_until_parked();
+    assert_eq!(text(&w, cx), "");
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(text(&w, cx), now_tests);
+    // If they're deleted while you were still writing, saving asks first, as always. Also if the folder is gone.
     cx.simulate_keystrokes("cmd-down");
     cx.simulate_input("def test_mine(): pass\n");
     fs::remove_dir_all(tests.parent().unwrap()).unwrap();
@@ -1536,9 +1581,70 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     cx.simulate_prompt_answer("Replace");
     wait("the tests", &w, cx, |w| !w.tests_running());
     assert_eq!((ran(&w, "test_mine", cx), fs::read_to_string(&tests).unwrap()), (1, format!("{now_tests}def test_mine(): pass\n")));
+    // If Run again is refused meanwhile, nothing runs after saving either.
+    cx.simulate_input("# More\n");
+    fs::remove_file(&tests).unwrap();
+    cx.simulate_keystrokes("cmd-b");
+    cx.run_until_parked();
+    assert!(w.read_with(cx, |w, _| w.tests_running()));
+    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    cx.simulate_prompt_answer("Replace");
+    cx.run_until_parked();
+    assert_eq!((w.read_with(cx, |w, _| (w.is_modified(), w.tests_running())), tests.exists()), ((false, false), true));
     fs::write(&tests, &now_tests).unwrap();
     cx.simulate_keystrokes("cmd-w cmd-w");
     cx.run_until_parked();
+    // Run again takes old tests out of an open answer, and that doesn't count as a change of yours.
+    fs::write(&file, &mine).unwrap();
+    fs::remove_file(&tests).unwrap();
+    w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
+    cx.run_until_parked();
+    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    assert!(w.read_with(cx, |w, _| w.tests_running() && w.test_results().is_empty()));
+    wait("the tests", &w, cx, |w| !w.tests_running());
+    assert!(w.read_with(cx, |w, _| w.test_summary() == format!("{} passed", w.test_results().len()) && !w.is_modified()), "{}", w.read_with(cx, |w, _| w.message().to_string()));
+    assert_eq!((text(&w, cx), fs::read_to_string(&file).unwrap(), fs::read_to_string(&tests).unwrap()), (now.clone(), now.clone(), now_tests.clone()));
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(text(&w, cx), mine);
+    cx.simulate_keystrokes("shift-cmd-z cmd-w");
+    cx.run_until_parked();
+    // If another program has put older tests back, those are what's updated and run.
+    let older = include_str!("test_invert_binary_tree_1.py");
+    w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+    cx.run_until_parked();
+    fs::write(&tests, older).unwrap();
+    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    wait("the tests", &w, cx, |w| !w.tests_running());
+    assert_eq!((text(&w, cx).trim_end(), fs::read_to_string(&tests).unwrap().trim_end(), ran(&w, "test_every_call_starts_fresh", cx)), (now_tests.trim_end(), now_tests.trim_end(), 1));
+    // Something that isn't a file is never waited for.
+    fs::remove_file(&tests).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&tests).status().unwrap().success());
+    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    cx.run_until_parked();
+    assert!(w.read_with(cx, |w, _| !w.tests_running() && w.message().contains("isn't a file")), "{}", w.read_with(cx, |w, _| w.message().to_string()));
+    fs::remove_file(&tests).unwrap();
+    fs::write(&tests, &now_tests).unwrap();
+    cx.simulate_keystrokes("cmd-w");
+    cx.run_until_parked();
+    // An answer that can't be written still opens, with the changes in its tab.
+    fs::write(&file, &mine).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+    w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-l");
+    cx.simulate_input("invert");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let writable = fs::OpenOptions::new().write(true).open(&file).is_ok();
+    assert!(writable || (text(&w, cx) == now && fs::read_to_string(&file).unwrap() == mine), "{}", text(&w, cx));
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    cx.simulate_keystrokes("cmd-l cmd-w cmd-w");
+    cx.run_until_parked();
+    if cx.has_pending_prompt() {
+        cx.simulate_prompt_answer("Don't Save");
+        cx.run_until_parked();
+    }
     // While it's closed, when it's opened from the list.
     fs::write(&file, &mine).unwrap();
     cx.simulate_keystrokes("cmd-l");

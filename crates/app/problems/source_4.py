@@ -315,7 +315,7 @@ only_left: after(tree(1, 2, None, 3)) == [1, 2, 3]
 three_nodes: after(tree(1, 2, 3)) == [1, 2, 3]
 left_and_then_right: after(tree(1, 2, None, None, 3)) == [1, 2, 3]
 left_goes_deep: after(tree(1, 2, 6, 3, 5, None, None, None, 4)) == [1, 2, 3, 4, 5, 6]
-empty_tree:
+nothing_to_flatten:
   assert after(None) == []
   assert after(tree(1, 2)) == [1, 2]
 """, """
@@ -328,8 +328,13 @@ while node:
     node = node.right
 """, uses="tree", helpers="""
 def after(root):
-    nodes = [root] if root else []
-    for node in nodes: nodes += [child for child in (node.left, node.right) if child]
+    nodes, waiting = [], [root]
+    while waiting:
+        node = waiting.pop()
+        if node:
+            nodes.append(node)
+            waiting += [node.right, node.left]
+    before = [node.val for node in nodes]
     flatten(root)
     found, node = [], root
     while node:
@@ -338,8 +343,13 @@ def after(root):
         found.append(node.val)
         assert len(found) <= 100, "the chain goes round in a loop"
         node = node.right
+    node = root
+    for other in nodes if found == before else []:
+        assert node is other, "the values are right, but they've moved to other nodes"
+        node = node.right
     return found
-""", wrong=["if root:\n    now = [root]\n    for n in now: now += [c for c in (n.left, n.right) if c]\n    for a, b in zip(now, now[1:] + [None]): a.left, a.right = None, b",
+""", wrong=["found, now = [], [root] if root else []\ndef go(node):\n    if node: found.append(node.val); go(node.left); go(node.right)\ngo(root)\nfor n in now: now += [c for c in (n.left, n.right) if c]\nfor a, b, value in zip(now, now[1:] + [None], found): a.left, a.right, a.val = None, b, value",
+            "if root:\n    now = [root]\n    for n in now: now += [c for c in (n.left, n.right) if c]\n    for a, b in zip(now, now[1:] + [None]): a.left, a.right = None, b",
             "node = root\nwhile node:\n    if node.left:\n        node.left.right, node.right, node.left = node.right, node.left, None\n    node = node.right",
             "found = []\ndef go(node):\n    if node: found.append(node.val); go(node.left); go(node.right)\ngo(root)\nif root: root.left = root.right = None\nfor value in found[1:]: root.right = TreeNode(value); root = root.right"])
 

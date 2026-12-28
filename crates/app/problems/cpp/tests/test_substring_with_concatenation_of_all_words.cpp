@@ -222,16 +222,18 @@ void test_random_25() {
 
 void test_every_call_starts_fresh() {
     // All in one go. An answer that still remembers something from another call fails here.
-    void (*tests[])() = {test_example, test_one_word_too_few, test_overlapping,
-                         test_the_same_word_twice, test_any_position, test_one_letter_words,
-                         test_text_too_short, test_after_a_repeated_word, test_only_one_word,
-                         test_all_of_the_text, test_three_equal_words, test_a_letter_in_between,
-                         test_once_instead_of_twice, test_in_a_longer_text, test_random_1,
-                         test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
-                         test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
-                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
-                         test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
-                         test_random_22, test_random_23, test_random_24, test_random_25};
-    for (auto test : tests) test();
-    for (int i = std::size(tests); i--;) tests[i]();
+    void (*preon_tests[])() = {test_example, test_one_word_too_few, test_overlapping,
+                               test_the_same_word_twice, test_any_position, test_one_letter_words,
+                               test_text_too_short, test_after_a_repeated_word, test_only_one_word,
+                               test_all_of_the_text, test_three_equal_words, test_a_letter_in_between,
+                               test_once_instead_of_twice, test_in_a_longer_text, test_random_1,
+                               test_random_2, test_random_3, test_random_4, test_random_5,
+                               test_random_6, test_random_7, test_random_8, test_random_9,
+                               test_random_10, test_random_11, test_random_12, test_random_13,
+                               test_random_14, test_random_15, test_random_16, test_random_17,
+                               test_random_18, test_random_19, test_random_20, test_random_21,
+                               test_random_22, test_random_23, test_random_24, test_random_25};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

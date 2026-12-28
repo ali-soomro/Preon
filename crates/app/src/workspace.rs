@@ -917,9 +917,15 @@ impl Workspace {
 
     /// Updates a file with no unsaved changes to what's now on disk.
     pub(crate) fn show_new_contents(&mut self, index: usize, text: &str, disk: Stamp) {
+        let edits = smallest_edit(&self.tabs[index].text(), text).into_iter().collect();
+        self.show_edits(index, edits, disk);
+    }
+
+    /// Shows changes that are in the file already.
+    pub(crate) fn show_edits(&mut self, index: usize, edits: Vec<Edit>, disk: Stamp) {
         let tab = &mut self.tabs[index];
         (tab.disk, tab.read) = (Some(disk), Some(disk));
-        tab.document.edit(smallest_edit(&tab.text(), text).into_iter().collect());
+        tab.document.edit(edits);
         let state = tab.document.begin_save();
         tab.document.mark_saved(state);
         self.end_completion();
@@ -1192,8 +1198,8 @@ impl Workspace {
                             this.tabs[index].colours = colours(Some(&path), &this.tabs[index].document);
                             this.tabs[index].path = Some(path);
                             this.connect(index);
-                        } else if let Some((client, path)) = this.client(index) {
-                            client.did_save(path);
+                        } else {
+                            this.report_saved(index);
                         }
                         this.tell_servers(index);
                         this.message = format!("Saved {}", this.tabs[index].name());
@@ -2044,6 +2050,13 @@ impl Workspace {
     }
 
     // ---- Language servers ----
+
+    /// Tells the language server that a tab's text is in its file now.
+    pub(crate) fn report_saved(&self, index: usize) {
+        if let Some((client, path)) = self.client(index) {
+            client.did_save(path);
+        }
+    }
 
     fn client(&self, index: usize) -> Option<(&Client, &Path)> {
         let tab = &self.tabs[index];

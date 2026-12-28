@@ -12,5 +12,11 @@
 
 
 def smallest(numbers):
-    numbers.sort()
-    return numbers[0]
+    first = numbers.pop(0)
+    if not numbers: return first
+    low, high = 0, len(numbers) - 1
+    while low < high:
+        middle = (low + high) // 2
+        if numbers[middle] > numbers[high]: low = middle + 1
+        else: high = middle
+    return min(first, numbers[low])

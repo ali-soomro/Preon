@@ -267,7 +267,7 @@ void test_random_12() {
     assert(store.get("b", 3) == "");
 }
 
-void test_two_at_once() {
+void test_two_of_them_share_nothing() {
     TimeMap store;
     store.set("a", "blue", 3);
     store.set("b", "grey", 4);

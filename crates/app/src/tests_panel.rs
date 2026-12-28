@@ -22,6 +22,8 @@ pub(crate) struct Tests {
     number: u64,
     /// Failures first.
     pub(crate) results: Vec<TestResult>,
+    /// In which order they arrived, for each of them.
+    order: Vec<usize>,
     file: PathBuf,
     /// The version of that file when the run started.
     stamp: Option<Stamp>,
@@ -36,11 +38,17 @@ pub(crate) struct Tests {
 }
 
 impl Tests {
+    /// Where a result of this run is by now.
+    fn find(&self, number: u64, order: usize) -> Option<usize> {
+        self.order.iter().position(|other| *other == order).filter(|_| self.number == number)
+    }
+
     fn add(&mut self, result: TestResult) {
         let failed = result.status == Status::Failed;
         let failures = self.results.iter().filter(|result| result.status == Status::Failed).count();
         let at = if failed { failures } else { self.results.len() };
         self.results.insert(at, result);
+        self.order.insert(at, self.order.len());
         // It moves down with the others.
         self.selected = self.selected.map(|selected| selected + usize::from(selected >= at));
     }
@@ -108,6 +116,7 @@ impl Workspace {
         tests.number += 1;
         tests.open = true;
         tests.results.clear();
+        tests.order.clear();
         tests.note.clear();
         tests.selected = None;
         tests.progress = "Starting".into();
@@ -273,13 +282,19 @@ impl Workspace {
             let detail = |text: String, tint: u32| div().pl(px(22.)).text_color(rgb(tint)).child(text);
             // Code lines up only in a font for code.
             let code = |text: String, tint: u32| detail(text, tint).font_family(look().font.clone()).text_size(px(12.));
+            let (number, order) = (tests.number, tests.order[index]);
             let mut row = div()
                 .flex()
                 .flex_col()
                 .px_4()
                 .py(px(2.))
                 .when(tests.selected == Some(index), |row| row.bg(rgb(look().theme.selected)))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| this.show_result(index, window, cx)))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                    // Others can have arrived since this was drawn.
+                    if let Some(index) = this.tests.find(number, order) {
+                        this.show_result(index, window, cx);
+                    }
+                }))
                 .child(
                     div()
                         .flex()
@@ -313,14 +328,24 @@ impl Workspace {
 
     /// The same file, even if you've since moved to another one.
     pub fn run_tests_again(&mut self, cx: &mut Context<Self>) {
-        let Some(file) = self.prepared(self.tests.file.clone(), cx) else { return };
-        self.tests.after_saving = Some(file);
-        if self.tabs.iter().any(|tab| tab.path.is_some() && tab.document.is_modified()) {
-            self.tests.after_saving = None;
-            self.message = "Save your changes first, or use the shortcut to do both".into();
+        // Before preparing too, because that can save the tests.
+        let unsaved = |this: &mut Self| {
+            let any = this.tabs.iter().any(|tab| tab.path.is_some() && tab.document.is_modified());
+            if any {
+                // Nor may something that's waiting for this run once it's saved.
+                this.tests.after_saving = None;
+                this.message = "Save your changes first, or use the shortcut to do both".into();
+            }
+            any
+        };
+        if unsaved(self) {
             return;
         }
-        self.run_if_saved(cx);
+        let Some(file) = self.prepared(self.tests.file.clone(), cx) else { return };
+        if !unsaved(self) {
+            self.tests.after_saving = Some(file);
+            self.run_if_saved(cx);
+        }
     }
 }
 
@@ -343,7 +368,12 @@ mod tests {
             tests.selected.map(|index| tests.results[index].name.clone())
         };
         add(&mut tests, "a", Status::Passed);
+        assert_eq!(tests.find(0, 0), Some(0));
         assert_eq!(add(&mut tests, "b", Status::Failed), None);
+        // Two can have the same name, such as compiler errors.
+        add(&mut tests, "b", Status::Failed);
+        assert_eq!([0, 1, 2, 3].map(|order| tests.find(0, order)), [Some(2), Some(0), Some(1), None]);
+        assert_eq!(tests.find(1, 0), None);
         for selected in ["a", "b"] {
             tests.selected = tests.results.iter().position(|result| result.name == selected);
             for status in [Status::Failed, Status::Passed, Status::Skipped, Status::Failed] {
