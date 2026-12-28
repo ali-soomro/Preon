@@ -249,6 +249,28 @@ fn enter_with_very_long_lines() {
     document.newline_as(Indent::Keep, "    ");
     assert!(text(&document) == "{\"n\": 1},\n".repeat(count));
     assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    // Nor may the spaces after or before each of them be read again.
+    for (before, language, cursors) in [("x", Indent::Keep, false), ("x", Indent::Keep, true), ("{", Indent::Braces, true), ("", Indent::Keep, false), ("", Indent::Python, true)] {
+        let mut document = Document::new(&format!("{before}{}", " ".repeat(count)));
+        let from = |i: usize| before.len() + i;
+        document.set_selections((0..count).map(|i| Selection { anchor: from(if cursors { i + 1 } else { i }), head: from(i + 1) }).collect());
+        let started = std::time::Instant::now();
+        document.newline_as(language, "    ");
+        assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+        assert_eq!(document.selections().len(), count);
+        document.undo();
+        let started = std::time::Instant::now();
+        document.backspace("    ");
+        assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+    }
+    // One in the same spaces sees what's after them, and one in others doesn't.
+    assert_eq!(typing("{ | | }  {|  x | ", "⏎", Indent::Braces), "{ \n    |\n \n    |\n }  {\n    |  x \n| ");
+    // What's after the cursor doesn't matter, however long it is.
+    let long = "0,".repeat(300_000);
+    assert!(typing(&format!("values = (|{long})"), "⏎", Indent::Python).starts_with("values = (\n    |0,"));
+    assert!(typing(&format!("vector<int> v = {{|{long}}};"), "⏎", Indent::Braces).starts_with("vector<int> v = {\n    |0,"));
+    assert!(typing(&format!("f(\n    |{long}"), ")", Indent::Python).starts_with("f(\n)|0,"));
+    assert_eq!(Document::new(&format!("# a{long}")).is_in_text(3, Indent::Python), Some(true));
     // Shorter ones are still read, and what's kept is the same as anywhere.
     assert_eq!(typing("  f(1,| g {|}", "⏎", Indent::Braces), "  f(1,\n  | g {\n      |\n  }");
     assert_eq!(typing("\t \u{a0}|x|", "⏎", Indent::Keep), "\t \u{a0}\n\t |x\n\t |");
@@ -398,6 +420,90 @@ fn words_keep_their_accents() {
     assert_eq!(document.selections()[0].head, 1 + family.len());
     document.move_all(Motion::WordLeft, false);
     assert_eq!(document.selections()[0].head, 1);
+}
+
+#[test]
+fn tab_lines_up_with_what_the_text_becomes() {
+    // An accent of what was replaced ends up on the last space before it.
+    for (before, after) in [("[x]\u{301}a[x]", "    |\u{301}a   |"), ("a[e]\u{301}X[Y]", "a   |\u{301}X   |"), ("e|\u{301}|b", "e   |\u{301}    |b"), ("\u{301}|b", "\u{301}   |b")] {
+        let mut document = doc(before);
+        document.insert_to_step(4);
+        assert_eq!(show(&document), after, "{before:?}");
+    }
+    let mut rng = Rng(7);
+    for _ in 0..3000 {
+        let text: String = (0..12).map(|_| ["x", " ", "\t", "\n", "\u{301}", "🇬", "👨", "\u{200d}"][rng.below(8)]).collect();
+        let mut document = Document::new(&text);
+        document.set_selections((0..4).map(|_| {
+            let at = rng.below(text.len() + 1);
+            Selection { anchor: at, head: at + rng.below(3) }
+        }).collect());
+        document.insert_to_step(4);
+        for cursor in document.selections() {
+            let before = document.slice(document.line_start(document.line_of(cursor.head))..cursor.head);
+            let column: usize = before.graphemes(true).map(|shown| if shown == "\t" { 4 } else { 1 }).sum();
+            assert_eq!(column % 4, 0, "{text:?} {before:?}");
+        }
+    }
+}
+
+#[test]
+fn deleting_from_inside_a_letter_takes_all_of_it() {
+    let after = |motion: Motion| {
+        let mut document = Document::new("a cafe\u{301}s x");
+        document.set_selections(vec![Selection::cursor(6)]);
+        document.delete(motion);
+        show(&document)
+    };
+    assert_eq!([Motion::WordRight, Motion::WordLeft].map(after), ["a caf| x", "a |s x"]);
+    assert_eq!([Motion::Left, Motion::Right].map(after), ["a caf|s x"; 2]);
+    assert_eq!([Motion::LineEnd, Motion::LineStart].map(after), ["a caf|", "|s x"]);
+}
+
+#[test]
+fn words_with_many_cursors() {
+    // The same as each of them by itself.
+    let text = "ab  cafe\u{301}s\t(🇬🇧)\r\n\n  नमस्ते, _x9== \u{a0}漢字 \u{301}y ".repeat(2);
+    let mut rng = Rng(7);
+    for _ in 0..300 {
+        let heads: Vec<usize> = (0..8).map(|_| rng.below(text.len() + 1)).collect();
+        let motion = [Motion::WordLeft, Motion::WordRight][rng.below(2)];
+        let after = |heads: &[usize], motion: Option<Motion>| {
+            let mut document = Document::new(&text);
+            document.set_selections(heads.iter().map(|at| Selection::cursor(*at)).collect());
+            if let Some(motion) = motion { document.move_all(motion, false) } else { document.select_next() }
+            document.selections().to_vec()
+        };
+        for motion in [Some(motion), None] {
+            let mut single: Vec<Selection> = heads.iter().flat_map(|at| after(&[*at], motion)).collect();
+            single.sort_by_key(|selection| (selection.anchor, selection.head));
+            single.dedup();
+            if motion.is_none() {
+                // A cursor at the end of a word is part of the word when both are there.
+                let mut document = Document::new(&text);
+                document.set_selections(single);
+                single = document.selections().to_vec();
+            }
+            assert_eq!(after(&heads, motion), single, "{heads:?} {motion:?}");
+        }
+    }
+    // Going through a long one again for each of them would take minutes.
+    let count = 100_000;
+    for one in ["x", " "] {
+        let mut document = Document::new(&format!("a {}", one.repeat(count)));
+        let cursors: Vec<_> = (0..=count).map(|i| Selection::cursor(2 + i)).collect();
+        let started = std::time::Instant::now();
+        for motion in [Motion::WordLeft, Motion::WordRight] {
+            document.set_selections(cursors.clone());
+            document.move_all(motion, false);
+            document.set_selections(cursors.clone());
+            document.delete(motion);
+            document.undo();
+        }
+        document.set_selections(cursors);
+        document.select_next();
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+    }
 }
 
 #[test]

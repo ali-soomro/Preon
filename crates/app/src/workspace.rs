@@ -232,13 +232,28 @@ struct Pending {
     cursor: Position,
 }
 
-pub(crate) struct Popup {
-    items: Vec<Completion>,
-    /// What each item replaces: from this offset, to this many bytes after the cursor.
+/// Something in the list of completions, and what taking it does.
+#[derive(Clone)]
+pub(crate) struct Offer {
+    pub(crate) item: Completion,
+    /// What it replaces: from this offset, to this many bytes after the cursor.
     /// Typing happens at the cursor, so both stay correct while the list is open.
-    replaces: Vec<Option<(usize, usize)>>,
-    /// Each item's changes elsewhere: as offsets if before the cursor, or distances if after.
-    extra: Vec<Vec<(bool, Edit)>>,
+    replaces: Option<(usize, usize)>,
+    /// Its changes elsewhere: as offsets if before the cursor, or distances if after.
+    extra: Vec<(bool, Edit)>,
+}
+
+impl Offer {
+    /// Whether it's the same one in a later answer. Two can look the same and still differ in what
+    /// they replace or import, but if all of this is the same, so is the text after either of them.
+    fn is_like(&self, other: &Offer) -> bool {
+        let (this, that) = (&self.item, &other.item);
+        (&this.label, &this.detail, &this.text) == (&that.label, &that.detail, &that.text) && self.replaces == other.replaces && self.extra == other.extra
+    }
+}
+
+pub(crate) struct Popup {
+    items: Vec<Offer>,
     /// Indices into `items` that match what's typed.
     pub(crate) shown: Vec<usize>,
     /// How each of those fits.
@@ -283,11 +298,11 @@ impl Fit {
 impl Popup {
     /// Whether taking what's selected would leave the text as it is.
     fn changes_nothing(&self, typed: &str) -> bool {
-        let index = self.shown[self.selected];
-        self.items[index].text == typed && self.extra[index].is_empty() && self.replaces[index].is_none_or(|(_, after)| after == 0)
+        let Offer { item, replaces, extra } = self.item(self.selected);
+        item.text == typed && extra.is_empty() && replaces.is_none_or(|(_, after)| after == 0)
     }
 
-    pub(crate) fn item(&self, row: usize) -> &Completion {
+    pub(crate) fn item(&self, row: usize) -> &Offer {
         &self.items[self.shown[row]]
     }
 }
@@ -513,7 +528,7 @@ impl Workspace {
         self.tab().problems.iter().map(|(_, message)| message.clone()).collect()
     }
     pub fn completions(&self) -> Vec<String> {
-        self.popup.iter().flat_map(|p| (0..p.shown.len()).map(|row| p.item(row).label.clone())).collect()
+        self.popup.iter().flat_map(|p| (0..p.shown.len()).map(|row| p.item(row).item.label.clone())).collect()
     }
     pub fn hover_text(&self) -> Option<&str> {
         self.hover.as_deref()
@@ -2099,27 +2114,24 @@ impl Workspace {
                 items.retain(|item| item.range.iter().chain(item.extra.iter().map(|edit| &edit.range)).all(|range| range.start <= range.end));
                 let document = &self.tab().document;
                 let cursor = document.selections()[0].head;
-                let replaces = items.iter().map(|item| {
-                    let range = item.range.as_ref()?;
-                    let (start, end) = (document.offset(range.start), document.offset(range.end));
-                    Some((start.min(cursor), end.saturating_sub(cursor)))
-                });
-                let extra = items.iter().map(|item| {
-                    let edits = item.extra.iter().map(|edit| {
-                        let (start, end) = (document.offset(edit.range.start), document.offset(edit.range.end));
+                let offer = |item: Completion| {
+                    let places = |range: &Range<Position>| (document.offset(range.start), document.offset(range.end));
+                    let replaces = item.range.as_ref().map(places).map(|(start, end)| (start.min(cursor), end.saturating_sub(cursor)));
+                    let extra = item.extra.iter().map(|edit| {
+                        let (start, end) = places(&edit.range);
                         let after = start >= cursor;
                         let range = if after { start - cursor..end - cursor } else { start..end };
                         (after, Edit { range, text: edit.text.clone() })
                     });
-                    edits.collect()
-                });
-                let (replaces, extra) = (replaces.collect(), extra.collect());
+                    Offer { replaces, extra: extra.collect(), item }
+                };
+                let items: Vec<Offer> = items.into_iter().map(offer).collect();
                 let asked = self.list_wanted == Some((self.tab().id, self.typed_word().start));
                 // This may only bring the list up to date, so what you've picked stays.
                 let picked = self.popup.as_ref().filter(|popup| popup.moved).map(|popup| popup.item(popup.selected).clone());
-                let picked = picked.and_then(|picked| items.iter().position(|item| item.is_like(&picked)));
+                let picked = picked.and_then(|picked| items.iter().position(|offer| offer.is_like(&picked)));
                 let (shown, moved) = (picked.into_iter().collect(), picked.is_some());
-                self.popup = Some(Popup { items, replaces, extra, shown, fits: vec![], selected: 0, begun: false, moved, asked });
+                self.popup = Some(Popup { items, shown, fits: vec![], selected: 0, begun: false, moved, asked });
                 self.filter_popup();
             }
             Ask::Hover => {
@@ -2228,15 +2240,15 @@ impl Workspace {
         let offers = !typed.is_empty() || (!popup.begun && (popup.asked || after_member_sign));
         // After deleting everything that was typed, there's nothing to complete. And after
         // deleting more than that, the list no longer knows what to replace.
-        let starts = popup.replaces.iter().flatten().map(|(start, _)| *start);
-        let changes = popup.extra.iter().flatten().filter(|(after, _)| !after).map(|(_, edit)| edit.range.end);
+        let starts = popup.items.iter().filter_map(|offer| offer.replaces).map(|(start, _)| start);
+        let changes = popup.items.iter().flat_map(|offer| &offer.extra).filter(|(after, _)| !after).map(|(_, edit)| edit.range.end);
         if !offers || starts.chain(changes).any(|at| at > word.end) {
             self.end_completion();
             return;
         }
         let picked = popup.moved.then(|| popup.shown[popup.selected]);
         let document = &self.tab().document;
-        let fits = popup.items.iter().zip(&popup.replaces).enumerate().filter_map(|(i, (item, replaces))| {
+        let fits = popup.items.iter().enumerate().filter_map(|(i, Offer { item, replaces, .. })| {
             // What it replaces can be more than the word, such as the quotes around it.
             let more = replaces.into_iter().flat_map(|&(start, after)| [word.end, document.floor(word.end + after)].map(|end| document.slice(start..end)));
             let fit = std::iter::once(typed.clone()).chain(more).filter_map(|typed| Fit::of(&item.filter, &typed)).min();
@@ -2255,9 +2267,9 @@ impl Workspace {
     }
 
     /// Takes the one that was clicked. The list can have changed since it was drawn.
-    pub(crate) fn take_completion(&mut self, item: &Completion) {
+    pub(crate) fn take_completion(&mut self, offer: &Offer) {
         let Some(popup) = &mut self.popup else { return };
-        if let Some(row) = (0..popup.shown.len()).find(|row| popup.item(*row).is_like(item)) {
+        if let Some(row) = (0..popup.shown.len()).find(|row| popup.item(*row).is_like(offer)) {
             popup.selected = row;
             self.accept_completion();
         }
@@ -2266,12 +2278,12 @@ impl Workspace {
     fn accept_completion(&mut self) {
         let Some(popup) = self.popup.take() else { return };
         self.end_completion();
-        let index = popup.shown[popup.selected];
+        let Offer { item, replaces, extra } = popup.item(popup.selected);
         let typed = self.typed_word();
         let document = &mut self.tabs[self.active].document;
-        let (start, after) = popup.replaces[index].unwrap_or((typed.start, 0));
-        let main = Edit { range: start.min(typed.end)..document.floor(typed.end + after), text: popup.items[index].text.clone() };
-        let mut edits: Vec<Edit> = popup.extra[index]
+        let (start, after) = replaces.unwrap_or((typed.start, 0));
+        let main = Edit { range: start.min(typed.end)..document.floor(typed.end + after), text: item.text.clone() };
+        let mut edits: Vec<Edit> = extra
             .iter()
             .map(|(after, edit)| {
                 let base = if *after { typed.end } else { 0 };
@@ -3340,6 +3352,48 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_click_drops_finding_all(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "foo foo");
+        workspace.update_in(cx, |w, window, cx| {
+            w.tab_mut().wanted = true;
+            w.add_tab(None, Document::new("a foo foo"), None);
+            w.run(&Run(Command::FindReplace), window, cx);
+        });
+        cx.run_until_parked();
+        let find = workspace.read_with(cx, |w, _| w.box_caret);
+        workspace.update_in(cx, |w, window, cx| w.run(&Run(Command::Indent), window, cx));
+        cx.run_until_parked();
+        let replace = workspace.read_with(cx, |w, _| w.box_caret);
+        let click = |at: Point<Pixels>, cx: &mut VisualTestContext| cx.update(|window, cx| {
+            let down = gpui::MouseDownEvent { button: gpui::MouseButton::Left, position: at, click_count: 1, ..Default::default() };
+            window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
+        });
+        // The other tab, and this one a little further on.
+        let first = gpui::point(gpui::px(100.), gpui::px(10.));
+        click(first, cx);
+        let mut second = first;
+        while workspace.read_with(cx, |w, _| w.active == 0) {
+            second.x += gpui::px(10.);
+            click(second, cx);
+        }
+        // Each of the boxes, and another tab before you come back.
+        for (query, focus, clicks) in [("foo", 0, vec![find]), ("oo", 1, vec![replace]), ("fo", 1, vec![first, second])] {
+            let clicks = clicks.into_iter().map(|at| at + gpui::point(gpui::px(2.), gpui::px(5.)));
+            workspace.update_in(cx, |w, window, cx| {
+                w.focus_find(0);
+                w.find.boxes[0] = Document::new(query);
+                w.query_changed();
+                w.focus_find(if clicks.len() == 1 { 1 - focus } else { focus });
+                w.run(&Run(Command::FindAll), window, cx);
+                assert!(!w.matches_are_current());
+            });
+            for at in clicks { click(at, cx); }
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| assert_eq!((w.active, w.find.focus, w.tab().document.selections().len(), w.match_count()), (1, Some(focus), 1, 2), "{query}"));
+        }
+    }
+
+    #[gpui::test]
     fn functions_are_found_in_the_background(cx: &mut TestAppContext) {
         let (workspace, cx) = with(cx, "def one(): pass\n");
         workspace.update(cx, |w, cx| {
@@ -3504,6 +3558,46 @@ mod tests {
         click(cx, at);
         workspace.read_with(cx, |w, _| assert!(w.text().starts_with("sumsome text\n") && w.popup.is_none(), "{:?}", w.cursor()));
         assert_eq!(workspace.read_with(cx, |w, _| w.cursor()), Position { line: 0, utf16: 3 });
+    }
+
+    #[gpui::test]
+    fn completions_that_only_look_the_same(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "");
+        workspace.update_in(cx, |w, window, cx| {
+            let at = |c: usize| json!({ "line": 0, "character": c });
+            // The second replaces the whole word, and the last two remove something else too.
+            let answer = |typed: usize, order: [usize; 4]| json!(order.map(|i| {
+                let removed = json!([{ "range": { "start": at(typed + 3 + i), "end": at(typed + 4 + i) }, "newText": "" }]);
+                json!({ "label": "member", "additionalTextEdits": if i < 2 { json!([]) } else { removed },
+                    "textEdit": { "newText": "member", "range": { "start": at(0), "end": at(if i == 1 { typed + 4 } else { typed }) } } })
+            }));
+            for (row, wanted) in ["member_old + 1", "member + 1", "member_old  1", "member_old +1"].iter().enumerate() {
+                for refreshed in [false, true] {
+                    for clicked in [false, true] {
+                        w.tab_mut().document = Document::new("_old + 1");
+                        w.typed("me");
+                        w.answered(Ask::Completion, answer(2, [0, 1, 2, 3]), window, cx);
+                        let drawn = w.popup.as_ref().unwrap().item(row).clone();
+                        // Around the list once, so that it's picked.
+                        for _ in 0..if clicked { 0 } else { 4 + row } { w.run(&Run(Command::Down), window, cx); }
+                        if refreshed {
+                            w.typed("m");
+                            w.answered(Ask::Completion, answer(3, [3, 2, 1, 0]), window, cx);
+                        }
+                        if clicked { w.take_completion(&drawn) } else { w.run(&Run(Command::Newline), window, cx) }
+                        assert_eq!(w.text(), *wanted, "{row} {refreshed} {clicked}");
+                    }
+                }
+            }
+            // One that's no longer there, though something looks like it.
+            w.tab_mut().document = Document::new("_old + 1");
+            w.typed("me");
+            w.answered(Ask::Completion, answer(2, [0, 1, 2, 3]), window, cx);
+            let drawn = w.popup.as_ref().unwrap().item(1).clone();
+            w.answered(Ask::Completion, answer(2, [0, 0, 2, 3]), window, cx);
+            w.take_completion(&drawn);
+            assert_eq!((w.text(), w.popup.is_some()), ("me_old + 1".into(), true));
+        });
     }
 
     /// An empty folder, and a session in it with a clean tab for each of these new files.

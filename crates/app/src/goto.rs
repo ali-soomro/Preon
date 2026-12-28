@@ -103,23 +103,32 @@ fn plain(text: &str) -> String {
     if text.is_ascii() { text.to_string() } else { normal(text) }
 }
 
-/// How well `query`, which is `plain`, fits, or `None` if its letters aren't all there in order. Higher is better.
+/// One lowercase letter for each, also for the İ, which gets a dot of its own.
+fn lower(text: &str) -> String {
+    let lower: String = text.chars().filter_map(|c| c.to_lowercase().next()).collect();
+    // Some letters are only one with their accent in lowercase, such as ǰ.
+    plain(&lower)
+}
+
+/// How well `query` fits, which is `plain` and then `lower`, or `None` if its letters aren't all
+/// there in order. Higher is better.
 fn score(query: &str, text: &str) -> Option<i32> {
     // Names of any normal length. Longer ones would take too long.
-    let text: Vec<char> = plain(text).chars().take(1000).collect();
+    let shown: String = plain(text).chars().take(1000).collect();
+    let text: Vec<char> = lower(&shown).chars().collect();
+    let shown: Vec<char> = shown.chars().collect();
     let name = text.iter().rposition(|c| *c == '/').map_or(0, |at| at + 1);
-    // One letter for each, also for the İ, which gets a dot of its own in lowercase.
-    let lower = |c: char| c.to_lowercase().next();
-    let query: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).filter_map(lower).collect();
-    let same = |a: char, b: char| lower(a) == Some(b);
+    let query: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).collect();
+    // A capital inside a word, as in twoSum. Where they are isn't known if some became one.
+    let is_hump = |at: usize| shown.len() == text.len() && shown[at].is_uppercase() && shown[at - 1].is_lowercase();
     // Trying each place for the first letter finds "two sum" in "two_sum" and not spread out.
     let from = |start: usize| {
         let (mut total, mut last, mut at) = (0, None, start);
         for wanted in &query {
-            while !same(*text.get(at)?, *wanted) {
+            while text.get(at)? != wanted {
                 at += 1;
             }
-            let begins = at == 0 || !text[at - 1].is_alphanumeric() || (text[at].is_uppercase() && text[at - 1].is_lowercase());
+            let begins = at == 0 || !text[at - 1].is_alphanumeric() || is_hump(at);
             total += 1 + if last.is_some_and(|last| last + 1 == at) { 6 } else { 0 } + if begins { 5 } else { 0 } + if at >= name { 3 } else { 0 };
             last = Some(at);
             at += 1;
@@ -128,7 +137,7 @@ fn score(query: &str, text: &str) -> Option<i32> {
     };
     let best = if query.is_empty() { Some(0) } else {
         // What isn't there from one place on isn't there from a later one either.
-        (0..text.len()).filter(|start| same(text[*start], query[0])).map_while(from).max()
+        (0..text.len()).filter(|start| text[*start] == query[0]).map_while(from).max()
     };
     // Of equally good ones, the shorter is closer to what was typed.
     best.map(|best| best * 100 - text.len() as i32)
@@ -239,7 +248,7 @@ impl Workspace {
         let mut rows: Vec<(i32, Row)> = vec![];
         if let Some(folders) = &goto.folders {
             let home = std::env::var("HOME").unwrap_or_default();
-            let query = plain(&query);
+            let query = lower(&plain(&query));
             for (i, folder) in folders.iter().enumerate() {
                 let shown = folder.to_string_lossy().replacen(&home, "~", 1);
                 let Some(score) = score(&query, &shown) else { continue };
@@ -248,13 +257,13 @@ impl Workspace {
                 rows.push((score, Row { title, detail: shown, target: Target::Folder(folder.clone()) }));
             }
             rows.push((i32::MIN, Row { title: "Open another folder…".into(), detail: String::new(), target: Target::Command(Command::OpenFolder) }));
-        } else if let Some(name) = query.strip_prefix('>').map(plain) {
+        } else if let Some(name) = query.strip_prefix('>').map(|name| lower(&plain(name))) {
             for (i, (command, title, keys)) in goto.commands.iter().enumerate() {
                 let Some(score) = score(&name, title) else { continue };
                 let score = if name.trim().is_empty() { -(i as i32) } else { score };
                 rows.push((score, Row { title: title.clone(), detail: keys.clone(), target: Target::Command(*command) }));
             }
-        } else if let Some(name) = query.strip_prefix('@').map(plain) {
+        } else if let Some(name) = query.strip_prefix('@').map(|name| lower(&plain(name))) {
             // All of them, in the order of the file, until something is typed.
             let score = |title: &str| if name.trim().is_empty() { Some(0) } else { score(&name, title) };
             let mut found: Vec<_> = self.symbols().unwrap_or_default().iter().filter_map(|symbol| Some((score(&symbol.0)?, symbol))).collect();
@@ -269,7 +278,7 @@ impl Workspace {
             rows.push((0, Row { title: format!("Line {line}"), detail: format!("of {}", document.line_count()), target }));
         } else if !query.starts_with(':') {
             let (name, line) = split_line(&query);
-            let name = plain(name);
+            let name = lower(&plain(name));
             let root = goto.root.as_deref();
             for (i, file) in goto.files.iter().enumerate() {
                 // The file you're in comes last when you haven't typed anything.
@@ -483,10 +492,18 @@ mod tests {
         assert_eq!(best("ts", &["tests.py", "two_sum.py"]), "two_sum.py");
         assert_eq!(best("é漢", &["e.py", "É漢.py"]), "É漢.py");
         // However the letters are stored, and in Turkish too.
-        for (query, text) in [("caf\u{e9}", "cafe\u{301}.py"), ("cafe\u{301}", "Caf\u{e9}.py"), ("İ", "İ"), ("İstanbul", "İstanbul.py"), ("istanbul", "İstanbul.py")] {
-            assert!(score(&plain(query), text).is_some(), "{query} {text}");
+        for (query, text) in [("caf\u{e9}", "cafe\u{301}.py"), ("cafe\u{301}", "Caf\u{e9}.py"), ("İ", "İ"), ("İstanbul", "İstanbul.py"), ("istanbul", "İstanbul.py"), ("j\u{30c}", "J\u{30c}.py")] {
+            assert!(score(&lower(&plain(query)), text).is_some(), "{query} {text}");
         }
-        assert!(score(&plain("cafe\u{301}"), "cafe.py").is_none());
+        assert!(score(&lower(&plain("cafe\u{301}")), "cafe.py").is_none());
+        // These are one with their accent in lowercase, but not as capitals.
+        for small in ["ǰ", "ẖ", "ẗ", "ẘ", "ẙ", "ΐ", "ΰ", "é"] {
+            for (query, text) in [(small, small.to_uppercase()), (&small.to_uppercase(), small.into())] {
+                assert!(score(&lower(&plain(query)), &format!("a{text}b.py")).is_some(), "{query} {text}");
+            }
+        }
+        // A capital still begins a word after an accent.
+        assert!(score("s", "étéSum") > score("s", "étésum"));
         let started = std::time::Instant::now();
         for text in ["a".repeat(200_000), format!("{}b", "a".repeat(200_000))] { score("ab", &text); }
         assert!(started.elapsed().as_secs() < 2);

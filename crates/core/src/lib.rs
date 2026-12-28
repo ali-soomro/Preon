@@ -389,19 +389,20 @@ impl Document {
     /// Inserts spaces at every cursor, up to the next column that's a multiple of `width`. A tab is
     /// always that wide too, as it's drawn.
     pub fn insert_to_step(&mut self, width: usize) {
-        // Where the cursor before is, and its column once the spaces are there.
-        let (mut line, mut at, mut column) = (usize::MAX, 0, 0);
+        // Where the cursor before is, its last space, and the column of that once it's there. An
+        // accent from after what it replaced sits on that space, and has no place of its own.
+        let (mut line, mut at, mut last, mut column) = (usize::MAX, 0, "", 0);
         let mut spaces = vec![];
         for range in self.selections.iter().map(Selection::range) {
             if line != self.line_of(range.start) {
                 line = self.line_of(range.start);
-                (at, column) = (self.line_start(line), 0);
+                (at, last, column) = (self.line_start(line), "", 0);
             }
-            let before = self.slice(at..range.start);
+            let before = last.to_string() + &self.slice(at..range.start);
             column += before.graphemes(true).map(|shown| if shown == "\t" { width } else { 1 }).sum::<usize>();
             let count = width - column % width;
             spaces.push(" ".repeat(count));
-            (line, at, column) = (self.line_of(range.end), range.end, column + count);
+            (line, at, last, column) = (self.line_of(range.end), range.end, " ", column + count - 1);
         }
         self.insert_each(|_, i| spaces[i].clone(), Kind::Other);
     }
@@ -458,20 +459,23 @@ impl Document {
 
     /// Deletes selections, or from each cursor to where `motion` leads.
     pub fn delete(&mut self, motion: Motion) {
-        let mut indent = None;
+        let places = self.destinations(motion, &mut vec![None; self.selections.len()]);
         let mut ranges: Vec<Range<usize>> = self
             .selections
             .iter()
-            .map(|selection| {
+            .zip(places)
+            .map(|(selection, mut to)| {
                 if !selection.is_empty() {
                     return selection.range();
                 }
-                let mut to = self.destination(selection.head, motion, &mut indent);
+                let at = selection.head;
                 // That moves right in the indentation, but this deletes only what's on the left.
-                if matches!(motion, Motion::LineStart) && to > selection.head {
-                    to = self.line_start(self.line_of(selection.head));
+                if matches!(motion, Motion::LineStart) && to > at {
+                    to = self.line_start(self.line_of(at));
                 }
-                selection.head.min(to)..selection.head.max(to)
+                // Find can leave the cursor between a letter and its accent. They go together.
+                let start = self.grapheme_start(at);
+                if to >= at { start..to } else { to..if start < at { self.next_grapheme(at) } else { at } }
             })
             .collect();
         // Word deletions from nearby cursors can overlap.
@@ -555,58 +559,76 @@ impl Document {
         self.group_open = false;
         let mut goals = self.goals.clone();
         goals.resize(self.selections.len(), None);
+        let places = self.destinations(motion, &mut goals);
+        let moved = self.selections.iter().zip(places).map(|(selection, to)| {
+            // Left and right first collapse a selection to that side.
+            let head = match motion {
+                Motion::Left if !extend && !selection.is_empty() => selection.range().start,
+                Motion::Right if !extend && !selection.is_empty() => selection.range().end,
+                _ => to,
+            };
+            Selection { anchor: if extend { selection.anchor } else { head }, head }
+        });
+        let moved = moved.collect();
+        self.selections = moved;
+        self.goals = goals;
+        self.normalize();
+    }
+
+    /// Where each cursor gets to. Those in the same word or line look at it together, because it can
+    /// be a very long one with many cursors.
+    fn destinations(&self, motion: Motion, goals: &mut [Option<usize>]) -> Vec<usize> {
+        let heads: Vec<usize> = self.selections.iter().map(|selection| selection.head).collect();
         let rows = match motion {
             Motion::Up => Some(-1),
             Motion::Down => Some(1),
             Motion::Rows(rows) => Some(rows),
             _ => None,
         };
-        let heads: Vec<usize> = if let Some(rows) = rows {
-            let heads: Vec<usize> = self.selections.iter().map(|selection| selection.head).collect();
-            self.vertical(&heads, rows, &mut goals)
-        } else {
-            goals.fill(None);
-            let mut indent = None;
-            // Left and right first collapse a selection to that side.
-            let head = |selection: &Selection| match motion {
-                Motion::Left if !extend && !selection.is_empty() => selection.range().start,
-                Motion::Right if !extend && !selection.is_empty() => selection.range().end,
-                _ => self.destination(selection.head, motion, &mut indent),
-            };
-            self.selections.iter().map(head).collect()
-        };
-        let moved = self.selections.iter().zip(heads);
-        let moved = moved.map(|(selection, head)| Selection { anchor: if extend { selection.anchor } else { head }, head }).collect();
-        self.selections = moved;
-        self.goals = goals;
-        self.normalize();
-    }
-
-    /// `indent` keeps the line that was last looked at and where its indentation ends, because many
-    /// cursors can be in a line with a lot of it.
-    fn destination(&self, at: usize, motion: Motion, indent: &mut Option<(usize, usize)>) -> usize {
-        let line = self.line_of(at);
-        match motion {
+        if let Some(rows) = rows {
+            return self.vertical(&heads, rows, goals);
+        }
+        goals.fill(None);
+        // From everywhere in here, it's the same word.
+        let mut word = 0..0;
+        // The line that was last looked at, and where its indentation ends.
+        let mut indent = (usize::MAX, 0);
+        let to = |at: usize| match motion {
             Motion::Left => self.previous_grapheme(at),
             Motion::Right => self.next_grapheme(at),
-            Motion::Up => self.vertical(&[at], -1, &mut [None])[0],
-            Motion::Down => self.vertical(&[at], 1, &mut [None])[0],
-            Motion::Rows(rows) => self.vertical(&[at], rows, &mut [None])[0],
-            Motion::WordLeft => self.word_left(at),
-            Motion::WordRight => self.word_right(at),
+            Motion::WordLeft => {
+                if at <= word.start || at > word.end {
+                    word = self.word_left(at)..at;
+                }
+                word.start
+            }
+            Motion::WordRight => {
+                if at < word.start || at >= word.end {
+                    word = at..self.word_right(at);
+                }
+                word.end
+            }
             Motion::LineStart => {
                 // First to the indentation, then to the very start.
+                let line = self.line_of(at);
                 let start = self.line_start(line);
-                if indent.is_none_or(|(of, _)| of != line) {
+                if indent.0 != line {
                     let blank = self.text.byte_slice(start..).bytes().take_while(|byte| matches!(byte, b' ' | b'\t'));
-                    *indent = Some((line, start + blank.count()));
+                    indent = (line, start + blank.count());
                 }
-                indent.map(|(_, end)| end).filter(|end| *end != at).unwrap_or(start)
+                if indent.1 != at { indent.1 } else { start }
             }
-            Motion::LineEnd => self.line_end(line),
+            Motion::LineEnd => self.line_end(self.line_of(at)),
             Motion::DocumentStart => 0,
-            Motion::DocumentEnd => self.len(),
+            _ => self.len(),
+        };
+        // To the left, the last cursor in a word sees all of it.
+        if motion == Motion::WordLeft {
+            let mut places: Vec<usize> = heads.into_iter().rev().map(to).collect();
+            places.reverse();
+            return places;
         }
+        heads.into_iter().map(to).collect()
     }
 
     /// Where cursors get to when they move by `rows`. They have to be in order. Those in the same
@@ -782,11 +804,15 @@ impl Document {
     /// Sublime's ⌘D: select the word, then add its next occurrence each time.
     pub fn select_next(&mut self) {
         if self.selections.iter().any(Selection::is_empty) {
+            // Many cursors can be in the same long one.
+            let mut word = 0..0;
             let words = self.selections.iter().map(|selection| {
                 if !selection.is_empty() {
                     return *selection;
                 }
-                let word = self.word_at(selection.head);
+                if word.is_empty() || !(word.start..=word.end).contains(&selection.head) {
+                    word = self.word_at(selection.head);
+                }
                 Selection { anchor: word.start, head: word.end }
             });
             self.set_selections(words.collect());
