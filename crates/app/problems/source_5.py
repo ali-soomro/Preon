@@ -76,6 +76,14 @@ class Counted(list):
     def extend(self, items):
         list.extend(self, list(items))
 
+    def __iadd__(self, items):
+        self.extend(items)
+        return self
+
+    def __imul__(self, times):
+        self[:] = self * times
+        return self
+
     def insert(self, i, item):
         self.looks += 1 + self.after(i)
         list.insert(self, i, item)
@@ -410,6 +418,7 @@ return [a, b - 1] if a < b else [-1, -1]
 found = [i for i in range(len(numbers)) if numbers[i] == target]
 return [found[0], found[-1]] if found else [-1, -1]
 """, helpers=COUNTED, wrong=["from bisect import bisect_left, bisect_right\nn = len(numbers)\nnumbers.extend(numbers)\na, b = bisect_left(numbers, target, 0, n), bisect_right(numbers, target, n, 2 * n) - n\nreturn [a, b - 1] if a < b else [-1, -1]",
+            "from bisect import bisect_left, bisect_right\nn = len(numbers)\nnumbers += numbers\na, b = bisect_left(numbers, target, 0, n), bisect_right(numbers, target, n, 2 * n) - n\nreturn [a, b - 1] if a < b else [-1, -1]",
             "from bisect import bisect_right\ntry: first = numbers.index(target)\nexcept ValueError: return [-1, -1]\nreturn [first, bisect_right(numbers, target) - 1]",
             "def first(value):\n    low, high = 0, len(numbers)\n    while low < high:\n        middle = (low + high) // 2\n        if numbers[middle] < value: low = middle + 1\n        else: high = middle\n    return low\nreturn [first(target), first(target + 1) - 1]"])
 
