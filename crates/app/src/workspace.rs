@@ -24,9 +24,9 @@ use gpui::{
     PathPromptOptions, Pixels, Point, PromptLevel, UTF16Selection, Window, prelude::*,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Arc, LazyLock, Mutex},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
     ops::Range,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -128,6 +128,8 @@ pub struct Tab {
     pub(crate) gone: bool,
     /// Where a save is being written right now.
     pub(crate) saving: Option<PathBuf>,
+    /// When the last save began.
+    save_began: Option<Instant>,
     close_when_saved: bool,
     /// You made this empty file or typed in it, so it's more than a stand-in for no files.
     wanted: bool,
@@ -222,6 +224,8 @@ struct Pending {
     tab: u64,
     /// The value of `Workspace::edits` when asked. Answers about older text are dropped.
     edits: u64,
+    /// The value of `Workspace::acts` when asked.
+    acts: u64,
     cursor: Position,
 }
 
@@ -291,6 +295,8 @@ pub struct Workspace {
     pub(crate) active: usize,
     next_id: u64,
     edits: u64,
+    /// Goes up with everything you do, so that a file that opens late doesn't get in the way.
+    pub(crate) acts: u64,
     pub(crate) message: String,
     pub(crate) popup: Option<Popup>,
     pub(crate) hover: Option<String>,
@@ -323,6 +329,8 @@ pub struct Workspace {
     pending: HashMap<(u64, u64), Pending>,
     events: mpsc::UnboundedSender<(ServerKey, u64, Event)>,
     closing: bool,
+    /// The question whether to close without saving is on screen.
+    asking_to_close: bool,
     /// Where the session is kept. `None` if another running editor has it.
     session: Option<Arc<Mutex<Store>>>,
     /// Until the last session is back, it must not be written over.
@@ -344,6 +352,8 @@ pub struct Workspace {
     _keeps_notes: KeepsNotes,
     /// What's applied may not be the latest, so `watch_config` has to read it again.
     pub(crate) config_outdated: bool,
+    /// A line that you went to before there was a file, and the value of `acts` then.
+    pub(crate) line_wanted: Option<(u64, usize)>,
     /// The folder you chose to work in.
     pub(crate) folder: Option<PathBuf>,
     pub(crate) recent: Vec<PathBuf>,
@@ -351,13 +361,24 @@ pub struct Workspace {
 }
 
 /// What to do once a file has been read.
+#[derive(Clone)]
 pub(crate) enum Then {
     Show,
     /// To a place in the file, and then perhaps a little further.
     GoTo(Position, Option<Motion>),
+    /// Like that, but not at all if you've done something since.
+    Definition(Position),
     /// Changes that replace this name everywhere they're made.
     /// Changes that replace this name, asked for at this time.
     Apply(Vec<TextEdit>, String, SystemTime),
+}
+
+/// What a save may replace.
+enum Over {
+    /// The version that the tab shows. If there's another one by now, it asks.
+    Shown,
+    /// This one, because you agreed to it.
+    Agreed(Option<Stamp>),
 }
 
 impl Workspace {
@@ -415,6 +436,7 @@ impl Workspace {
             active: 0,
             next_id: 0,
             edits: 0,
+            acts: 0,
             message: String::new(),
             popup: None,
             hover: None,
@@ -452,6 +474,7 @@ impl Workspace {
             pending: HashMap::new(),
             events,
             closing: false,
+            asking_to_close: false,
             session: None,
             restoring: false,
             snapshots: 0,
@@ -465,6 +488,7 @@ impl Workspace {
             shared_files: SharedFiles::default(),
             _keeps_notes: KeepsNotes,
             config_outdated: false,
+            line_wanted: None,
             folder: None,
             recent: vec![],
             folders: vec![],
@@ -570,7 +594,8 @@ impl Workspace {
         };
         self.session = Some(store.clone());
         self.restoring = true;
-        // The Dock, logging out and shutting down don't ask first. This still runs.
+        let acts = self.acts;
+        // Whatever ends the editor, this still runs.
         cx.on_app_quit(|this, _| {
             this.save_session();
             async {}
@@ -582,6 +607,8 @@ impl Workspace {
             let started = this.update_in(cx, |this, window, cx| {
                 let Session { tabs, active, folder, recent, folders, window: _, screen: _ } = session;
                 let mut active_id = None;
+                // An earlier version also kept the one that stands in for no files.
+                let tabs = if tabs.len() == 1 && tabs[0].path.is_none() && tabs[0].unsaved.is_none() { vec![] } else { tabs };
                 for (index, tab) in tabs.into_iter().enumerate() {
                     // Unsaved text first. It's on this computer, so that's quick.
                     let Some(text) = tab.unsaved.clone() else {
@@ -593,27 +620,36 @@ impl Workspace {
                         active_id = Some(id);
                     }
                 }
-                if let Some(index) = active_id.and_then(|id| this.index_of(id)) {
+                if this.acts == acts && let Some(index) = active_id.and_then(|id| this.index_of(id)) {
                     this.activate(index, cx);
                 }
-                this.folder = folder.filter(|folder| folder.is_dir());
-                this.recent = recent;
-                this.folders = folders;
+                // Without folders, you haven't chosen one yet.
+                if this.folders.is_empty() && let Some(folder) = folder {
+                    this.folder = Some(folder.clone());
+                    this.forget_if_gone(folder, cx);
+                }
+                // What you've chosen or opened meanwhile comes first.
+                for (now, before, most) in [(&mut this.recent, recent, 50), (&mut this.folders, folders, 20)] {
+                    for path in before {
+                        if now.len() < most && !now.contains(&path) { now.push(path); }
+                    }
+                }
                 this.restoring = false;
                 if let Some(problem) = problem {
                     this.message = problem;
                 }
                 let show = (active_id.is_none() && paths.is_empty()).then_some(active);
                 for path in paths {
-                    this.open(path, window, cx);
+                    this.open_since(acts, path, Then::Show, window, cx);
                 }
                 this.keep_session(cx);
                 cx.notify();
-                (this.arriving.clone(), show, this.tab().id, this.edits)
+                (this.arriving.clone(), show)
             });
             // The rest comes from files, which can be on a slow drive.
-            let Ok((files, show, mut shown, edits)) = started else { return };
-            for (index, tab) in files {
+            let Ok((files, show)) = started else { return };
+            let mut files = VecDeque::from(files);
+            while let Some((index, tab)) = files.pop_front() {
                 let path = tab.path.clone();
                 let read = cx.background_spawn(async move {
                     match path {
@@ -623,33 +659,52 @@ impl Workspace {
                 });
                 let read = read.await;
                 let updated = this.update(cx, |this, cx| {
+                    let open = tab.path.is_some() && this.tabs.iter().any(|other| other.path == tab.path);
+                    // Another tab is being saved over it. If that fails, it still has to come back.
+                    if !open && tab.path.as_ref().is_some_and(|path| this.has(path)) {
+                        return Some((index, tab));
+                    }
                     this.arriving.retain(|(other, _)| *other != index);
                     cx.notify();
                     // Opened by you in the meantime.
-                    if tab.path.is_some() && this.tabs.iter().any(|open| open.path == tab.path) {
-                        return;
+                    if open {
+                        return None;
                     }
                     match read {
                         Ok((document, disk)) => {
-                            let blank = this.is_blank();
+                            let blank = this.nothing_open();
                             let id = this.add_restored(index, SavedTab { disk, ..tab }, document);
                             // Go there, unless you've started on something else.
-                            let idle = this.edits == edits && (blank || this.tab().id == shown);
-                            if (blank || show == Some(index)) && idle
+                            if (blank || show == Some(index)) && this.acts == acts
                                 && let Some(index) = this.index_of(id)
                             {
                                 this.activate(index, cx);
-                                shown = id;
                             }
                         }
                         // It had no unsaved changes, so nothing is lost.
                         Err(error) => this.message = format!("Couldn't reopen {}: {error}", tab.path.unwrap_or_default().display()),
                     }
+                    None
                 });
-                if updated.is_err() {
-                    return;
+                match updated {
+                    Ok(None) => {}
+                    Ok(Some(later)) => {
+                        files.push_back(later);
+                        cx.background_executor().timer(Duration::from_millis(200)).await;
+                    }
+                    Err(_) => return,
                 }
             }
+        })
+        .detach();
+    }
+
+    /// Stops working in a folder that isn't there any more. Its drive can take long to say so.
+    fn forget_if_gone(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        let looking = cx.background_spawn(async move { (folder.is_dir(), folder) });
+        cx.spawn(async move |this, cx| {
+            let (there, folder) = looking.await;
+            this.update(cx, |this, _| this.folder.take_if(|chosen| !there && *chosen == folder)).ok();
         })
         .detach();
     }
@@ -662,35 +717,39 @@ impl Workspace {
             document.set_selections(selections);
         }
         let before = self.tab().id;
-        if self.is_blank() {
+        if self.nothing_open() {
             self.tabs.clear();
         }
         let (mut path, mut disk) = (tab.path, tab.disk);
         // Opened by you in the meantime. The unsaved text still needs a tab of its own.
-        if path.is_some() && self.tabs.iter().any(|open| open.path == path) {
-            self.message = format!("Unsaved text of {} is in a separate tab", path.take().unwrap_or_default().display());
+        if path.is_some() && self.tabs.iter().any(|tab| tab.path == path) {
+            self.message = in_separate_tab(&path.take().unwrap_or_default());
             disk = None;
         }
-        self.add_tab(path, document, disk);
-        let index = self.active;
+        let index = self.insert_tab(path, document, disk);
         let mut tab_ = self.tabs.remove(index);
         tab_.scroll = tab.scroll;
         tab_.order = Some(order);
+        tab_.wanted = tab_.path.is_none();
         let id = tab_.id;
         let place = place_for(order, self.tabs.iter().map(|tab| tab.order));
         self.tabs.insert(place, tab_);
         self.active = self.index_of(before).or(self.index_of(id)).unwrap_or(0);
+        if self.tab().id != before {
+            // What you've typed in the box is about this file now.
+            self.opened_behind();
+        }
         id
-    }
-
-    /// Whether there's only the empty tab that a new window starts with.
-    fn is_blank(&self) -> bool {
-        self.tabs.len() == 1 && self.tabs[0].path.is_none() && self.tabs[0].document.is_empty() && !self.tabs[0].document.is_modified()
     }
 
     /// Whether no files are open. The one empty tab isn't drawn then, but typing goes into it.
     pub(crate) fn nothing_open(&self) -> bool {
-        self.is_blank() && !self.tabs[0].wanted
+        self.tabs.len() == 1 && self.tabs[0].path.is_none() && self.tabs[0].document.is_empty() && !self.tabs[0].document.is_modified() && !self.tabs[0].wanted
+    }
+
+    /// Whether a tab has this file, or is about to have it.
+    fn has(&self, path: &Path) -> bool {
+        self.tabs.iter().any(|tab| tab.path.as_deref() == Some(path) || tab.saving.as_deref() == Some(path))
     }
 
     /// Whether files from the last session may still appear.
@@ -711,9 +770,12 @@ impl Workspace {
     fn current_session(&mut self) -> (Session, Vec<(u64, u64)>, u64) {
         self.snapshots += 1;
         // A tab that's being saved counts as unsaved until that has worked.
+        let nothing_open = self.nothing_open();
         let mut tabs: Vec<(Option<usize>, SavedTab, (u64, u64))> = self
             .tabs
             .iter()
+            // The empty tab that stands in for no files isn't one of yours.
+            .filter(|_| !nothing_open)
             .map(|tab| {
                 let saved = SavedTab {
                     path: tab.path.clone(),
@@ -731,6 +793,9 @@ impl Workspace {
             let place = place_for(*order, tabs.iter().map(|(order, ..)| *order));
             active += (place <= active) as usize;
             tabs.insert(place, (Some(*order), tab.clone(), (u64::MAX, *order as u64)));
+        }
+        if nothing_open {
+            active = 0;
         }
         tabs.extend(self.closed.iter().map(|(id, tab)| (None, tab.clone(), (*id, u64::MAX))));
         let (tabs, versions) = tabs.into_iter().map(|(_, tab, version)| (tab, version)).unzip();
@@ -800,7 +865,15 @@ impl Workspace {
 
     // ---- Tabs and files ----
 
+    /// Adds a tab and goes to it.
     pub(crate) fn add_tab(&mut self, path: Option<PathBuf>, document: Document, disk: Option<Stamp>) {
+        self.active = self.insert_tab(path, document, disk);
+        self.front = None;
+        self.close_popups();
+    }
+
+    /// Adds a tab without getting in the way of what you're doing. Returns its place.
+    fn insert_tab(&mut self, path: Option<PathBuf>, document: Document, disk: Option<Stamp>) -> usize {
         self.next_id += 1;
         let tab = Tab {
             id: self.next_id,
@@ -816,26 +889,27 @@ impl Workspace {
             order: None,
             gone: false,
             saving: None,
+            save_began: None,
             close_when_saved: false,
             wanted: false,
             save_again: None,
         };
         // A file replaces the empty tab the window started with.
-        if self.is_blank() && tab.path.is_some() {
+        if self.nothing_open() && tab.path.is_some() {
             self.tabs[0] = tab;
-            self.active = 0;
         } else {
             self.tabs.push(tab);
-            self.active = self.tabs.len() - 1;
         }
-        self.front = None;
-        self.close_popups();
-        self.connect(self.active);
+        let index = self.tabs.len() - 1;
+        self.connect(index);
+        index
     }
 
     pub(crate) fn activate(&mut self, index: usize, cx: &mut Context<Self>) {
         self.active = index;
         self.front = None;
+        // The button can still be down after Command-click, and that drag was in the other place.
+        self.drag_from = None;
         if let Some(path) = self.tab().path.clone() {
             self.used(path);
         }
@@ -880,52 +954,90 @@ impl Workspace {
     }
 
     pub(crate) fn open_then(&mut self, path: PathBuf, then: Then, window: &mut Window, cx: &mut Context<Self>) {
-        // One path per file, so a file can't be open twice under different names.
-        let path = std::fs::canonicalize(&path).or_else(|_| std::path::absolute(&path)).unwrap_or(path);
-        if let Some(index) = self.tabs.iter().position(|tab| tab.path.as_ref() == Some(&path)) {
-            self.opened(index, then, cx);
-            return;
-        }
-        let reading = cx.background_spawn({
-            let path = path.clone();
-            async move {
-                let (text, disk) = if path.exists() { files::read(&path)? } else { (String::new(), None) };
-                Ok::<_, std::io::Error>((Document::new(&text), disk))
+        self.open_since(self.acts, path, then, window, cx);
+    }
+
+    /// `acts` is from when you asked for it. If you've done something since, it only gets a tab.
+    fn open_since(&mut self, acts: u64, path: PathBuf, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        let open = |this: &Self, path: &Path| this.tabs.iter().position(|tab| tab.path.as_deref() == Some(path));
+        let applies = matches!(then, Then::Apply(..));
+        let mut there = None;
+        if !applies && self.acts == acts && let Some(index) = open(self, &path) {
+            // At once, so that what you type next goes there.
+            self.opened(index, then.clone(), cx);
+            // A language server means what's in the tab. Any other path can be a link by now, and
+            // the tab still has the file that was there before.
+            if matches!(then, Then::Definition(_)) {
+                return;
             }
+            there = Some(path.clone());
+        }
+        let edits = self.edits;
+        let known: Vec<(PathBuf, u64)> = self.tabs.iter().filter_map(|tab| Some((tab.path.clone()?, tab.document.version()))).collect();
+        let reading = cx.background_spawn(async move {
+            // One path per file, so a file can't be open twice under different names.
+            let path = std::fs::canonicalize(&path).or_else(|_| std::path::absolute(&path)).unwrap_or(path);
+            let version = known.into_iter().find(|(known, _)| *known == path).map(|(_, version)| version);
+            let read = if version.is_some() {
+                // Going to its tab doesn't have to wait until a big file is read again.
+                Err(std::io::Error::other("it was closed just now"))
+            } else if path.exists() {
+                files::read(&path)
+            } else {
+                Ok((String::new(), None))
+            };
+            let found = if applies { files::stamp(&path) } else { None };
+            (path, read.map(|(text, disk)| (Document::new(&text), disk)), version.unwrap_or(0), found)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let result = reading.await;
-            this.update(cx, |this, cx| match result {
-                Ok((document, disk)) => {
-                    let before = this.tab().id;
-                    // It may have been opened again while this was reading.
-                    let index = this.tabs.iter().position(|tab| tab.path.as_ref() == Some(&path));
-                    if index.is_none() && this.tabs.iter().any(|tab| tab.saving.as_ref() == Some(&path)) {
-                        this.message = format!("{} is being saved from another tab. Try again in a moment.", path.display());
-                        return cx.notify();
-                    }
-                    let index = index.unwrap_or_else(|| {
-                        this.add_tab(Some(path), document, disk);
-                        this.active
-                    });
-                    if let Then::Apply(..) = then {
-                        // Stay where you were. And edits made since make the changes out of date.
-                        this.active = this.index_of(before).unwrap_or(this.active);
-                        if this.tabs[index].document.version() != 0 {
-                            this.message = format!("{} changed meanwhile, so it wasn't renamed there", this.tabs[index].name());
-                            return cx.notify();
-                        }
-                    }
-                    this.opened(index, then, cx);
+            let (path, result, version, found) = reading.await;
+            if there.as_ref() == Some(&path) {
+                return;
+            }
+            this.update(cx, |this, cx| {
+                // Also if the file that you asked in has closed since, which a save can hold up.
+                if matches!(then, Then::Definition(_)) && (this.acts, this.edits) != (acts, edits) {
+                    return;
                 }
-                Err(error) => {
-                    this.message = format!("Couldn't open {}: {error}", path.display());
-                    cx.notify();
+                cx.notify();
+                // It can be open already under this path, or since this was reading.
+                let (index, new) = match (open(this, &path), result) {
+                    (Some(index), _) => (index, false),
+                    (None, Err(error)) => return this.message = format!("Couldn't open {}: {error}", path.display()),
+                    (None, Ok(_)) if this.has(&path) => {
+                        return this.message = format!("{} is being saved from another tab. Try again in a moment.", path.display());
+                    }
+                    (None, Ok((document, disk))) => (this.insert_tab(Some(path.clone()), document, disk), true),
+                };
+                // You're doing something else by now, so it only gets a tab.
+                if this.acts != acts && !applies {
+                    if let Then::GoTo(position, motion) = then && new {
+                        this.put_cursor(index, position, motion);
+                    }
+                    this.opened_behind();
+                    this.used(path);
+                    return this.message = format!("Opened {}", this.tabs[index].name());
                 }
+                // Edits made since make the changes out of date, here or in the file.
+                let tab = &this.tabs[index];
+                if applies && (tab.document.version() != version || tab.saving.is_none() && tab.disk != found) {
+                    return this.message = format!("{} changed meanwhile, so it wasn't renamed there", tab.name());
+                }
+                this.opened(index, then, cx);
             })
             .ok();
         })
         .detach();
+    }
+
+    pub(crate) fn put_cursor(&mut self, index: usize, position: Position, motion: Option<Motion>) {
+        let tab = &mut self.tabs[index];
+        let at = tab.document.offset(position);
+        tab.document.set_selections(vec![Selection::cursor(at)]);
+        if let Some(motion) = motion {
+            tab.document.move_all(motion, false);
+        }
+        tab.reveal = true;
     }
 
     fn opened(&mut self, index: usize, then: Then, cx: &mut Context<Self>) {
@@ -933,14 +1045,9 @@ impl Workspace {
             Then::Show => self.activate(index, cx),
             Then::GoTo(position, motion) => {
                 self.activate(index, cx);
-                let document = &mut self.tab_mut().document;
-                let at = document.offset(position);
-                document.set_selections(vec![Selection::cursor(at)]);
-                if let Some(motion) = motion {
-                    document.move_all(motion, false);
-                }
-                self.tab_mut().reveal = true;
+                self.put_cursor(index, position, motion);
             }
+            Then::Definition(position) => return self.opened(index, Then::GoTo(position, None), cx),
             Then::Apply(edits, name, asked) => {
                 // The file may have changed since the language server read it.
                 let document = &self.tabs[index].document;
@@ -954,10 +1061,7 @@ impl Workspace {
                     // separate accent.
                     found == range && (text == name || python && normal(&text) == normal(&name))
                 };
-                let tab = &self.tabs[index];
-                // Also if it's open here with what was in it before.
-                let changed = tab.read.is_some_and(|read| read.changed_after(asked))
-                    || tab.saving.is_none() && tab.path.as_deref().and_then(files::stamp) != tab.disk;
+                let changed = self.tabs[index].read.is_some_and(|read| read.changed_after(asked));
                 if !changed && edits.iter().all(there) {
                     self.apply(index, edits);
                 } else {
@@ -974,44 +1078,24 @@ impl Workspace {
 
     /// `asked` is when you asked for it. Everything from here on can take a while.
     fn save_from(&mut self, index: usize, asked: SystemTime, window: &mut Window, cx: &mut Context<Self>) {
-        let tab = &self.tabs[index];
+        let tab = &mut self.tabs[index];
+        // First, because it can be the one that gives it a name.
+        if tab.saving.is_some() {
+            tab.save_again = Some((asked, tab.document.version()));
+            return;
+        }
         let Some(path) = tab.path.clone() else {
             return self.save_as(index, window, cx);
         };
-        if tab.saving.is_some() {
-            self.tabs[index].save_again = Some((asked, tab.document.version()));
-            return;
-        }
-        let found = files::stamp(&path);
-        // If it was deleted, there's nothing to replace.
-        if found == tab.disk || tab.gone && found.is_none() && !tab.document.is_modified() {
-            return self.write(index, path, found, asked, window, cx);
-        }
-        let id = tab.id;
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &format!("{} was changed by another program", tab.name()),
-            Some("Saving will replace those changes with yours."),
-            &["Replace", "Cancel"],
-            cx,
-        );
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            let asked = SystemTime::now();
-            if answer != Ok(0) {
-                this.update(cx, |this, _| this.tests.after_saving = None).ok();
-            }
-            if answer == Ok(0) {
-                this.update_in(cx, |this, window, cx| {
-                    if let Some(index) = this.index_of(id) {
-                        // `found` is the version you agreed to replace.
-                        this.write(index, path, found, asked, window, cx);
-                    }
-                })
-                .ok();
-            }
-        })
-        .detach();
+        self.write(index, path, Over::Shown, asked, window, cx);
+    }
+
+    /// Leaves a tab as it is, unsaved, and drops what was waiting for its save.
+    fn give_up_save(&mut self, index: usize) {
+        let tab = &mut self.tabs[index];
+        (tab.saving, tab.save_again, tab.close_when_saved) = (None, None, false);
+        tab.document.cancel_save();
+        self.tests.after_saving = None;
     }
 
     fn save_as(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -1026,8 +1110,9 @@ impl Workspace {
                 let asked = SystemTime::now();
                 this.update_in(cx, |this, window, cx| {
                     if let Some(index) = this.index_of(id) {
+                        // Right away, so that nothing newer than what the dialog asked about is replaced.
                         let found = files::stamp(&path);
-                        this.write(index, path, found, asked, window, cx);
+                        this.write(index, path, Over::Agreed(found), asked, window, cx);
                     }
                 })
                 .ok();
@@ -1036,38 +1121,78 @@ impl Workspace {
         .detach();
     }
 
-    fn write(&mut self, index: usize, path: PathBuf, replaces: Option<Stamp>, asked: SystemTime, window: &mut Window, cx: &mut Context<Self>) {
-        // The file itself may not exist yet, but its folder does. This also sees through links.
-        let path = std::fs::canonicalize(&path).unwrap_or_else(|_| {
-            let folder = path.parent().and_then(|folder| std::fs::canonicalize(folder).ok());
-            folder.zip(path.file_name()).map_or(path.clone(), |(folder, name)| folder.join(name))
-        });
-        let taken = |tab: &Tab| tab.path.as_ref() == Some(&path) || tab.saving.as_ref() == Some(&path);
-        if self.tabs.iter().enumerate().any(|(other, tab)| other != index && taken(tab)) {
-            self.message = format!("{} is open in another tab. Close it first.", path.display());
-            return cx.notify();
-        }
+    fn write(&mut self, index: usize, path: PathBuf, over: Over, asked: SystemTime, window: &mut Window, cx: &mut Context<Self>) {
         let tab = &mut self.tabs[index];
         if tab.saving.is_some() {
             // Two writes at once could finish in the wrong order and leave the older text.
             self.message = "Still saving. Try again in a moment.".into();
             return cx.notify();
         }
-        tab.saving = Some(path.clone());
+        // From here on, closing and other saves wait for this one.
+        (tab.saving, tab.save_began) = (Some(path.clone()), Some(cx.background_executor().now()));
         let (id, state, text) = (tab.id, tab.document.begin_save(), tab.document.snapshot());
-        // Of the synced settings, each save counts, also if the next one takes it back.
-        let shared = self.shared_files.get(&path).filter(|_| self.is_synced());
-        let writing = cx.background_spawn({
-            let path = path.clone();
-            let shared = shared.clone();
-            async move {
-                let notes = shared.map(|shared| note_save(&shared, asked, &files::read_config(&path).unwrap_or_default(), &text.to_string()));
-                let saved = files::write(&path, replaces, text.chunks())?;
-                notes.into_iter().flatten().for_each(editor_sync::Change::made);
-                Ok::<_, std::io::Error>(saved)
-            }
+        // In the background, because a drive can take long to answer.
+        let looking = cx.background_spawn(async move {
+            // The file itself may not exist yet, but its folder does. This also sees through links.
+            let path = std::fs::canonicalize(&path).unwrap_or_else(|_| {
+                let folder = path.parent().and_then(|folder| std::fs::canonicalize(folder).ok());
+                folder.zip(path.file_name()).map_or(path.clone(), |(folder, name)| folder.join(name))
+            });
+            (files::stamp(&path), path)
         });
         cx.spawn_in(window, async move |this, cx| {
+            let (found, path) = looking.await;
+            let checked = this.update_in(cx, |this, window, cx| {
+                let index = this.index_of(id)?;
+                let taken = |tab: &Tab| tab.path.as_ref() == Some(&path) || tab.saving.as_ref() == Some(&path);
+                if this.tabs.iter().enumerate().any(|(other, tab)| other != index && taken(tab)) {
+                    this.give_up_save(index);
+                    this.message = format!("{} is open in another tab. Close it first.", path.display());
+                    cx.notify();
+                    return None;
+                }
+                let tab = &mut this.tabs[index];
+                tab.saving = Some(path.clone());
+                let question = match over {
+                    Over::Agreed(agreed) => return Some((agreed, None)),
+                    // If it was deleted, there's nothing to replace.
+                    Over::Shown => (found != tab.disk && !(tab.gone && found.is_none() && !tab.document.is_modified())).then(|| window.prompt(
+                        PromptLevel::Warning,
+                        &format!("{} was changed by another program", tab.name()),
+                        Some("Saving will replace those changes with yours."),
+                        &["Replace", "Cancel"],
+                        cx,
+                    )),
+                };
+                Some((found, question))
+            });
+            let Ok(Some((replaces, question))) = checked else { return };
+            // The save goes on after the question, with the text from when you asked for it.
+            let mut asked = asked;
+            if let Some(question) = question {
+                if question.await != Ok(0) {
+                    this.update(cx, |this, _| if let Some(index) = this.index_of(id) { this.give_up_save(index) }).ok();
+                    return;
+                }
+                asked = SystemTime::now();
+            }
+            let started = this.update(cx, |this, cx| {
+                this.index_of(id)?;
+                // Of the synced settings, each save counts, also if the next one takes it back.
+                let shared = this.shared_files.get(&path).filter(|_| this.is_synced());
+                let writing = cx.background_spawn({
+                    let path = path.clone();
+                    let shared = shared.clone();
+                    async move {
+                        let notes = shared.map(|shared| note_save(&shared, asked, &files::read_config(&path).unwrap_or_default(), &text.to_string()));
+                        let saved = files::write(&path, replaces, text.chunks())?;
+                        notes.into_iter().flatten().for_each(editor_sync::Change::made);
+                        Ok::<_, std::io::Error>(saved)
+                    }
+                });
+                Some((writing, shared))
+            });
+            let Ok(Some((writing, shared))) = started else { return };
             let result = writing.await;
             if shared.is_some() {
                 // Can wait for a sync, so nothing waits for it.
@@ -1079,6 +1204,14 @@ impl Workspace {
                 let close = std::mem::take(&mut this.tabs[index].close_when_saved);
                 match result {
                     Ok(disk) => {
+                        // Unsaved text can have come back for this file since. It's another one now.
+                        let other = this.tabs.iter().position(|tab| tab.id != id && tab.path.as_ref() == Some(&path));
+                        if let Some(other) = other {
+                            this.disconnect(other);
+                            let other = &mut this.tabs[other];
+                            (other.path, other.disk, other.read, other.colours) = (None, None, None, None);
+                        }
+                        let message = if other.is_some() { in_separate_tab(&path) } else { format!("Saved {}", path.file_name().unwrap_or_default().display()) };
                         let tab = &mut this.tabs[index];
                         (tab.disk, tab.gone) = (Some(disk), false);
                         // If you kept typing during the save, those edits are still unsaved.
@@ -1091,7 +1224,7 @@ impl Workspace {
                         } else {
                             this.report_saved(index);
                         }
-                        this.message = format!("Saved {}", this.tabs[index].name());
+                        this.message = message;
                         if let Some((asked, version)) = this.tabs[index].save_again.take().filter(|_| this.tabs[index].document.is_modified()) {
                             // What you've typed since is saved too.
                             let asked = if this.tabs[index].document.version() == version { asked } else { SystemTime::now() };
@@ -1167,12 +1300,11 @@ impl Workspace {
                 let copy = this.closed.iter().position(|(closed, _)| *closed == id).and_then(|index| this.closed.remove(index).1.unsaved);
                 let Some(copy) = copy.filter(|_| gone) else { return };
                 let taken = this.tabs.iter().any(|tab| tab.path.as_ref() == Some(&path) || tab.saving.as_ref() == Some(&path));
-                let (before, front) = (this.tab().id, this.front);
                 this.message = format!("{} was deleted by another program, so it's still open here. Save it to keep it.", path.file_name().unwrap_or_default().display());
-                // You can have opened it again, which gave you an empty one.
-                this.add_tab(Some(path).filter(|_| !taken), Document::unsaved(copy), None);
-                // You may be typing somewhere else by now.
-                (this.active, this.front) = (this.index_of(before).unwrap_or(this.active), front);
+                // You can have opened it again, which gave you an empty one. And you may be typing
+                // somewhere else by now, so nothing else changes.
+                this.insert_tab(Some(path).filter(|_| !taken), Document::unsaved(copy), None);
+                this.opened_behind();
                 cx.notify();
             })
             .ok();
@@ -1232,13 +1364,22 @@ impl Workspace {
     }
 
     /// Whether the window can close now. If not, asks what to do with unsaved files.
-    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.closing && self.tabs.iter().any(|tab| tab.saving.is_some()) {
+    pub(crate) fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // A save gets a moment to finish, but the drive may never answer.
+        let now = cx.background_executor().now();
+        let just_began = |tab: &Tab| tab.save_began.is_some_and(|began| now.duration_since(began) < Duration::from_secs(2));
+        if !self.closing && self.tabs.iter().any(|tab| tab.saving.is_some() && just_began(tab)) {
             self.message = "Still saving. Try again in a moment.".into();
             cx.notify();
             return false;
         }
-        let unsaved = self.tabs.iter().filter(|tab| tab.is_unsaved()).map(Tab::name);
+        self.may_end(window, cx)
+    }
+
+    /// The same, but doesn't give a save any time.
+    pub(crate) fn may_end(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // During a save, it isn't known yet which text the file will have.
+        let unsaved = self.tabs.iter().filter(|tab| tab.is_unsaved() || tab.saving.is_some()).map(Tab::name);
         // It isn't known yet whether these are only here.
         let closed = self.closed.iter().filter_map(|(_, tab)| Some(tab.path.as_ref()?.file_name()?.to_string_lossy().into_owned()));
         let unsaved: Vec<String> = unsaved.chain(closed).collect();
@@ -1246,6 +1387,13 @@ impl Workspace {
         if self.closing || self.save_session() || unsaved.is_empty() {
             return true;
         }
+        // The Dock can ask again meanwhile.
+        if std::mem::replace(&mut self.asking_to_close, true) {
+            return false;
+        }
+        // It can be minimised or behind another program.
+        window.activate_window();
+        cx.activate(true);
         let answer = window.prompt(
             PromptLevel::Warning,
             "Close without saving?",
@@ -1254,13 +1402,15 @@ impl Workspace {
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
-            if answer.await == Ok(1) {
-                this.update_in(cx, |this, window, _| {
+            let answer = answer.await;
+            this.update_in(cx, |this, window, _| {
+                this.asking_to_close = false;
+                if answer == Ok(1) {
                     this.closing = true;
                     window.remove_window();
-                })
-                .ok();
-            }
+                }
+            })
+            .ok();
         })
         .detach();
         false
@@ -1270,6 +1420,7 @@ impl Workspace {
 
     pub fn run(&mut self, Run(command): &Run, window: &mut Window, cx: &mut Context<Self>) {
         use Command::*;
+        self.acts += 1;
         self.message.clear();
         // Doing anything else means you no longer want to be taken to a match.
         self.find.jump = None;
@@ -1738,6 +1889,10 @@ impl Workspace {
                     since.iter().for_each(|change| follow(&mut tree, change));
                     tree
                 });
+                if index == this.active {
+                    // Only now are the functions known.
+                    this.refresh_goto();
+                }
                 cx.notify();
             })
             .ok();
@@ -1746,6 +1901,7 @@ impl Workspace {
     }
 
     fn typed(&mut self, text: &str) {
+        self.acts += 1;
         self.message.clear();
         self.hover = None;
         match self.front {
@@ -1890,7 +2046,12 @@ impl Workspace {
     pub(crate) fn mouse_drag(&mut self, at: usize, cx: &mut Context<Self>) {
         if let Some(anchor) = self.drag_from {
             let anchor = anchor.min(self.tab().document.len());
-            self.tab_mut().document.set_selections(vec![Selection { anchor, head: at }]);
+            let selection = Selection { anchor, head: at };
+            // The hand can shake a little during a click.
+            if self.tab().document.selections() != [selection] {
+                self.acts += 1;
+            }
+            self.tab_mut().document.set_selections(vec![selection]);
             cx.notify();
         }
     }
@@ -2002,7 +2163,7 @@ impl Workspace {
         let generation = self.servers[self.tab().server.as_ref().unwrap()].generation;
         // Only the newest request of each kind matters.
         self.pending.retain(|_, pending| std::mem::discriminant(&pending.ask) != std::mem::discriminant(&ask));
-        let pending = Pending { ask, tab: self.tab().id, edits: self.edits, cursor: at };
+        let pending = Pending { ask, tab: self.tab().id, edits: self.edits, acts: self.acts, cursor: at };
         self.pending.insert((generation, id), pending);
     }
 
@@ -2039,6 +2200,10 @@ impl Workspace {
                     if matches!(pending.ask, Ask::Rename(..) | Ask::Format) {
                         self.message = "Cancelled, because something changed while waiting".into();
                     }
+                    return;
+                }
+                // You're doing something else by now, such as typing in a box, so you stay there.
+                if matches!(pending.ask, Ask::Definition) && pending.acts != self.acts {
                     return;
                 }
                 // Lists and descriptions belong where the cursor was.
@@ -2094,7 +2259,7 @@ impl Workspace {
                 }
             }
             Ask::Definition => match lsp::locations(&value).into_iter().next() {
-                Some(found) => self.open_then(found.path, Then::GoTo(found.range.start, None), window, cx),
+                Some(found) => self.open_then(found.path, Then::Definition(found.range.start), window, cx),
                 None => self.message = "No definition found".into(),
             },
             Ask::Format => {
@@ -2105,8 +2270,7 @@ impl Workspace {
                     self.message = "That can't be renamed".into();
                     return;
                 };
-                let files: Vec<_> = files.into_iter().map(|(path, edits)| (std::fs::canonicalize(&path).unwrap_or(path), edits)).collect();
-                let only_here = files.len() == 1 && self.tab().path.as_ref() == Some(&files[0].0);
+                let only_here = files.len() == 1 && self.tab().path.as_ref().is_some_and(|path| files.contains_key(path));
                 // First, because a file that's left out says so instead.
                 self.message = match files.len() {
                     _ if only_here => "Renamed in this file only".into(),
@@ -2504,6 +2668,10 @@ fn from_utf16(text: &str, target: usize) -> usize {
     text.len()
 }
 
+fn in_separate_tab(path: &Path) -> String {
+    format!("Unsaved text of {} is in a separate tab", path.display())
+}
+
 /// Whether the start of the file indents with tabs.
 fn uses_tabs(document: &Document) -> bool {
     (0..document.line_count().min(200)).any(|line| {
@@ -2617,6 +2785,7 @@ impl EntityInputHandler for Workspace {
     }
 
     fn replace_and_mark_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, selected: Option<Range<usize>>, window: &mut Window, cx: &mut Context<Self>) {
+        self.acts += 1;
         self.end_completion();
         let ranges = self.input_ranges(range);
         // Where each one is once the ones before it are replaced.
@@ -2707,11 +2876,34 @@ mod tests {
     #[gpui::test]
     fn settings_open_from_the_keyboard(cx: &mut TestAppContext) {
         cx.update(|cx| drop(keymap::load(cx)));
-        let (workspace, cx) = with(cx, "");
+        let (workspace, cx) = with(cx, "one\ntwo");
+        workspace.update(cx, |w, _| w.tab_mut().document.set_selections(vec![Selection::cursor(5)]));
         cx.update(|window, cx| window.focus(&workspace.focus_handle(cx), cx));
         for (keys, page) in [("cmd-,", Some(Page::Settings)), ("escape", None), ("cmd-k cmd-s", Some(Page::Shortcuts)), ("escape", None)] {
             cx.simulate_keystrokes(keys);
             workspace.read_with(cx, |w, _| assert_eq!(w.front, page, "{keys}"));
+        }
+        // What isn't about the text of a file works on every screen.
+        for screen in [Command::Settings, Command::Keybindings, Command::Problems] {
+            for keys in ["cmd-p", "cmd-shift-p", "cmd-r", "cmd-l", "cmd-k cmd-o"] {
+                workspace.update_in(cx, |w, window, cx| w.run(&Run(screen), window, cx));
+                cx.simulate_keystrokes(keys);
+                let chosen = cx.did_prompt_for_paths();
+                workspace.read_with(cx, |w, _| {
+                    let there = match keys { "cmd-l" => (w.front == Some(Page::Problems)) == (screen != Command::Problems), "cmd-k cmd-o" => chosen, _ => w.goto.is_some() };
+                    assert!(there, "{keys} on {screen:?}");
+                });
+                if chosen { cx.simulate_path_prompt_response(|_| None); }
+                workspace.update(cx, |w, _| (w.goto, w.front) = (None, None));
+            }
+            // And what is about it still can't change what you don't see.
+            workspace.update_in(cx, |w, window, cx| {
+                w.run(&Run(screen), window, cx);
+                w.run(&Run(Command::MoveLineUp), window, cx);
+                assert!(w.front.is_some());
+                assert_eq!((w.text().as_str(), w.tab().document.selections()), ("one\ntwo", &[Selection::cursor(5)][..]));
+                w.front = None;
+            });
         }
     }
 
@@ -2860,9 +3052,11 @@ mod tests {
             // If you quit before that's known, it comes back too.
             let kept = w.current_session().0.tabs.into_iter().find(|tab| tab.path.as_ref() == Some(&file)).unwrap();
             assert_eq!(kept.unsaved.unwrap().to_string(), "mine");
+            w.run(&Run(Command::Goto), window, cx);
         });
         cx.run_until_parked();
         workspace.update_in(cx, |w, window, cx| {
+            assert!(w.goto.take().is_some());
             assert_eq!((w.text(), w.tabs.len(), w.tabs[1].text(), w.tabs[1].document.is_modified()), ("other".into(), 2, "mine".into(), true));
             assert!(w.message().starts_with("a.txt was deleted"), "{}", w.message());
             w.save(1, window, cx);
@@ -2938,7 +3132,7 @@ mod tests {
     fn a_rename_never_touches_text_that_changed(cx: &mut TestAppContext) {
         let folder = std::env::temp_dir().join(format!("editor-rename-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let files = ["a.h", "b.h", "c.h", "d.h", "e.h", "f.h", "g.h"].map(|name| folder.canonicalize().unwrap().join(name));
+        let files = ["a.h", "b.h", "c.h", "d.h", "e.h", "f.h", "g.h", "h.h"].map(|name| folder.canonicalize().unwrap().join(name));
         std::fs::write(&files[0], "int data;\n").unwrap();
         std::fs::write(&files[1], "int f;\n").unwrap();
         std::fs::write(&files[2], "int ff;\n").unwrap();
@@ -2948,9 +3142,12 @@ mod tests {
             workspace.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
             cx.run_until_parked();
         };
-        // The last ones change after you asked, and could mean another f now. One is closed, one
-        // is opened after that, and one is still open with what was in it before.
-        for file in &files[5..] { std::fs::write(file, "int f;\n").unwrap(); open(file, cx); }
+        // You type in this one while the drive is asked whether it changed.
+        std::fs::write(&files[7], "int f;\n").unwrap();
+        open(&files[7], cx);
+        // The others change after you asked, and could mean another f now. One is closed, one is
+        // opened after that, and one is still open with what was in it before.
+        for file in &files[5..7] { std::fs::write(file, "int f;\n").unwrap(); open(file, cx); }
         std::thread::sleep(Duration::from_millis(5));
         let asked = SystemTime::now();
         std::thread::sleep(Duration::from_millis(5));
@@ -2965,11 +3162,13 @@ mod tests {
             let edit = json!([{ "range": { "start": { "line": 0, "character": 4 }, "end": { "line": 0, "character": 5 } }, "newText": "g" }]);
             let changes: serde_json::Map<_, _> = files.iter().map(|file| (format!("file://{}", file.display()), edit.clone())).collect();
             w.answered(Ask::Rename("f".into(), asked), json!({ "changes": changes }), window, cx);
+            w.activate(w.tabs.iter().position(|tab| tab.path.as_ref() == Some(&files[7])).unwrap(), cx);
+            w.typed(" ");
         });
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| {
             let texts: Vec<_> = files.iter().map(|file| w.tabs.iter().find(|tab| tab.path.as_ref() == Some(file)).unwrap().text()).collect();
-            assert_eq!(texts, ["int data;\n", "int g;\n", "int ff;\n", "int f;\n", "int f;\n", "int f;\n", "int g;\n"]);
+            assert_eq!(texts, ["int data;\n", "int g;\n", "int ff;\n", "int f;\n", "int f;\n", "int f;\n", "int g;\n", " int f;\n"]);
             assert!(w.message().contains(".h changed meanwhile"), "{}", w.message());
         });
         let windows = Document::new("ab\r\ncd");
@@ -3167,7 +3366,7 @@ mod tests {
             let key: ServerKey = ("C++", PathBuf::from("/"));
             w.servers.insert(key.clone(), Server { generation: 9, client: None });
             let cursor = Position { line: 0, utf16: 2 };
-            w.pending.insert((9, 1), Pending { ask: Ask::Completion, tab: w.tab().id, edits: w.edits, cursor });
+            w.pending.insert((9, 1), Pending { ask: Ask::Completion, tab: w.tab().id, edits: w.edits, acts: w.acts, cursor });
             w.tab_mut().document.set_selections(vec![Selection::cursor(5)]);
             w.server_event(key, 9, Event::Response { id: 1, result: Ok(list([0, 2], "foo")) }, window, cx);
             assert!(w.popup.is_none());
@@ -3183,7 +3382,7 @@ mod tests {
             w.servers.insert(key.clone(), Server { generation: 9, client: None });
             for (id, end) in [None, Some(Command::Cancel), Some(Command::SelectAll)].into_iter().enumerate() {
                 w.tab_mut().document.set_selections(vec![Selection::cursor(3)]);
-                let pending = Pending { ask: Ask::Completion, tab: w.tab().id, edits: w.edits, cursor: w.cursor() };
+                let pending = Pending { ask: Ask::Completion, tab: w.tab().id, edits: w.edits, acts: w.acts, cursor: w.cursor() };
                 w.pending.insert((9, id as u64), pending);
                 if let Some(command) = end { w.run(&Run(command), window, cx); }
                 w.server_event(key.clone(), 9, Event::Response { id: id as u64, result: Ok(json!([{ "label": "print" }])) }, window, cx);
@@ -3227,7 +3426,7 @@ mod tests {
         workspace.update_in(cx, |w, window, cx| {
             let key: ServerKey = ("C++", PathBuf::from("/"));
             w.servers.insert(key.clone(), Server { generation: 9, client: None });
-            let pending = Pending { ask: Ask::Rename("foo".into(), SystemTime::now()), tab: w.tab().id, edits: w.edits, cursor: w.cursor() };
+            let pending = Pending { ask: Ask::Rename("foo".into(), SystemTime::now()), tab: w.tab().id, edits: w.edits, acts: w.acts, cursor: w.cursor() };
             w.pending.insert((9, 1), pending);
             w.remove_tab(w.tabs[0].id, cx);
             w.server_event(key, 9, Event::Response { id: 1, result: Ok(json!({})) }, window, cx);
@@ -3260,6 +3459,642 @@ mod tests {
         });
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| assert_eq!(w.selected(), [""]));
+    }
+
+    /// An empty folder, and a session in it with a clean tab for each of these new files.
+    fn session_with(name: &str, count: usize) -> (PathBuf, Vec<PathBuf>) {
+        let folder = std::env::temp_dir().join(format!("editor-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        let files: Vec<PathBuf> = (0..count).map(|i| folder.join(format!("{i}.txt"))).collect();
+        let tabs = files.iter().map(|file| {
+            std::fs::write(file, "old\n").unwrap();
+            SavedTab { path: Some(file.clone()), disk: files::stamp(file), unsaved: None, selections: vec![], scroll: (0., 0.) }
+        });
+        let versions: Vec<_> = (0..count as u64).map(|i| (i, 0)).collect();
+        Store::take(&folder.join("store")).unwrap().unwrap().write(&Session { tabs: tabs.collect(), ..Default::default() }, &versions, 1).unwrap();
+        (folder.join("store"), files)
+    }
+
+    fn close(workspace: &gpui::Entity<Workspace>, cx: &mut VisualTestContext) {
+        workspace.update_in(cx, |w, window, _| {
+            w.session = None;
+            window.remove_window();
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn tabs_that_come_back_late_leave_you_alone(cx: &mut TestAppContext) {
+        let (store, files) = session_with("late-tabs", 3);
+        for command in [Command::Goto, Command::Problems, Command::Settings, Command::New] {
+            let (workspace, cx) = cx.add_window_view(Workspace::new);
+            workspace.update_in(cx, |w, window, cx| w.restore(&store, vec![], window, cx));
+            // One file is back, and the others are still being read.
+            while workspace.read_with(cx, |w, _| w.arriving.len() != 2) { assert!(cx.executor().tick()); }
+            workspace.update_in(cx, |w, window, cx| {
+                w.run(&Run(command), window, cx);
+                w.replace_text_in_range(None, "s", window, cx);
+                w.replace_and_mark_text_in_range(None, "´", None, window, cx);
+            });
+            let before = workspace.read_with(cx, |w, _| (w.front, w.goto.is_some(), w.marked.clone(), w.tab().id));
+            cx.run_until_parked();
+            workspace.update_in(cx, |w, window, cx| {
+                assert_eq!((w.front, w.goto.is_some(), w.marked.clone(), w.tab().id), before, "{command:?}");
+                w.replace_text_in_range(None, "é", window, cx);
+                let input = w.input_document();
+                let typed = input.slice(0..input.len());
+                assert_eq!((typed.as_str(), w.tabs.iter().filter(|tab| tab.text() == "old\n").count()), ("sé", 3), "{command:?}");
+            });
+            close(&workspace, cx);
+        }
+        // Also while the session itself is still being read, and with unsaved text in it.
+        let tab = SavedTab { path: None, disk: None, unsaved: Some("draft".into()), selections: vec![], scroll: (0., 0.) };
+        Store::take(&store).unwrap().unwrap().write(&Session { tabs: vec![tab], ..Default::default() }, &[(1, 1)], 1).unwrap();
+        for command in [Command::Goto, Command::Settings, Command::New] {
+            let (workspace, cx) = cx.add_window_view(Workspace::new);
+            workspace.update_in(cx, |w, window, cx| {
+                // It was started with a file, too.
+                w.restore(&store, vec![files[0].clone()], window, cx);
+                w.run(&Run(command), window, cx);
+            });
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| {
+                let there = match command { Command::Goto => w.goto.is_some(), Command::Settings => w.front == Some(Page::Settings), _ => w.tab().wanted };
+                assert!(there && ["draft", "old\n"].iter().all(|text| w.tabs.iter().any(|tab| tab.text() == *text)), "{command:?}");
+            });
+            close(&workspace, cx);
+        }
+    }
+
+    #[gpui::test]
+    fn a_rename_in_other_files_leaves_you_alone(cx: &mut TestAppContext) {
+        let (_, files) = session_with("quiet-rename", 1);
+        let (workspace, cx) = with(cx, "");
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_then(files[0].clone(), Then::Apply(vec![], "old".into(), SystemTime::now()), window, cx);
+            w.run(&Run(Command::Goto), window, cx);
+        });
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| assert!(w.goto.is_some() && w.tabs.iter().any(|tab| tab.path.as_ref() == Some(&files[0]))));
+    }
+
+    #[gpui::test]
+    fn saving_over_a_file_that_is_coming_back_leaves_one_tab(cx: &mut TestAppContext) {
+        let (store, files) = session_with("one-tab", 2);
+        // At any moment of the save.
+        for ticks in 0..12 {
+            std::fs::write(&files[1], "old\n").unwrap();
+            let (workspace, cx) = cx.add_window_view(Workspace::new);
+            workspace.update_in(cx, |w, window, cx| w.restore(&store, vec![], window, cx));
+            while workspace.read_with(cx, |w, _| w.arriving.len() != 1) { assert!(cx.executor().tick()); }
+            workspace.update_in(cx, |w, window, cx| {
+                w.new_file();
+                w.typed("mine");
+                w.run(&Run(Command::SaveAs), window, cx);
+            });
+            for _ in 0..ticks { cx.executor().tick(); }
+            cx.simulate_new_path_selection(|_| Some(files[1].clone()));
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| assert_eq!(w.tabs.iter().filter(|tab| tab.path.as_ref() == Some(&files[1])).count(), 1, "{ticks}"));
+            close(&workspace, cx);
+        }
+        // If the save fails, the tab that was coming back still does, with its place in the file.
+        for ticks in 0..12 {
+            let (store, files) = session_with("one-tab-fails", 2);
+            std::fs::set_permissions(&files[1], std::os::unix::fs::PermissionsExt::from_mode(0o400)).unwrap();
+            let (workspace, cx) = cx.add_window_view(Workspace::new);
+            workspace.update_in(cx, |w, window, cx| w.restore(&store, vec![], window, cx));
+            while workspace.read_with(cx, |w, _| w.arriving.len() != 1) { assert!(cx.executor().tick()); }
+            workspace.update_in(cx, |w, window, cx| {
+                w.new_file();
+                w.typed("mine");
+                w.write(w.active, files[1].clone(), Over::Agreed(files::stamp(&files[1])), SystemTime::now(), window, cx);
+            });
+            for _ in 0..ticks { cx.executor().tick(); }
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_millis(300));
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| {
+                assert_eq!(w.tab_names(), ["0.txt", "1.txt", "untitled"], "{ticks}");
+                assert!(w.arriving.is_empty() && w.text() == "mine");
+            });
+            close(&workspace, cx);
+        }
+        // Unsaved text that comes back for it gets a tab of its own, but only if the save works.
+        for (mode, both) in [(0o400, false), (0o600, true)] {
+            let mut outcomes = vec![];
+            for ticks in 0..12 {
+                let (_, files) = session_with("one-tab-draft", 1);
+                std::fs::set_permissions(&files[0], std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+                let (workspace, cx) = with(cx, "mine");
+                let disk = files::stamp(&files[0]);
+                workspace.update_in(cx, |w, window, cx| w.write(w.active, files[0].clone(), Over::Agreed(disk), SystemTime::now(), window, cx));
+                for _ in 0..ticks { cx.executor().tick(); }
+                let id = workspace.update(cx, |w, _| {
+                    let tab = SavedTab { path: Some(files[0].clone()), disk, unsaved: None, selections: vec![], scroll: (0., 0.) };
+                    w.add_restored(0, tab, Document::unsaved("draft".into()))
+                });
+                cx.run_until_parked();
+                workspace.read_with(cx, |w, _| {
+                    let draft = &w.tabs[w.index_of(id).unwrap()];
+                    let saved = std::fs::read_to_string(&files[0]).unwrap() == "mine";
+                    assert_eq!(draft.text(), "draft");
+                    assert_eq!((draft.path.as_ref(), draft.disk), if saved { (None, None) } else { (Some(&files[0]), disk) }, "{ticks}");
+                    assert_eq!(w.tabs.iter().filter(|tab| tab.path.as_ref() == Some(&files[0])).count(), 1);
+                    assert_eq!(w.message().contains("in a separate tab"), saved, "{}", w.message());
+                    outcomes.push(saved);
+                });
+                close(&workspace, cx);
+            }
+            assert_eq!((outcomes.contains(&true), outcomes.contains(&false)), (both, true));
+        }
+    }
+
+    #[gpui::test]
+    fn a_cancelled_save_leaves_undo_as_it_was(cx: &mut TestAppContext) {
+        let (_, files) = session_with("cancelled", 1);
+        for (cancelled, undone) in [(true, "old\n"), (false, "aold\n")] {
+            std::fs::write(&files[0], "old\n").unwrap();
+            let (workspace, cx) = cx.add_window_view(Workspace::new);
+            workspace.update_in(cx, |w, window, cx| w.open(files[0].clone(), window, cx));
+            cx.run_until_parked();
+            std::fs::write(&files[0], "other").unwrap();
+            workspace.update_in(cx, |w, window, cx| { w.typed("a"); w.run(&Run(Command::Save), window, cx); });
+            cx.run_until_parked();
+            cx.simulate_prompt_answer(if cancelled { "Cancel" } else { "Replace" });
+            cx.run_until_parked();
+            workspace.update_in(cx, |w, window, cx| {
+                w.typed("b");
+                w.run(&Run(Command::Undo), window, cx);
+                assert_eq!(w.text(), undone);
+            });
+            close(&workspace, cx);
+        }
+    }
+
+    #[gpui::test]
+    fn a_save_writes_what_was_there_when_you_asked(cx: &mut TestAppContext) {
+        let (_, files) = session_with("asked", 1);
+        let (workspace, cx) = with(cx, "");
+        workspace.update_in(cx, |w, window, cx| w.open(files[0].clone(), window, cx));
+        cx.run_until_parked();
+        // Another program changes the file, and you type on before you're asked about that.
+        for (again, wanted, modified) in [(false, "aold\n", true), (true, "ababold\n", false)] {
+            std::fs::write(&files[0], "theirs\n").unwrap();
+            workspace.update_in(cx, |w, window, cx| {
+                w.typed("a");
+                w.save(w.active, window, cx);
+                w.typed("b");
+                if again { w.save(w.active, window, cx); }
+            });
+            cx.run_until_parked();
+            assert_eq!(std::fs::read_to_string(&files[0]).unwrap(), "theirs\n");
+            cx.simulate_prompt_answer("Replace");
+            cx.run_until_parked();
+            assert!(!cx.has_pending_prompt());
+            assert_eq!(std::fs::read_to_string(&files[0]).unwrap(), wanted);
+            workspace.read_with(cx, |w, _| assert_eq!((w.is_modified(), w.tab().saving.is_some()), (modified, false)));
+        }
+        // The first save gives a file its name, so another one doesn't ask for it.
+        let name = files[0].with_file_name("new.txt");
+        workspace.update_in(cx, |w, window, cx| {
+            w.new_file();
+            w.typed("one");
+            w.save(w.active, window, cx);
+        });
+        cx.simulate_new_path_selection(|_| Some(name.clone()));
+        while workspace.read_with(cx, |w, _| w.tab().saving.is_none()) { assert!(cx.executor().tick()); }
+        workspace.update_in(cx, |w, window, cx| {
+            w.typed(" two");
+            w.save(w.active, window, cx);
+        });
+        assert!(!cx.did_prompt_for_new_path());
+        cx.run_until_parked();
+        assert_eq!(std::fs::read_to_string(&name).unwrap(), "one two");
+        workspace.read_with(cx, |w, _| assert!(!w.is_modified()));
+    }
+
+    #[gpui::test]
+    fn an_empty_tab_comes_back(cx: &mut TestAppContext) {
+        let (store, files) = session_with("empty-tab", 1);
+        for (tabs, names) in [(false, vec!["untitled"]), (true, vec!["untitled", "0.txt"])] {
+            let _ = std::fs::remove_dir_all(&store);
+            for first in [true, false] {
+                let (workspace, cx) = cx.add_window_view(Workspace::new);
+                workspace.update_in(cx, |w, window, cx| w.restore(&store, vec![], window, cx));
+                cx.run_until_parked();
+                if first && tabs {
+                    workspace.update_in(cx, |w, window, cx| { w.run(&Run(Command::New), window, cx); w.open(files[0].clone(), window, cx); });
+                    cx.run_until_parked();
+                }
+                // Without any, there's nothing open the next time either.
+                workspace.read_with(cx, |w, _| assert_eq!((w.tab_names(), w.nothing_open()), (names.iter().map(|name| name.to_string()).collect(), !tabs), "{first}"));
+                workspace.update(cx, |w, _| assert!(w.save_session()));
+                close(&workspace, cx);
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn the_last_folder_neither_holds_up_the_session_nor_replaces_a_newer_one(cx: &mut TestAppContext) {
+        let (store, files) = session_with("folder", 1);
+        let (old, new) = (store.with_file_name("old"), store.with_file_name("new"));
+        std::fs::create_dir(&new).unwrap();
+        let tab = SavedTab { path: None, disk: None, unsaved: Some("draft".into()), selections: vec![], scroll: (0., 0.) };
+        let session = Session { tabs: vec![tab], folder: Some(old.clone()), folders: vec![old.clone()], recent: files.clone(), ..Default::default() };
+        for (exists, choose, wanted) in [(false, false, None), (true, false, Some(&old)), (true, true, Some(&new))] {
+            if exists { let _ = std::fs::create_dir(&old); }
+            Store::take(&store).unwrap().unwrap().write(&session, &[(1, 1)], 1).unwrap();
+            let (workspace, cx) = cx.add_window_view(Workspace::new);
+            workspace.update_in(cx, |w, window, cx| {
+                w.restore(&store, vec![], window, cx);
+                if choose { w.run(&Run(Command::OpenFolder), window, cx); }
+            });
+            if choose {
+                cx.simulate_path_prompt_response(|_| Some(vec![new.clone()]));
+                while workspace.read_with(cx, |w, _| w.folder.as_ref() != Some(&new)) { assert!(cx.executor().tick()); }
+            }
+            while workspace.read_with(cx, |w, _| w.restoring) { assert!(cx.executor().tick()); }
+            // Whether the folder is still there isn't known yet.
+            workspace.read_with(cx, |w, _| assert_eq!((w.text().as_str(), w.folder.as_ref()), ("draft", Some(if choose { &new } else { &old }))));
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| {
+                assert_eq!(w.folder.as_ref(), wanted);
+                assert_eq!(w.folders, if choose { vec![new.clone(), old.clone()] } else { vec![old.clone()] });
+                assert_eq!(w.recent, files);
+            });
+            close(&workspace, cx);
+        }
+    }
+
+    #[gpui::test]
+    fn a_slow_drive_never_blocks_the_window(cx: &mut TestAppContext) {
+        let (_, files) = session_with("slow-drive", 2);
+        let link = files[0].with_file_name("link.txt");
+        std::os::unix::fs::symlink(&files[0], &link).unwrap();
+        let (workspace, cx) = with(cx, "");
+        let open = |cx: &mut VisualTestContext, path: &Path| {
+            workspace.update_in(cx, |w, window, cx| w.open(path.to_path_buf(), window, cx));
+            cx.run_until_parked();
+        };
+        open(cx, &files[0]);
+        open(cx, &files[1]);
+        open(cx, &link);
+        workspace.read_with(cx, |w, _| assert_eq!((w.tab().path.as_ref(), w.tabs.len()), (Some(&files[0]), 4), "it's the same file"));
+        // An open file can become a link to another one, such as in another branch.
+        std::fs::remove_file(&files[1]).unwrap();
+        std::os::unix::fs::symlink(&files[0], &files[1]).unwrap();
+        workspace.update(cx, |w, cx| w.activate(1, cx));
+        open(cx, &files[1]);
+        workspace.read_with(cx, |w, _| assert_eq!((w.tab().path.as_ref(), w.tabs.len()), (Some(&files[0]), 4)));
+        // Another program changes it. Asking the drive about that happens in the background, so
+        // nothing is known yet right after pressing the keys.
+        std::fs::write(&files[0], "theirs\n").unwrap();
+        for answer in ["Cancel", "Replace"] {
+            workspace.update_in(cx, |w, window, cx| {
+                w.typed("a");
+                for command in [Command::Save, Command::CloseTab] { w.run(&Run(command), window, cx); }
+            });
+            assert!(!cx.has_pending_prompt());
+            cx.run_until_parked();
+            assert!(cx.pending_prompt().unwrap().0.contains("changed by another program"));
+            assert_eq!(std::fs::read_to_string(&files[0]).unwrap(), "theirs\n");
+            cx.simulate_prompt_answer(answer);
+            cx.run_until_parked();
+            assert!(!cx.has_pending_prompt());
+            // It only closes if it was saved.
+            workspace.read_with(cx, |w, _| assert_eq!(w.tabs.iter().any(|tab| tab.path.as_ref() == Some(&files[0])), answer == "Cancel"));
+        }
+        assert_eq!(std::fs::read_to_string(&files[0]).unwrap(), "aaold\n");
+    }
+
+    #[gpui::test]
+    fn an_unfinished_save_doesnt_keep_the_computer_on(cx: &mut TestAppContext) {
+        let (store, _) = session_with("unfinished", 1);
+        let (workspace, cx) = cx.add_window_view(Workspace::new);
+        workspace.update_in(cx, |w, window, cx| w.restore(&store, vec![], window, cx));
+        cx.run_until_parked();
+        workspace.update_in(cx, |w, window, cx| {
+            w.typed("mine");
+            w.save(w.active, window, cx);
+            assert!(!w.may_close(window, cx));
+        });
+        assert!(cx.cx.update(crate::quit::may_quit));
+        // ⌘Q and the red button only give it a moment.
+        let long_ago = |w: &mut Workspace| w.tab_mut().save_began = w.tab().save_began.and_then(|began| began.checked_sub(Duration::from_secs(3)));
+        workspace.update_in(cx, |w, window, cx| {
+            long_ago(w);
+            assert!(w.may_close(window, cx));
+        });
+        // If the session can't have the text either, it asks, and doesn't wait for the save.
+        let allow = |mode: u32| std::fs::set_permissions(&store, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        allow(0o500);
+        for back in [false, true] {
+            workspace.update_in(cx, |w, window, cx| {
+                w.typed("more ");
+                // The text is as it was before the save, but that may still be written.
+                if back { while w.tab().document.is_modified() { w.run(&Run(Command::Undo), window, cx); } }
+            });
+            assert!(!cx.cx.update(crate::quit::may_quit) && cx.has_pending_prompt(), "{back}");
+            workspace.update(cx, |w, _| w.asking_to_close = false);
+        }
+        workspace.update_in(cx, |w, window, cx| {
+            w.run(&Run(Command::Quit), window, cx);
+            assert!(w.asking_to_close);
+        });
+        allow(0o700);
+        for _ in 0..3 { cx.simulate_prompt_answer("Go Back"); }
+        cx.run_until_parked();
+        close(&workspace, cx);
+        assert_eq!(Store::take(&store).unwrap().unwrap().read().0.tabs[0].unsaved, Some("mineold\n".into()));
+    }
+
+    #[gpui::test]
+    fn a_file_that_opens_late_doesnt_take_your_typing(cx: &mut TestAppContext) {
+        let (_, files) = session_with("late-file", 4);
+        let (workspace, cx) = with(cx, "A");
+        cx.run_until_parked();
+        let open = |cx: &mut VisualTestContext, file: usize, then: Then| {
+            workspace.update_in(cx, |w, window, cx| w.open_then(files[file].clone(), then, window, cx));
+        };
+        open(cx, 0, Then::Show);
+        workspace.update_in(cx, |w, window, cx| w.replace_text_in_range(None, "x", window, cx));
+        cx.run_until_parked();
+        open(cx, 1, Then::GoTo(Position { line: 1, utf16: 0 }, None));
+        workspace.update_in(cx, |w, window, cx| w.run(&Run(Command::Goto), window, cx));
+        cx.run_until_parked();
+        workspace.update_in(cx, |w, window, cx| {
+            assert!(w.goto.is_some() && w.message.contains("1.txt"), "{}", w.message);
+            w.run(&Run(Command::Cancel), window, cx);
+            w.replace_text_in_range(None, "y", window, cx);
+            assert_eq!(w.text(), "xyA");
+            assert_eq!(w.tab_names()[1..], ["untitled", "0.txt", "1.txt"]);
+            w.activate(3, cx);
+            assert_eq!(w.cursor().line, 1);
+        });
+        // A click counts too.
+        open(cx, 2, Then::Show);
+        cx.simulate_click(gpui::point(gpui::px(300.), gpui::px(300.)), Default::default());
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| assert_eq!((w.active, w.tabs.len()), (3, 5)));
+        // If you do nothing else, you go there.
+        open(cx, 3, Then::Show);
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| assert_eq!(w.active, 5));
+        // A file that's open already gets what you type at once.
+        workspace.update_in(cx, |w, window, cx| {
+            let result = editor_runner::TestResult {
+                name: String::new(), status: editor_runner::Status::Failed, millis: 0., message: String::new(), sides: None,
+                place: Some((files[1].clone(), 2)), code: String::new(), output: String::new(),
+            };
+            w.tests.results = vec![result];
+            w.run(&Run(Command::NextFailure), window, cx);
+            w.replace_text_in_range(None, "z", window, cx);
+            w.tests = Tests::default();
+            w.open(files[0].clone(), window, cx);
+            w.replace_text_in_range(None, "z", window, cx);
+        });
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| assert_eq!([2, 3, 5].map(|tab| w.tabs[tab].text()), ["zold\n", "old\nz", "old\n"]));
+    }
+
+    #[gpui::test]
+    fn a_click_that_goes_to_a_definition_selects_nothing_there(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "int f;\nint g = f;\n");
+        workspace.update_in(cx, |w, window, cx| {
+            w.tab_mut().path = Some("/a.cpp".into());
+            w.mouse_down(15, 1, false, false, cx);
+            let there = json!({ "uri": "file:///a.cpp", "range": { "start": { "line": 0, "character": 4 }, "end": { "line": 0, "character": 5 } } });
+            w.answered(Ask::Definition, there, window, cx);
+            // The hand moves a little before you let go.
+            w.mouse_drag(12, cx);
+            assert_eq!(w.tab().document.selections(), [Selection::cursor(4)]);
+        });
+    }
+
+    #[gpui::test]
+    fn what_arrives_late_leaves_the_goto_box_where_you_scrolled(cx: &mut TestAppContext) {
+        let (_, files) = session_with("goto-scroll", 2);
+        std::fs::write(&files[0], "line\n".repeat(500)).unwrap();
+        let (workspace, cx) = cx.add_window_view(Workspace::new);
+        workspace.update_in(cx, |w, window, cx| w.open(files[0].clone(), window, cx));
+        cx.run_until_parked();
+        workspace.update_in(cx, |w, window, cx| {
+            w.open(files[1].clone(), window, cx);
+            w.run(&Run(Command::Goto), window, cx);
+            w.typed(":100");
+            // It has been drawn, and you've scrolled on.
+            (w.tab_mut().scroll, w.tab_mut().reveal) = ((0., 4000.), false);
+        });
+        cx.run_until_parked();
+        workspace.update_in(cx, |w, window, cx| {
+            assert_eq!((w.tabs.len(), w.tab().scroll.1, w.cursor().line), (2, 4000., 99));
+            w.run(&Run(Command::Newline), window, cx);
+        });
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| assert!(w.cursor().line == 99 && w.tab().scroll.1 < 3000., "Enter still goes there"));
+    }
+
+    #[gpui::test]
+    fn what_arrives_late_leaves_the_row_you_picked(cx: &mut TestAppContext) {
+        let (_, files) = session_with("goto-picked", 1);
+        let python = files[0].with_extension("py");
+        std::fs::write(&python, "def one():\n    pass\ndef two():\n    pass\n").unwrap();
+        let (workspace, cx) = cx.add_window_view(Workspace::new);
+        workspace.update_in(cx, |w, window, cx| {
+            let server = ("Python", languages::for_path(&python).unwrap().root(&python));
+            w.servers.insert(server, Server { generation: 9, client: None });
+            w.open(python.clone(), window, cx);
+        });
+        cx.run_until_parked();
+        // You move down before the functions are found again, or before the files are.
+        for (query, line) in [("@", 3), ("", 0)] {
+            workspace.update_in(cx, |w, window, cx| {
+                w.tab_mut().document.set_selections(vec![Selection::cursor(0)]);
+                if !query.is_empty() {
+                    w.typed("def new():\n    pass\n");
+                    w.changed(w.active);
+                } else {
+                    w.recent = ["1.txt", "2.txt", "0.txt"].map(|name| files[0].with_file_name(name)).to_vec();
+                }
+                w.run(&Run(Command::Goto), window, cx);
+                if !query.is_empty() { w.typed(query); }
+                w.run(&Run(Command::Down), window, cx);
+                if query.is_empty() { w.run(&Run(Command::Down), window, cx); }
+            });
+            cx.run_until_parked();
+            workspace.update_in(cx, |w, window, cx| w.run(&Run(Command::Newline), window, cx));
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| {
+                if query.is_empty() { assert_eq!(w.tab().path.as_ref(), Some(&files[0])) } else { assert_eq!(w.cursor().line, line + 1) }
+            });
+        }
+    }
+
+    /// The empty tab it was opened over is gone then.
+    #[gpui::test]
+    fn the_goto_box_works_in_a_file_that_opens_behind_it(cx: &mut TestAppContext) {
+        let (store, files) = session_with("goto-behind", 1);
+        std::fs::write(&files[0], "def one():\n    pass\ndef two():\n    pass\n").unwrap();
+        let python = files[0].with_extension("py");
+        std::fs::copy(&files[0], &python).unwrap();
+        let server = ("Python", languages::for_path(&python).unwrap().root(&python));
+        for from_session in [true, false] {
+            // What you've typed before it's there, and after.
+            for (before, after, end, line) in [
+                (":", "3", Command::Newline, 2), (":3", "", Command::Newline, 2), ("@", "two", Command::Newline, 2),
+                ("@two", "", Command::Newline, 2), (":3", "", Command::Cancel, 1), (":", "3", Command::Cancel, 1),
+            ] {
+                // Text files have no functions.
+                if from_session && before.starts_with('@') { continue; }
+                let (workspace, cx) = cx.add_window_view(Workspace::new);
+                workspace.update_in(cx, |w, window, cx| {
+                    // No need to start a real one.
+                    w.servers.insert(server.clone(), Server { generation: 9, client: None });
+                    if from_session {
+                        w.restore(&store, vec![], window, cx);
+                    } else {
+                        let file = if before.starts_with('@') { &python } else { &files[0] };
+                        w.open_then(file.clone(), Then::GoTo(Position { line: 1, utf16: 0 }, None), window, cx);
+                    }
+                    w.run(&Run(Command::Goto), window, cx);
+                    w.typed(before);
+                });
+                cx.run_until_parked();
+                workspace.update_in(cx, |w, window, cx| {
+                    assert!(w.goto.is_some() && w.tab().path.is_some());
+                    if !after.is_empty() { w.typed(after); }
+                    w.run(&Run(end), window, cx);
+                    let line = if from_session && end == Command::Cancel { 0 } else { line };
+                    assert_eq!(w.cursor().line, line, "{from_session} {before} {after} {end:?}");
+                });
+                close(&workspace, cx);
+            }
+            // Or you press Enter before it's there, and perhaps do something else after that.
+            for (then, line) in [(None, 2), (Some(Command::ToggleTests), if from_session { 0 } else { 1 })] {
+                let (workspace, cx) = cx.add_window_view(Workspace::new);
+                workspace.update_in(cx, |w, window, cx| {
+                    if from_session {
+                        w.restore(&store, vec![], window, cx);
+                    } else {
+                        w.open_then(files[0].clone(), Then::GoTo(Position { line: 1, utf16: 0 }, None), window, cx);
+                    }
+                    w.run(&Run(Command::GotoLine), window, cx);
+                    w.typed("3");
+                    for command in std::iter::once(Command::Newline).chain(then) { w.run(&Run(command), window, cx); }
+                });
+                cx.run_until_parked();
+                workspace.read_with(cx, |w, _| assert_eq!((w.tab().path.as_ref(), w.goto.is_some(), w.cursor().line), (Some(&files[0]), false, line), "{from_session} {then:?}"));
+                close(&workspace, cx);
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn escape_goes_back_in_a_file_that_opened_behind_the_box(cx: &mut TestAppContext) {
+        let (store, files) = session_with("goto-escape", 1);
+        std::fs::write(&files[0], "line\n".repeat(500)).unwrap();
+        // It was left with the cursor at the start, but scrolled down.
+        let tab = SavedTab { path: Some(files[0].clone()), disk: None, unsaved: None, selections: vec![Selection::cursor(0)], scroll: (0., 2000.) };
+        Store::take(&store).unwrap().unwrap().write(&Session { tabs: vec![tab], ..Default::default() }, &[(1, 0)], 1).unwrap();
+        for from_session in [true, false] {
+            let (workspace, cx) = cx.add_window_view(Workspace::new);
+            workspace.update_in(cx, |w, window, cx| {
+                if from_session {
+                    w.restore(&store, vec![], window, cx);
+                } else {
+                    w.open_then(files[0].clone(), Then::GoTo(Position { line: 300, utf16: 0 }, None), window, cx);
+                }
+                w.run(&Run(Command::Goto), window, cx);
+                w.typed(":1");
+            });
+            cx.run_until_parked();
+            workspace.update_in(cx, |w, window, cx| {
+                assert!(w.goto.is_some() && w.tab().path.is_some());
+                assert_eq!((w.cursor().line, w.tab().scroll.1), (0, 0.), "it shows the first line");
+                w.run(&Run(Command::Cancel), window, cx);
+            });
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| {
+                let scroll = w.tab().scroll.1;
+                assert!(if from_session { scroll == 2000. } else { w.cursor().line == 300 && scroll > 2000. }, "{from_session} {scroll}");
+            });
+            close(&workspace, cx);
+        }
+    }
+
+    #[gpui::test]
+    fn a_late_definition_doesnt_take_your_typing(cx: &mut TestAppContext) {
+        let (_, files) = session_with("late-definition", 3);
+        let (workspace, cx) = cx.add_window_view(Workspace::new);
+        for file in &files[..2] {
+            workspace.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
+            cx.run_until_parked();
+        }
+        let key: ServerKey = ("C++", PathBuf::from("/"));
+        workspace.update(cx, |w, _| drop(w.servers.insert(key.clone(), Server { generation: 9, client: None })));
+        // It's in this file, in one that's open too, or in one that isn't.
+        for (found, tabs) in [(1, 2), (0, 2), (2, 3)] {
+            for meanwhile in [Some(Command::Goto), Some(Command::Find), Some(Command::Settings), Some(Command::LineEnd), None] {
+                workspace.update_in(cx, |w, window, cx| {
+                    w.activate(1, cx);
+                    w.tab_mut().document.set_selections(vec![Selection::cursor(0)]);
+                    let pending = Pending { ask: Ask::Definition, tab: w.tab().id, edits: w.edits, acts: w.acts, cursor: w.cursor() };
+                    w.pending.insert((9, 1), pending);
+                    if let Some(command) = meanwhile { w.run(&Run(command), window, cx); }
+                    let at = json!({ "line": 1, "character": 0 });
+                    let place = json!({ "uri": format!("file://{}", files[found].display()), "range": { "start": at, "end": at } });
+                    w.server_event(key.clone(), 9, Event::Response { id: 1, result: Ok(place) }, window, cx);
+                });
+                cx.run_until_parked();
+                workspace.update_in(cx, |w, window, cx| {
+                    let went = (w.active, w.cursor().line) == (found, 1);
+                    assert_eq!((went, w.tabs.len()), (meanwhile.is_none(), if went { tabs } else { 2 }), "{found} {meanwhile:?}");
+                    match meanwhile {
+                        Some(Command::Goto) => assert!(w.goto.is_some()),
+                        Some(Command::Find) => assert!(w.find.focus.is_some()),
+                        Some(Command::Settings) => assert!(w.front == Some(Page::Settings)),
+                        _ => {}
+                    }
+                    w.run(&Run(Command::Cancel), window, cx);
+                });
+            }
+        }
+        // ⌘-click asks when the button goes down. Dragging on from there selects text.
+        for (to, goes) in [(0, true), (2, false)] {
+            workspace.update_in(cx, |w, window, cx| {
+                w.activate(1, cx);
+                w.mouse_down(0, 1, false, false, cx);
+                let pending = Pending { ask: Ask::Definition, tab: w.tab().id, edits: w.edits, acts: w.acts, cursor: w.cursor() };
+                w.pending.insert((9, 1), pending);
+                w.mouse_drag(to, cx);
+                let at = json!({ "line": 1, "character": 0 });
+                let place = json!({ "uri": format!("file://{}", files[0].display()), "range": { "start": at, "end": at } });
+                w.server_event(key.clone(), 9, Event::Response { id: 1, result: Ok(place) }, window, cx);
+                w.mouse_up();
+                assert_eq!((w.active == 0, w.selected()), (goes, vec![if goes { "" } else { "ol" }.to_string()]));
+            });
+        }
+        // The answer comes at once, but the file it's in doesn't. By then, you've closed this one.
+        // Or a save that was still running has.
+        for (command, saved, names) in [(None, false, vec!["1.txt", "2.txt"]), (Some(Command::CloseTab), false, vec!["untitled"]), (None, true, vec!["untitled"])] {
+            workspace.update_in(cx, |w, window, cx| {
+                while !w.nothing_open() { w.remove_tab(w.tab().id, cx); }
+                w.open(files[1].clone(), window, cx);
+            });
+            cx.run_until_parked();
+            workspace.update_in(cx, |w, window, cx| {
+                let at = json!({ "line": 1, "character": 0 });
+                let place = json!({ "uri": format!("file://{}", files[2].display()), "range": { "start": at, "end": at } });
+                w.answered(Ask::Definition, place, window, cx);
+                if let Some(command) = command { w.run(&Run(command), window, cx); }
+                if saved { w.remove_tab(w.tab().id, cx); }
+            });
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| assert_eq!((w.tab_names(), w.cursor().line), (names.iter().map(|name| name.to_string()).collect(), names.len() - 1)));
+        }
     }
 
     #[test]

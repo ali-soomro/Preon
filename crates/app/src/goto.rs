@@ -17,8 +17,30 @@ pub(crate) struct Goto {
     files: Vec<PathBuf>,
     rows: Vec<Row>,
     selected: usize,
+    /// The row that you moved to. Without one, the first is selected.
+    picked: Option<Row>,
     /// Where you were, to go back to if you change your mind.
-    before: (u64, Vec<Selection>, (f64, f64)),
+    before: Before,
+    /// The other place that you're being shown.
+    previewing: Option<usize>,
+}
+
+impl Goto {
+    /// The selected line or function.
+    fn target(&self) -> Option<usize> {
+        match self.rows.get(self.selected)?.target {
+            Target::Offset(at) => Some(at),
+            _ => None,
+        }
+    }
+}
+
+/// The tab, what's selected in it, how far it's scrolled, and whether it still has to scroll to
+/// the cursor.
+type Before = (u64, Vec<Selection>, (f64, f64), bool);
+
+fn place_in(tab: &Tab) -> Before {
+    (tab.id, tab.document.selections().to_vec(), tab.scroll, tab.reveal)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -120,8 +142,7 @@ impl Workspace {
     pub(crate) fn open_goto(&mut self, start: &str, cx: &mut Context<Self>) {
         self.front = None;
         self.close_popups();
-        let tab = self.tab();
-        let before = (tab.id, tab.document.selections().to_vec(), tab.scroll);
+        let before = place_in(self.tab());
         let near = || self.tab().path.as_ref().or(self.recent.first()).and_then(|path| project(path));
         let root = self.folder.clone().or_else(near);
         let mut input = Document::new(start);
@@ -132,7 +153,7 @@ impl Workspace {
             found.map_or(String::new(), |shortcut| keymap::pretty(&shortcut.keys))
         };
         let commands = Command::ALL.iter().map(|(command, _)| (*command, command.title(), keys(*command))).collect();
-        self.goto = Some(Goto { input, folders: None, commands, root: root.clone(), files: self.recent.clone(), rows: vec![], selected: 0, before });
+        self.goto = Some(Goto { input, folders: None, commands, root: root.clone(), files: self.recent.clone(), rows: vec![], selected: 0, picked: None, before, previewing: None });
         self.update_goto();
         let Some(root) = root else { return };
         let listing = cx.background_spawn(async move { (list(&root), root) });
@@ -143,7 +164,7 @@ impl Workspace {
                 let Some(goto) = this.goto.as_mut().filter(|goto| goto.root.as_ref() == Some(&root)) else { return };
                 let others = files.into_iter().filter(|file| !recent.contains(file));
                 goto.files = recent.iter().cloned().chain(others).collect();
-                this.update_goto();
+                this.refresh_goto();
                 cx.notify();
             })
             .ok();
@@ -152,6 +173,44 @@ impl Workspace {
     }
 
     pub(crate) fn update_goto(&mut self) {
+        if let Some(goto) = &mut self.goto {
+            goto.picked = None;
+        }
+        self.find_rows();
+        self.preview_goto();
+    }
+
+    /// The same when something arrives in the background. You can have scrolled away from what
+    /// you're being shown, so that only changes if it has to.
+    pub(crate) fn refresh_goto(&mut self) {
+        self.find_rows();
+        if let Some(goto) = &mut self.goto
+            && let Some(picked) = &goto.picked
+        {
+            // A function can be somewhere else in the file by now.
+            let moved = |row: &Row| row.title == picked.title && matches!((&row.target, &picked.target), (Target::Offset(_), Target::Offset(_)));
+            let same = goto.rows.iter().position(|row| row.target == picked.target && row.title == picked.title);
+            goto.selected = same.or_else(|| goto.rows.iter().position(moved)).unwrap_or(0);
+        }
+        let other = |goto: &Goto| goto.before.0 != self.tab().id || goto.target() != goto.previewing;
+        if self.goto.as_ref().is_some_and(other) {
+            self.preview_goto();
+        }
+    }
+
+    /// Call this when a file has opened that you're not taken to. It can be in front all the
+    /// same, in place of the empty tab.
+    pub(crate) fn opened_behind(&mut self) {
+        if !self.nothing_open()
+            && let Some((acts, line)) = self.line_wanted.take()
+            && acts == self.acts
+        {
+            self.put_cursor(self.active, Position { line, utf16: 0 }, None);
+        }
+        self.refresh_goto();
+    }
+
+    fn find_rows(&mut self) {
         let Some(goto) = &self.goto else { return };
         let query = goto.input.slice(0..goto.input.len());
         let tab = self.tab();
@@ -212,30 +271,27 @@ impl Workspace {
             goto.rows = rows;
             goto.selected = 0;
         }
-        self.preview_goto();
     }
 
     /// Shows the selected line or function while you're still choosing.
     fn preview_goto(&mut self) {
-        let Some(goto) = &self.goto else { return };
-        let (id, selections, scroll) = goto.before.clone();
-        if self.tab().id != id {
-            return;
+        let tab = &mut self.tabs[self.active];
+        let Some(goto) = &mut self.goto else { return };
+        // A file can open behind the box, in place of the empty tab.
+        if tab.id != goto.before.0 {
+            (goto.before, goto.previewing) = (place_in(tab), None);
         }
-        let target = match goto.rows.get(goto.selected) {
-            Some(Row { target: Target::Offset(at), .. }) => Some(*at),
-            _ => None,
-        };
-        let tab = self.tab_mut();
+        let target = goto.target();
+        let shown = std::mem::replace(&mut goto.previewing, target);
         match target {
             Some(at) => {
                 tab.document.set_selections(vec![Selection::cursor(at.min(tab.document.len()))]);
                 tab.reveal = true;
             }
-            None if tab.document.selections() != selections => {
+            None if shown.is_some() => {
+                let (_, selections, scroll, reveal) = goto.before.clone();
                 tab.document.set_selections(selections);
-                tab.scroll = scroll;
-                tab.reveal = false;
+                (tab.scroll, tab.reveal) = (scroll, reveal);
             }
             None => {}
         }
@@ -248,6 +304,7 @@ impl Workspace {
         match command {
             Command::Up | Command::Down if count > 0 => {
                 goto.selected = (goto.selected + if command == Command::Up { count - 1 } else { 1 }) % count;
+                goto.picked = goto.rows.get(goto.selected).cloned();
                 self.preview_goto();
             }
             Command::Newline => {
@@ -276,6 +333,7 @@ impl Workspace {
         let Some(goto) = &mut self.goto else { return };
         goto.selected = index;
         let Some(row) = goto.rows.get(index).cloned() else { return };
+        let (_, line) = split_line(&goto.input.slice(0..goto.input.len()));
         self.preview_goto();
         self.goto = None;
         match row.target {
@@ -285,6 +343,8 @@ impl Workspace {
             }
             Target::Folder(folder) => self.work_in(folder, cx),
             Target::Command(command) => self.run(&Run(command), window, cx),
+            // The file that you mean can still be on its way.
+            Target::Offset(_) if self.nothing_open() => self.line_wanted = line.map(|line| (self.acts, line.saturating_sub(1))),
             Target::Offset(_) => {}
         }
     }

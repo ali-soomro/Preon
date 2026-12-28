@@ -326,7 +326,7 @@ pub fn change(name: &str, value: Option<&Value>, layer: Layer) -> Result<(String
     let path = settings_file(layer);
     let explain = |error: std::io::Error| format!("Couldn't change your settings: {error}");
     let before = crate::files::stamp(&path);
-    let text = match std::fs::read_to_string(&path) {
+    let text = match crate::files::read_config(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         text => text.map_err(explain)?,
     };
@@ -334,6 +334,7 @@ pub fn change(name: &str, value: Option<&Value>, layer: Layer) -> Result<(String
     jsonc::object(&text).map_err(|problem| format!("Your settings file has a mistake, so it can't be changed here: {problem}"))?;
     std::fs::create_dir_all(keymap::folder()).map_err(explain)?;
     let text = jsonc::set(&text, name, value);
+    jsonc::object(&text).map_err(|_| "That didn't work, so your settings file wasn't changed")?;
     let stamp = crate::files::write(&path, before, std::iter::once(text.as_str())).map_err(explain)?;
     Ok((text, stamp))
 }

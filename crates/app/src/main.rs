@@ -1,4 +1,4 @@
-use editor::{keymap, look, session, settings_screen::data_folder, workspace::Workspace};
+use editor::{keymap, look, quit, session, settings_screen::data_folder, workspace::Workspace};
 use gpui::{App, Bounds, Focusable, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size};
 use std::path::PathBuf;
 
@@ -8,6 +8,7 @@ fn main() {
         let mut problems = keymap::load(cx);
         problems.extend(look::load());
         look::match_window(cx);
+        quit::watch(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let folder = data_folder().join("session");
         let last = session::last_window(&folder).and_then(|([x, y, width, height], screen)| {

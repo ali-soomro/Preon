@@ -50,6 +50,8 @@ pub struct Store {
     folder: PathBuf,
     /// Which file holds which text, by tab and version, so unchanged text isn't written again.
     written: HashMap<(u64, u64), String>,
+    /// The same for a try that failed. The session on disk doesn't refer to these.
+    unused: HashMap<(u64, u64), String>,
     next: u64,
     /// Set if the last session couldn't be read, and couldn't be copied either. Then it's
     /// the only copy, so nothing may be written over it.
@@ -97,7 +99,7 @@ impl Store {
         fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
         let lock = File::create(folder.join("lock"))?;
         match lock.try_lock() {
-            Ok(()) => Ok(Some(Store { folder: folder.to_path_buf(), written: HashMap::new(), next: 0, frozen: false, latest: 0, adopted: vec![], lock })),
+            Ok(()) => Ok(Some(Store { folder: folder.to_path_buf(), written: HashMap::new(), unused: HashMap::new(), next: 0, frozen: false, latest: 0, adopted: vec![], lock })),
             Err(fs::TryLockError::WouldBlock) => Ok(None),
             Err(fs::TryLockError::Error(error)) => Err(error),
         }
@@ -133,7 +135,7 @@ impl Store {
 
     fn try_read(&self) -> io::Result<(Session, Option<String>)> {
         let damaged = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_string());
-        let text = match fs::read_to_string(self.folder.join("session.json")) {
+        let text = match files::read_config(&self.folder.join("session.json")) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 // Text without a session that refers to it was being written for the first time.
                 let orphans = self.text_files()?.len();
@@ -147,24 +149,28 @@ impl Store {
             return Err(damaged("it's from a different version of the editor"));
         }
         let mut problem = None;
-        let mut tabs = vec![];
+        let (mut tabs, mut used) = (vec![], vec![]);
         for tab in value["tabs"].as_array().ok_or_else(|| damaged("the session file is damaged"))? {
             let path = tab["path"].as_str().map(PathBuf::from);
-            let unsaved = match tab["text"].as_str() {
-                None => None,
-                Some(name) if !is_text_file(name) => return Err(damaged("the session file is damaged")),
-                Some(name) => match fs::read_to_string(self.folder.join(name)) {
-                    Ok(text) => Some(Rope::from_str(&text)),
-                    Err(error) => {
-                        let what = path.as_ref().map_or("an untitled tab".into(), |path| path.display().to_string());
-                        problem = Some(format!("the unsaved text of {what} is missing ({error})"));
-                        if path.is_none() {
-                            continue;
-                        }
-                        None
-                    }
-                },
+            let unsaved = match tab.get("text") {
+                Some(Value::Null) => Ok(None),
+                // Two tabs never have the same one. Then another is nobody's, and would be deleted.
+                Some(Value::String(name)) if is_text_file(name) && !used.contains(name) => files::read_config(&self.folder.join(name)).map(|text| Some(Rope::from_str(&text))),
+                // Its text may be there, but there's no telling which one it is.
+                _ => Err(damaged("the session file is damaged")),
             };
+            let unsaved = match unsaved {
+                Ok(unsaved) => unsaved,
+                Err(error) => {
+                    let what = path.as_ref().map_or("an untitled tab".into(), |path| path.display().to_string());
+                    problem = Some(format!("the unsaved text of {what} is missing ({error})"));
+                    if path.is_none() {
+                        continue;
+                    }
+                    None
+                }
+            };
+            used.extend(tab["text"].as_str().map(str::to_string));
             let number = |value: &Value| value.as_u64().unwrap_or(0) as usize;
             let selections = tab["selections"].as_array().into_iter().flatten();
             tabs.push(SavedTab {
@@ -199,15 +205,22 @@ impl Store {
             return Ok(());
         }
         assert_eq!(session.tabs.len(), versions.len());
+        // Trying again and again must not fill the disk.
+        for (_, name) in self.unused.extract_if(|version, _| !versions.contains(version)) {
+            let _ = fs::remove_file(self.folder.join(name));
+        }
         let mut kept = HashMap::new();
         let mut tabs = vec![];
         for (tab, version) in session.tabs.iter().zip(versions) {
             let mut name = None;
             if let Some(text) = &tab.unsaved {
-                let file = match self.written.get(version) {
+                let file = match self.written.get(version).or(self.unused.get(version)) {
                     Some(file) => file.clone(),
                     None => self.write_text(text)?,
                 };
+                if !self.written.contains_key(version) {
+                    self.unused.insert(*version, file.clone());
+                }
                 kept.insert(*version, file.clone());
                 name = Some(file);
             }
@@ -234,7 +247,13 @@ impl Store {
             "screen": session.screen,
         });
         let path = self.folder.join("session.json");
-        files::write(&path, files::stamp(&path), std::iter::once(value.to_string().as_str()))?;
+        let before = files::stamp(&path);
+        let result = files::write(&path, before, std::iter::once(value.to_string().as_str()));
+        // Once it's replaced, it needs the new files, also if something fails after that.
+        if files::stamp(&path) != before {
+            self.written.extend(self.unused.drain());
+        }
+        result?;
         // The new names must be on disk before the files they replace go away.
         File::open(&self.folder)?.sync_all()?;
         self.written = kept;
@@ -275,13 +294,17 @@ impl Store {
 
     /// Copies everything to a new folder next to this one.
     fn keep_aside(&self) -> io::Result<PathBuf> {
+        let mut names = self.text_files()?;
+        names.push("session.json".into());
+        // Copying a pipe would wait forever.
+        if let Some(name) = names.iter().find(|name| fs::metadata(self.folder.join(name)).is_ok_and(|found| !found.is_file())) {
+            return Err(io::Error::other(format!("{name} isn't a file")));
+        }
         let name = self.folder.file_name().unwrap_or_default().to_string_lossy();
         let folder = (1..).map(|i| self.folder.with_file_name(format!("{name}-kept-{i}"))).find(|folder| !folder.exists()).unwrap();
         fs::create_dir(&folder)?;
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
-        let mut names = self.text_files()?;
-        names.push("session.json".into());
         for name in names {
             match fs::copy(self.folder.join(&name), folder.join(&name)) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -298,7 +321,7 @@ impl Store {
 
 /// Where the window was and on which screen, which is needed before anything else.
 pub fn last_window(folder: &Path) -> Option<([f32; 4], Option<String>)> {
-    let value: Value = serde_json::from_str(&fs::read_to_string(folder.join("session.json")).ok()?).ok()?;
+    let value: Value = serde_json::from_str(&files::read_config(&folder.join("session.json")).ok()?).ok()?;
     let numbers: Vec<f32> = value["window"].as_array()?.iter().filter_map(|n| Some(n.as_f64()? as f32)).collect();
     Some((numbers.try_into().ok()?, value["screen"].as_str().map(str::to_string)))
 }
@@ -384,9 +407,68 @@ mod tests {
         assert_eq!(found.tabs.len(), 1);
         assert_eq!(found.tabs[0].unsaved, Some("also".into()));
         assert!(problem.unwrap().contains("untitled"));
-        // A name that leads elsewhere is never followed.
-        fs::write(folder.join("session.json"), r#"{"format":1,"tabs":[{"text":"../../secret"}]}"#).unwrap();
-        assert!(store.read().1.is_some());
+        // What's wrong with one tab says nothing about the others.
+        store.write(&session, &[(1, 3), (2, 3)], 0).unwrap();
+        let whole: Value = serde_json::from_str(&fs::read_to_string(folder.join("session.json")).unwrap()).unwrap();
+        for (damaged, texts) in [(0, vec![Some("also")]), (1, vec![Some("precious"), None])] {
+            let mut value = whole.clone();
+            value["tabs"][damaged].as_object_mut().unwrap().remove("text");
+            fs::write(folder.join("session.json"), value.to_string()).unwrap();
+            let (found, problem) = store.read();
+            assert_eq!(found.tabs.iter().map(|tab| tab.unsaved.as_ref().map(Rope::to_string)).collect::<Vec<_>>(), texts.into_iter().map(|text| text.map(str::to_string)).collect::<Vec<_>>());
+            let kept = PathBuf::from(problem.unwrap().rsplit_once(" kept in ").unwrap().1);
+            assert_eq!(count(&kept), 2);
+        }
+        // Two tabs with the same text, so the other text has none.
+        let mut value = whole.clone();
+        value["tabs"][1]["text"] = value["tabs"][0]["text"].clone();
+        fs::write(folder.join("session.json"), value.to_string()).unwrap();
+        let kept = PathBuf::from(store.read().1.unwrap().rsplit_once(" kept in ").unwrap().1);
+        assert_eq!(count(&kept), 2);
+        // A name that leads elsewhere is never followed. And without a proper name, there's no
+        // telling which text belongs there.
+        for tab in [r#"{"text":"../../secret"}"#, r#"{"text":0}"#, r#"{"txt":"text-0.txt"}"#, "5"] {
+            fs::write(folder.join("session.json"), format!(r#"{{"format":1,"tabs":[{tab}]}}"#)).unwrap();
+            assert!(store.read().1.is_some(), "{tab}");
+        }
+    }
+
+    #[test]
+    fn a_pipe_instead_of_a_file_is_reported() {
+        let folder = folder("pipe");
+        let session = Session { tabs: vec![tab(None, Some("precious"))], window: Some([1., 2., 3., 4.]), ..Default::default() };
+        for name in ["session.json", "text-0.txt"] {
+            let _ = fs::remove_dir_all(&folder);
+            let mut store = Store::take(&folder).unwrap().unwrap();
+            store.write(&session, &[(1, 1)], 0).unwrap();
+            fs::remove_file(folder.join(name)).unwrap();
+            assert!(std::process::Command::new("mkfifo").arg(folder.join(name)).status().unwrap().success());
+            let (send, answer) = std::sync::mpsc::channel();
+            let place = folder.clone();
+            std::thread::spawn(move || send.send((last_window(&place).is_some(), store.read().1, store.write(&Session::default(), &[], 1).is_err())));
+            let (window, problem, refused) = answer.recv_timeout(std::time::Duration::from_secs(20)).expect("it waits for the pipe");
+            assert_eq!((window, refused), (name != "session.json", true), "{name}");
+            assert!(problem.unwrap().contains("won't be written over"), "{name}");
+        }
+    }
+
+    #[test]
+    fn trying_again_doesnt_fill_the_disk() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = folder("again");
+        let session = |text: &str| Session { tabs: vec![tab(None, Some(text)), tab(None, Some("other"))], ..Default::default() };
+        let mut store = Store::take(&folder).unwrap().unwrap();
+        store.write(&session("first"), &[(1, 1), (2, 1)], 0).unwrap();
+        let allow = |mode: u32| fs::set_permissions(folder.join("session.json"), fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o400);
+        for _ in 0..5 { assert!(store.write(&session("second"), &[(1, 2), (2, 1)], 0).is_err()); }
+        assert_eq!(count(&folder), 3, "the same text needs only one file");
+        for version in 3..9 { assert!(store.write(&session("typing"), &[(1, version), (2, 1)], 0).is_err()); }
+        assert_eq!(count(&folder), 3, "and older text none");
+        assert_eq!(store.read(), (session("first"), None), "what was saved before is still there");
+        allow(0o600);
+        store.write(&session("typing"), &[(1, 8), (2, 1)], 0).unwrap();
+        assert_eq!((store.read().0, count(&folder)), (session("typing"), 2));
     }
 
     #[test]
