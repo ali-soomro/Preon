@@ -368,7 +368,7 @@ mod tests {
         };
         let access = |path: &Path| run("/bin/ls", &["-led"], path).lines().skip(1).map(|line| line.trim().to_string()).collect::<Vec<_>>();
         // New files in this folder can be read by everyone, and this one only by you.
-        run("/bin/chmod", &["+a", "everyone allow read,file_inherit"], &folder);
+        run("/bin/chmod", &["+a", "everyone allow read,file_inherit,directory_inherit"], &folder);
         let path = folder.join("a.txt");
         fs::write(&path, "old").unwrap();
         assert_eq!(access(&path), ["0: group:everyone inherited allow read"]);
