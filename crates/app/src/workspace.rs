@@ -388,6 +388,14 @@ enum Fit {
     InOrder,
 }
 
+/// Words of C++ itself that can be typed in full before the end of a line.
+const CPP_WORDS: &[&str] = &[
+    "auto", "bool", "break", "case", "catch", "char", "class", "const", "constexpr", "continue", "default", "delete", "do", "double", "else",
+    "enum", "false", "final", "float", "for", "if", "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "nullptr", "operator",
+    "override", "private", "protected", "public", "return", "short", "signed", "sizeof", "static", "struct", "switch", "template", "this",
+    "throw", "true", "try", "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "while",
+];
+
 impl Fit {
     fn of(name: &str, typed: &str) -> Option<Fit> {
         if name.starts_with(typed) {
@@ -2158,7 +2166,9 @@ impl Workspace {
         let typed = self.tab().document.slice(self.typed_word());
         // Of a list that opened by itself, only something that goes on from what you've typed,
         // and only if that isn't a name already.
-        let goes_on = !typed.is_empty() && !popup.older && popup.fits[0] > Fit::SameLetters && popup.fits[popup.selected] < Fit::InOrder;
+        // clangd leaves out words of C++ itself, such as `false`.
+        let is_word = CPP_WORDS.contains(&typed.as_str()) && self.tab().path.as_deref().and_then(languages::for_path).is_some_and(|language| language.name == "C++");
+        let goes_on = !typed.is_empty() && !is_word && !popup.older && popup.fits[0] > Fit::SameLetters && popup.fits[popup.selected] < Fit::InOrder;
         (popup.moved || popup.asked || goes_on) && !popup.changes_nothing(&typed)
     }
 
@@ -2742,6 +2752,9 @@ impl Workspace {
         let document = &mut self.tabs[self.active].document;
         let (start, after) = replaces.unwrap_or((typed.start, 0));
         let start = start.min(typed.end);
+        // In the middle of a word, its end isn't needed twice, as in `app|end` for `append`.
+        let rest = typed.end..name_at(document, typed.end).end;
+        let after = if after < rest.len() && item.text.ends_with(&document.slice(rest.clone())) { rest.len() } else { after };
         // Servers write "\n", and leave the indentation of the lines after the first one to us.
         let adapted = |text: &str, at: usize, indentation: &str| {
             let ending = document.line_ending(document.line_of(at));
@@ -4019,6 +4032,24 @@ mod tests {
                 w.answered(Ask::Completion, json!(items), window, cx);
                 w.run(&Run(Command::Newline), window, cx);
                 assert_eq!(w.text(), expected, "{typed} from {offered:?}");
+            }
+            // Nor a word of C++, which clangd doesn't list.
+            w.tab_mut().path = Some("a.cpp".into());
+            for (typed, offered, expected) in [("false", "false_value", "false\n"), ("else", "else_part", "else\n"), ("fals", "false_value", "false_value")] {
+                w.tab_mut().document = Document::new("");
+                w.typed(typed);
+                w.answered(Ask::Completion, json!([{ "label": offered }]), window, cx);
+                w.run(&Run(Command::Newline), window, cx);
+                assert_eq!(w.text(), expected);
+            }
+            w.tab_mut().path = Some("a.py".into());
+            // In the middle of a word, its end isn't there twice. But what comes after can be another.
+            for (rest, typed, offered, expected) in [("end(1)", "app", "append", "append(1)"), ("items", "le", "len", "lenitems"), ("", "app", "append", "append")] {
+                w.tab_mut().document = Document::new(rest);
+                w.typed(typed);
+                w.answered(Ask::Completion, json!([{ "label": offered }]), window, cx);
+                w.accept_completion();
+                assert_eq!(w.text(), expected);
             }
             // Also if you've deleted some of it since, and the server hasn't answered to that yet.
             for (offered, expected) in [(None, "count\n"), (Some(["count", "count_total"]), "count\n"), (Some(["count_total", "count_up"]), "count_total")] {
