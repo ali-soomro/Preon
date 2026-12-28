@@ -24,6 +24,8 @@ pub(crate) struct Goto {
     entered: Option<u64>,
     rows: Vec<Row>,
     selected: usize,
+    /// The row that you moved to. Without one, the first is selected.
+    picked: Option<Row>,
     /// Where you were, to go back to if you change your mind.
     before: Before,
     /// The other place that you're being shown.
@@ -177,7 +179,7 @@ impl Workspace {
             found.map_or(String::new(), |shortcut| keymap::pretty(&shortcut.keys))
         };
         let commands = Command::ALL.iter().map(|(command, _)| (*command, command.title(), keys(*command))).collect();
-        self.goto = Some(Goto { input, folders: None, commands, root: root.clone(), files: self.recent.clone(), symbols: None, collecting: None, entered: None, rows: vec![], selected: 0, before, previewing: None });
+        self.goto = Some(Goto { input, folders: None, commands, root: root.clone(), files: self.recent.clone(), symbols: None, collecting: None, entered: None, rows: vec![], selected: 0, picked: None, before, previewing: None });
         self.update_goto();
         let Some(root) = root else { return };
         let listing = cx.background_spawn(async move { (list(&root), root) });
@@ -250,6 +252,9 @@ impl Workspace {
     }
 
     pub(crate) fn update_goto(&mut self) {
+        if let Some(goto) = &mut self.goto {
+            goto.picked = None;
+        }
         self.find_rows();
         self.preview_goto();
     }
@@ -257,11 +262,14 @@ impl Workspace {
     /// The same when something arrives in the background. You can have scrolled away from what
     /// you're being shown, so that only changes if it has to.
     pub(crate) fn refresh_goto(&mut self) {
-        // The first row is only the best one so far. Any other is one that you picked.
-        let picked = self.goto.as_ref().filter(|goto| goto.selected > 0).and_then(|goto| goto.rows.get(goto.selected)).cloned();
         self.find_rows();
-        if let (Some(picked), Some(goto)) = (picked, &mut self.goto) {
-            goto.selected = goto.rows.iter().position(|row| row.target == picked.target).unwrap_or(0);
+        if let Some(goto) = &mut self.goto
+            && let Some(picked) = &goto.picked
+        {
+            // A function can be somewhere else in the file by now.
+            let moved = |row: &Row| row.title == picked.title && matches!((&row.target, &picked.target), (Target::Offset(_), Target::Offset(_)));
+            let same = goto.rows.iter().position(|row| row.target == picked.target && row.title == picked.title);
+            goto.selected = same.or_else(|| goto.rows.iter().position(moved)).unwrap_or(0);
         }
         let other = |goto: &Goto| goto.before.0 != self.tab().id || goto.target() != goto.previewing;
         if self.goto.as_ref().is_some_and(other) {
@@ -379,6 +387,7 @@ impl Workspace {
         match command {
             Command::Up | Command::Down if count > 0 => {
                 goto.selected = (goto.selected + if command == Command::Up { count - 1 } else { 1 }) % count;
+                goto.picked = goto.rows.get(goto.selected).cloned();
                 self.preview_goto();
             }
             Command::Newline if count == 0 && finding => goto.entered = Some(self.acts),
