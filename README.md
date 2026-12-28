@@ -20,8 +20,8 @@ A preon is a theoretical particle smaller than an atom. The name is a play on At
 You need [Rust](https://rustup.rs), Apple's command line tools and Python 3.
 
 ```sh
-git clone https://github.com/ali-soomro/preon.git
-cd preon
+git clone https://github.com/ali-soomro/Preon.git
+cd Preon
 ./mac/make-app.sh
 ```
 
