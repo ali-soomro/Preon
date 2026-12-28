@@ -238,6 +238,11 @@ fn real(path: &Path) -> std::io::Result<PathBuf> {
     })
 }
 
+/// Whether these are the tests of one of the problems.
+pub(crate) fn are_supplied_tests(path: &Path) -> bool {
+    PROBLEMS.iter().flat_map(|problem| &problem.versions).any(|version| is_same(path, &version.tests_path()))
+}
+
 /// Whether an open file is this one. Open files have their real path.
 fn is_same(open: &Path, path: &Path) -> bool {
     open.file_name() == path.file_name() && real(path).is_ok_and(|path| path == open)

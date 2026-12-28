@@ -6,7 +6,7 @@ use crate::{
     keymap::{self, Command, Run},
     languages::{self, Language},
     look::look,
-    problems::ProblemsScreen,
+    problems::{self, ProblemsScreen},
     search::{MAX_MATCHES, Matches, Search},
     session::{SavedTab, Session, Store},
     settings_screen::{SettingsScreen, SyncStatus, keep_notes, note_save, notice},
@@ -464,6 +464,8 @@ pub struct Workspace {
     arriving: Vec<(usize, SavedTab)>,
     /// Unsaved text can't be kept right now, for example because the disk is full.
     pub(crate) session_problem: bool,
+    /// Whether it's being checked if the open files are still there.
+    looking_for_files: bool,
     pub(crate) window_bounds: Option<[f32; 4]>,
     pub(crate) window_screen: Option<String>,
     /// Goes up when the settings are applied, so that nothing older is applied later.
@@ -602,6 +604,7 @@ impl Workspace {
             snapshots: 0,
             arriving: vec![],
             session_problem: false,
+            looking_for_files: false,
             window_bounds: None,
             window_screen: screen_of(window, cx),
             config_version: 0,
@@ -921,7 +924,11 @@ impl Workspace {
             loop {
                 cx.background_executor().timer(Duration::from_millis(700)).await;
                 // Asked for each time, so that a closed window lets go of the session at once.
-                let Ok((Some(store), (session, versions, number))) = this.update(cx, |this, _| (this.session.clone(), this.current_session())) else { break };
+                let now = this.update(cx, |this, cx| {
+                    this.look_for_gone_files(cx);
+                    (this.session.clone(), this.current_session())
+                });
+                let Ok((Some(store), (session, versions, number))) = now else { break };
                 // Comparing the text itself would be slow, and its version says the same.
                 let mut outline = session.clone();
                 let unsaved: Vec<bool> = outline.tabs.iter_mut().map(|tab| tab.unsaved.take().is_some()).collect();
@@ -1395,14 +1402,29 @@ impl Workspace {
         .detach();
     }
 
-    /// What's open is the only copy if another program has deleted the file, so it's unsaved then.
+    /// What's open is the only copy if another program has deleted the file, so it's unsaved then,
+    /// and the session keeps it.
     fn look_for_gone_files(&mut self, cx: &mut Context<Self>) {
         let clean = |tab: &&Tab| !tab.document.is_modified() && tab.saving.is_none() && tab.disk.is_some();
         let files: Vec<(u64, PathBuf)> = self.tabs.iter().filter(clean).filter_map(|tab| Some((tab.id, tab.path.clone()?))).collect();
-        let looking = cx.background_spawn(async move { files.into_iter().filter(|(_, path)| is_gone(path)).collect::<Vec<_>>() });
+        // One look at a time, because a drive can take long to answer.
+        if files.is_empty() || std::mem::replace(&mut self.looking_for_files, true) {
+            return;
+        }
+        let looking = cx.background_spawn(async move {
+            let mut gone = files;
+            gone.retain(|(_, path)| is_gone(path));
+            // Some programs save by deleting a file and making a new one.
+            if !gone.is_empty() {
+                std::thread::sleep(Duration::from_millis(100));
+                gone.retain(|(_, path)| is_gone(path));
+            }
+            gone
+        });
         cx.spawn(async move |this, cx| {
             let gone = looking.await;
             this.update(cx, |this, cx| {
+                this.looking_for_files = false;
                 for (id, path) in gone {
                     if let Some(tab) = this.tabs.iter_mut().find(|tab| tab.id == id && tab.path.as_ref() == Some(&path) && clean(&&**tab)) {
                         tab.document.mark_unsaved();
@@ -2861,14 +2883,10 @@ fn pipe(program: &Path, args: &[&str], path: &Path, text: String, limit: Duratio
     String::from_utf8(output.stdout).map_err(|error| error.to_string())
 }
 
-/// Whether there's no such file. Some programs save by deleting a file and making a new one, so it
-/// looks twice.
+/// Whether there's no such file any more. Not for a problem's tests, because deleting those is how
+/// you get the original ones back.
 fn is_gone(path: &Path) -> bool {
-    let missing = || std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
-    missing() && {
-        std::thread::sleep(Duration::from_millis(100));
-        missing()
-    }
+    std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) && !problems::are_supplied_tests(path)
 }
 
 /// Replaces only the part that differs, so the cursor and scrolling mostly stay put.
@@ -3091,10 +3109,9 @@ impl EntityInputHandler for Workspace {
             self.marked = ranges.first().cloned();
             let selections = ranges.into_iter().map(|range| Selection { anchor: range.start, head: range.end });
             let document = self.input_document();
+            // First, because moving the cursor ends the typing.
+            if composed { document.finish_composing() } else { document.correct_typing() }
             document.set_selections(selections.collect());
-            if composed {
-                document.finish_composing();
-            }
         }
         self.typed(text);
         self.marked = None;
@@ -3600,6 +3617,16 @@ mod tests {
         workspace.update(cx, |w, cx| w.look_for_gone_files(cx));
         cx.run_until_parked();
         assert!(workspace.read_with(cx, |w, _| w.tabs[1].document.is_modified()));
+        workspace.update_in(cx, |w, window, cx| w.save(1, window, cx));
+        cx.run_until_parked();
+        // Or if you never left it, and quit then.
+        workspace.update_in(cx, |w, window, cx| w.restore(&folder.join("session"), vec![], window, cx));
+        cx.run_until_parked();
+        std::fs::remove_file(&file).unwrap();
+        cx.executor().advance_clock(Duration::from_millis(800));
+        cx.run_until_parked();
+        let kept = workspace.update(cx, |w, _| w.current_session().0.tabs.iter().find(|tab| tab.path.as_ref() == Some(&file)).unwrap().unsaved.clone());
+        assert_eq!(kept.unwrap().to_string(), "mine");
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -3745,6 +3772,22 @@ mod tests {
             assert_eq!(w.text(), "´ ´ ´");
             w.replace_text_in_range(None, "é", window, cx);
             assert_eq!((w.text(), w.tab().document.selections().len()), ("é é é".into(), 3));
+            // One undo takes back a letter that you held to choose an accent.
+            let all = w.tab().document.selections().to_vec();
+            w.tab_mut().document = Document::new("");
+            w.typed("e");
+            w.replace_text_in_range(Some(0..1), "é", window, cx);
+            assert_eq!(w.text(), "é");
+            w.run(&Run(Command::Undo), window, cx);
+            assert_eq!(w.text(), "");
+            w.run(&Run(Command::Redo), window, cx);
+            assert_eq!(w.text(), "é");
+            // But not one that was there before.
+            w.replace_text_in_range(Some(0..1), "e", window, cx);
+            w.run(&Run(Command::Undo), window, cx);
+            assert_eq!(w.text(), "é");
+            w.tab_mut().document = Document::new("é é é");
+            w.tab_mut().document.set_selections(all);
             // Holding a key replaces what was just typed.
             w.typed("a");
             let (at, _) = { let (base, text) = w.input_context(); (to_utf16(&text, w.tab().document.selections()[0].head - base), text) };
@@ -4799,6 +4842,33 @@ mod tests {
         });
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| assert!(w.cursor().line == 99 && w.tab().scroll.1 < 3000., "Enter still goes there"));
+    }
+
+    #[gpui::test]
+    fn a_picked_function_stays_picked_when_the_file_changes(cx: &mut TestAppContext) {
+        let (_, files) = session_with("goto-function", 1);
+        let python = files[0].with_extension("py");
+        std::fs::write(&python, "def one():\n    pass\ndef two():\n    pass\n").unwrap();
+        let (workspace, cx) = cx.add_window_view(Workspace::new);
+        workspace.update_in(cx, |w, window, cx| {
+            let server = ("Python", languages::for_path(&python).unwrap().root(&python));
+            w.servers.insert(server, Server { generation: 9, client: None });
+            w.open(python.clone(), window, cx);
+        });
+        cx.run_until_parked();
+        workspace.update_in(cx, |w, window, cx| { w.run(&Run(Command::Goto), window, cx); w.typed("@"); cx.notify(); });
+        cx.run_until_parked();
+        workspace.update_in(cx, |w, window, cx| {
+            w.run(&Run(Command::Down), window, cx);
+            // As when formatting finishes.
+            w.tab_mut().document.edit(vec![Edit { range: 0..0, text: "import os\n\n".into() }]);
+            w.changed(w.active);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        workspace.update_in(cx, |w, window, cx| w.run(&Run(Command::Newline), window, cx));
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| assert_eq!((w.goto.is_none(), w.cursor().line), (true, 4)));
     }
 
     #[gpui::test]
