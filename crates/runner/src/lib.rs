@@ -1524,8 +1524,11 @@ impl Job {
         // Where your code led to an error inside a header, such as one of the standard library.
         static CAUSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?):(\d+):\d+: note: (?:in instantiation|while |.*requested here$|expanded from ).*$").unwrap());
         let place = |found: &regex::Captures| (tidy(PathBuf::from(&found[1])), found[2].parse().unwrap_or(1));
-        let folders: Vec<&Path> = self.other.iter().chain([&self.file]).filter_map(|file| file.parent()).collect();
-        let is_yours = |file: &Path| folders.iter().any(|folder| file.starts_with(folder));
+        // The compiler's headers, and the `assert` that the tests use, aren't yours.
+        let is_yours = |file: &Path| {
+            let path = file.to_string_lossy();
+            !path.contains("/usr/include/") && !path.contains("/lib/clang/") && !file.ends_with("assert.h")
+        };
         let mut errors: Vec<((PathBuf, usize), String, Option<bool>)> = vec![];
         for line in log.lines() {
             if let Some(found) = ERROR.captures(line) {
