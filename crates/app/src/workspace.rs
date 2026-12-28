@@ -453,7 +453,7 @@ pub struct Workspace {
     /// opening while you type. That goes for every answer until you're done with the word.
     list_wanted: Option<(u64, usize)>,
     /// How far the tabs are scrolled, and which tab, place and width of the window that was for.
-    pub(crate) tab_strip: (gpui::ScrollHandle, std::cell::Cell<(u64, usize, f32)>),
+    pub(crate) tab_strip: (gpui::ScrollHandle, std::cell::Cell<(u64, usize, usize, f32)>),
     /// Which way you're scrolling on a trackpad.
     pub(crate) gesture: gpui::OngoingScroll,
     /// How many columns the longest line has at most, for a tab and a version of its text.
@@ -2715,7 +2715,17 @@ impl Workspace {
                 let current = |tab: &Tab| tab.document.version() == version && tab.path.as_ref() == Some(&this_one.2);
                 match (result, this.index_of(id)) {
                     (Ok(edits), Some(index)) if current(&this.tabs[index]) && !edits.is_empty() => {
-                        this.tabs[index].document.edit(edits);
+                        let document = &mut this.tabs[index].document;
+                        // A line end that's added to the last line goes behind the cursor.
+                        let end = document.len();
+                        let added = edits.last().filter(|edit| edit.range == (end..end) && edit.text.starts_with(['\r', '\n'])).map_or(0, |edit| edit.text.len());
+                        let at_end = added > 0 && document.selections().last().is_some_and(|last| *last == Selection::cursor(end));
+                        document.edit(edits);
+                        if at_end {
+                            let mut selections = document.selections().to_vec();
+                            *selections.last_mut().unwrap() = Selection::cursor(document.len() - added);
+                            document.set_selections(selections);
+                        }
                         this.end_completion();
                         this.changed(index);
                     }
@@ -3218,20 +3228,25 @@ fn indent(document: &mut Document) {
     let tabs = uses_tabs(document);
     let several = document.selections().iter().any(|s| document.line_of(s.range().start) != document.line_of(s.range().end));
     // Three clicks select a line without its end. Tab would replace all of it.
-    let whole = document.selections().iter().all(|s| {
+    let is_whole = |s: &Selection| {
         let line = document.line_of(s.range().start);
         !s.is_empty() && s.range() == (document.line_start(line)..document.line_end(line))
-    });
-    if whole {
+    };
+    if !several && document.selections().iter().any(is_whole) {
         let unit = if tabs { "\t".to_string() } else { " ".repeat(look().tab.len()) };
-        let starts = document.selections().iter().map(|s| s.range().start);
-        let edits = starts.map(|start| Edit { range: start..start, text: unit.clone() }).collect();
+        let whole: Vec<bool> = document.selections().iter().map(is_whole).collect();
+        let edits: Vec<Edit> = document.selections().iter().zip(&whole).map(|(s, whole)| {
+            let range = s.range();
+            Edit { range: range.start..if *whole { range.start } else { range.end }, text: unit.clone() }
+        }).collect();
         // All of the line stays selected, so another Tab goes on.
-        let after = document.selections().iter().enumerate().map(|(i, s)| {
-            let (start, end) = (s.range().start + i * unit.len(), s.range().end + (i + 1) * unit.len());
-            if s.head < s.anchor { Selection { anchor: end, head: start } } else { Selection { anchor: start, head: end } }
-        });
-        let after = after.collect();
+        let mut shift = 0isize;
+        let after = document.selections().iter().zip(&edits).zip(whole).map(|((s, edit), whole)| {
+            let start = edit.range.start.strict_add_signed(shift);
+            shift += unit.len() as isize - edit.range.len() as isize;
+            let end = if whole { s.range().end.strict_add_signed(shift) } else { start + unit.len() };
+            if !whole { Selection::cursor(end) } else if s.head < s.anchor { Selection { anchor: end, head: start } } else { Selection { anchor: start, head: end } }
+        }).collect();
         document.edit_to(edits, after);
     } else if several {
         let text = if tabs { "\t".to_string() } else { " ".repeat(look().tab.len()) };
@@ -4575,6 +4590,11 @@ mod tests {
             w.mouse_down(17, 2, false, false, cx);
             w.run(&Run(Command::Indent), window, cx);
             assert_eq!(w.text(), "        one = 1\n     three\n");
+            // Also with another cursor.
+            w.mouse_down(10, 3, false, false, cx);
+            w.mouse_down(21, 1, true, false, cx);
+            w.run(&Run(Command::Indent), window, cx);
+            assert_eq!(w.text(), "            one = 1\n         three\n");
         });
     }
 

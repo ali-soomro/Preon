@@ -188,6 +188,8 @@ fn a_python_test_that_never_ends_shows_what_it_printed() {
     let endless = get(&results, "test_a");
     assert!(endless.message.starts_with("Took longer than") && endless.output == "low 3", "{endless:?}");
     assert_eq!(get(&results, "test_quick").output.trim_end(), "quick");
+    let file = write("endless_late.py", "import time\n\ndef test_a():\n    print('before')\n    time.sleep(2.6)\n    print('after')\n    while True: pass\n");
+    assert_eq!(run(&file).0[0].output.trim_end(), "before\nafter");
     let file = write("endless_class.py", "import unittest\n\nclass TestIt(unittest.TestCase):\n    def test_a(self):\n        i = 0\n        while True:\n            i += 1\n            if i < 4: print(i)\n");
     assert_eq!(run(&file).0[0].output.trim_end(), "1\n2\n3");
     // One that takes long, but ends, shows it once.
@@ -208,6 +210,9 @@ fn an_error_in_a_header_leads_to_your_line() {
     // Both of the last line, and one for each line that uses the set.
     assert!(places.iter().filter(|line| **line == 9).count() == 2 && places.contains(&7), "{results:?}");
     assert!(places.len() <= 4, "{results:?}");
+    let file = write("header_note.cpp", "#include <tuple>\n#include <cassert>\nvoid test_a() {\n    auto t = std::make_tuple(1, 2);\n    (void)std::get<2>(t);\n}\n");
+    let (results, _) = run(&file);
+    assert!(results.iter().all(|result| result.place.as_ref().is_some_and(|place| *place == (file.clone(), 5))), "{results:?}");
 }
 
 #[test]

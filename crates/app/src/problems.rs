@@ -445,7 +445,9 @@ impl Version {
     fn given_part(&self, in_tests: bool, text: &str) -> usize {
         let plain = text.replace("\r\n", "\n");
         let end = if in_tests {
-            if self.has_latest(text) { self.tests.trim_end().len() } else { known_part(&plain, &self.earlier_tests).unwrap_or(0) }
+            // Something of yours can be above them.
+            let (latest, start) = (self.tests.trim_end(), plain.find(self.tests.trim_end()));
+            start.map(|start| start + latest.len()).or_else(|| known_part(&plain, &self.earlier_tests)).unwrap_or(0)
         } else {
             let top = &plain[..description(&plain)];
             if top == &self.start[..description(self.start)] || self.earlier.contains(&fingerprint(top)) { top.len() } else { 0 }

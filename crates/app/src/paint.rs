@@ -349,7 +349,7 @@ impl Workspace {
             if bounds.size.height < this.bounds.size.height {
                 let tab = this.tab_mut();
                 let top = tab.document.line_of(tab.document.newest()) as f64 * row - tab.scroll.1;
-                tab.reveal |= top >= 0. && top + row <= before;
+                tab.reveal |= top + row > 0. && top < before;
             }
             this.bounds = bounds;
             this.clamp_scroll();
@@ -646,7 +646,9 @@ impl Workspace {
         let problems = self.problems_screen.is_some().then(|| page("Problems", Page::Problems, cx));
         let tabs = if self.nothing_open() { &[] } else { &self.tabs[..] };
         let (strip, shown) = &self.tab_strip;
-        let now = (self.tab().id, self.active, f32::from(window.viewport_size().width));
+        // Its own width and the room for it can change too.
+        let pages = [self.shortcuts.is_some(), self.settings.is_some(), self.problems_screen.is_some()].iter().filter(|open| **open).count();
+        let now = (self.tab().id, self.active, self.tab().name().len() * 8 + self.tab().is_unsaved() as usize * 4 + pages, f32::from(window.viewport_size().width));
         if shown.replace(now) != now {
             strip.scroll_to_item(self.active);
         }

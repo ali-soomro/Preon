@@ -47,7 +47,13 @@ fn line_now(line: usize, then: &editor_core::Rope, now: &editor_core::Rope) -> u
         return line;
     }
     let below = (1..=old.min(new) - above.min(old.min(new))).take_while(|back| then.line(old - back) == now.line(new - back)).count();
-    if line + below >= old { line + new - old } else { line.min((new - below).saturating_sub(1)) }
+    if line + below >= old {
+        return line + new - old;
+    }
+    // Between two changes: the nearest line with the same text.
+    let last = (new - below).saturating_sub(1);
+    let same = (above..=last).filter(|other| *other < new && now.line(*other) == then.line(line) && then.line(line).len_chars() > 1);
+    same.min_by_key(|other| other.abs_diff(line)).unwrap_or(line.min(last))
 }
 
 impl Tests {
@@ -391,6 +397,7 @@ mod tests {
             ("a\nd\n", [0, 0, 0, 1]),
             ("a\nb\nC\nd\n", [0, 1, 2, 3]),
             ("", [0, 0, 0, 0]),
+            ("new\na\nb\nc\nd\nnew\n", [1, 2, 3, 4]),
         ] {
             let now = editor_core::Rope::from_str(now);
             assert_eq!([0, 1, 2, 3].map(|line| line_now(line, &then, &now)), lines, "{now}");

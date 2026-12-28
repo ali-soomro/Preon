@@ -334,6 +334,18 @@ fn practice(file: &str, own: &str) -> [PathBuf; 2] {
 }
 
 #[gpui::test]
+fn formatting_the_line_you_just_typed(cx: &mut TestAppContext) {
+    let path = folder("last-line").join("a.py");
+    fs::write(&path, "").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    cx.simulate_input("x=1");
+    cx.simulate_keystrokes("alt-shift-f");
+    wait("formatting", &w, cx, |w| w.text() == "x = 1\n");
+    cx.simulate_input("0");
+    assert_eq!(text(&w, cx), "x = 10\n");
+}
+
+#[gpui::test]
 fn formatting_leaves_what_came_with_a_problem(cx: &mut TestAppContext) {
     for (file, own, formatted) in [
         ("roman_to_integer.py", "\n\ndef test_mine( ):\n  assert roman_to_int('I')==1\n", "\n\ndef test_mine():\n    assert roman_to_int(\"I\") == 1\n"),
@@ -345,6 +357,13 @@ fn formatting_leaves_what_came_with_a_problem(cx: &mut TestAppContext) {
         cx.simulate_keystrokes("alt-shift-f");
         wait("formatting", &w, cx, |w| w.text().ends_with(formatted));
         assert_eq!(text(&w, cx), given.clone() + formatted);
+        // Also with something of yours above them.
+        let above = if file.ends_with("py") { "import math\n" } else { "#include <cmath>\n" };
+        cx.simulate_keystrokes("cmd-z cmd-up");
+        cx.simulate_input(above);
+        cx.simulate_keystrokes("alt-shift-f");
+        wait("formatting again", &w, cx, |w| w.text().ends_with(formatted));
+        assert_eq!(text(&w, cx), above.to_string() + &given + formatted);
         // Without one of your own, nothing changes.
         let tests = practice(&file.replace("roman_to_integer", "integer_to_roman"), "")[1].clone();
         w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));

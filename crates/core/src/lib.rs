@@ -565,8 +565,7 @@ impl Document {
         lines.dedup();
         let end = |line| if line + 1 < self.line_count() { self.line_start(line + 1) } else { self.len() };
         let edits = lines.into_iter().map(|line| Edit { range: self.line_start(line)..end(line), text: String::new() });
-        self.edit_as(edits.collect(), Kind::Deleting, None);
-        self.group_open = false;
+        self.edit(edits.collect());
     }
 
     /// Swaps the lines with cursors or selections with the line above or below them.

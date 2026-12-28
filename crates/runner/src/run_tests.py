@@ -61,9 +61,10 @@ def send_printed(after):
     while True:
         now = running
         left = after if now is None else now[1] + after - time.perf_counter()
-        if now is not None and now is not sent and left <= 0:
+        # Again whenever there's more, until the end.
+        if now is not None and left <= 0 and (now[0], now[0].tell()) != sent:
+            sent = now[0], now[0].tell()
             send(event="printed", output=now[0].getvalue())
-            sent = now
         time.sleep(min(max(left, 0.05), after / 4))
 
 

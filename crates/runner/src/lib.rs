@@ -1522,7 +1522,7 @@ impl Job {
     fn compile_errors(&self, log: &str) {
         static ERROR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?):(\d+):\d+: (?:fatal )?error: (.+)$").unwrap());
         // Where your code led to an error inside a header, such as one of the standard library.
-        static CAUSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?):(\d+):\d+: note: .*(?:requested here|expanded from .*)$").unwrap());
+        static CAUSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?):(\d+):\d+: note: (?:in instantiation|while |.*requested here$|expanded from ).*$").unwrap());
         let place = |found: &regex::Captures| (tidy(PathBuf::from(&found[1])), found[2].parse().unwrap_or(1));
         let folders: Vec<&Path> = self.other.iter().chain([&self.file]).filter_map(|file| file.parent()).collect();
         let is_yours = |file: &Path| folders.iter().any(|folder| file.starts_with(folder));
