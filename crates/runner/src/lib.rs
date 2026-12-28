@@ -345,8 +345,10 @@ fn joins_next(joined: bool, c: char) -> bool {
 /// What an open brace belongs to.
 #[derive(Clone, PartialEq)]
 enum Brace {
-    /// A namespace, with its name if it has one.
+    /// A namespace, with its name. Without one, it's what's in `extern "C"`.
     Space(String),
+    /// A namespace without a name.
+    Unnamed,
     Class,
     Other,
 }
@@ -575,12 +577,13 @@ fn c_tests(text: &str) -> CTests {
             '{' => {
                 let start = C_ATTRIBUTE.replace_all(&head, " ");
                 let start = start.trim();
-                let reachable = open.iter().all(|brace| matches!(brace, Brace::Space(_)));
+                let reachable = open.iter().all(|brace| matches!(brace, Brace::Space(_) | Brace::Unnamed));
                 tests.depends |= reachable && C_SYSTEM_NAME.is_match(start);
                 let mut what = if C_CLASS.is_match(start) { Brace::Class } else { Brace::Other };
                 if let Some(space) = C_NAMESPACE.captures(start) {
                     tests.depends |= space[1].split(|c: char| !c.is_alphanumeric() && c != '_').any(|name| tests.macros.iter().any(|other| other == name));
-                    what = Brace::Space(C_INLINE.replace_all(&space[1], "").split_whitespace().collect());
+                    let name: String = C_INLINE.replace_all(&space[1], "").split_whitespace().collect();
+                    what = if name.is_empty() { Brace::Unnamed } else { Brace::Space(name) };
                 } else if start == "extern \"" {
                     what = Brace::Space(String::new());
                 } else if let Some(found) = C_TESTS.captures(start).filter(|_| reachable) {
@@ -620,13 +623,17 @@ fn c_tests(text: &str) -> CTests {
             }
             ';' => {
                 // Only announced here.
-                if C_ANNOUNCED.is_match(&head) {
+                if head.contains("test") && C_ANNOUNCED.is_match(&C_ATTRIBUTE.replace_all(&head, " ")) {
                     tests.spelled.pop();
                 }
                 head.clear();
             }
             c => {
-                if c == '(' && let Some(found) = C_SPELLED.captures(&head) {
+                let is_test = || head.trim_end().rsplit(|c: char| !c.is_alphanumeric() && c != '_').next().is_some_and(|word| word.starts_with("test"));
+                if c == '('
+                    && is_test()
+                    && let Some(found) = C_SPELLED.captures(&C_ATTRIBUTE.replace_all(&head, " "))
+                {
                     let at = text.len() - chars.clone().map(char::len_utf8).sum::<usize>();
                     tests.spelled.push((found[1].to_string(), text[..at].matches('\n').count() + 1 - inside));
                 }
@@ -779,7 +786,7 @@ fn flags_for_looking(flags: Vec<OsString>) -> Vec<OsString> {
         "-I", "-D", "-U", "-F", "-x", "-include", "-imacros", "-isystem", "-iquote", "-idirafter", "-iframework", "-isysroot", "-iprefix",
         "-iwithprefix", "-iwithprefixbefore", "-include-pch", "-target", "-arch", "-working-directory", "--sysroot",
     ];
-    const SINGLE: &[&str] = &["-std", "--std", "-stdlib", "--target", "-nostd", "-ansi", "-pthread", "-f", "-m", "-O", "-W", "-@", "@"];
+    const SINGLE: &[&str] = &["-std", "--std", "-stdlib", "--target", "-nostd", "-ansi", "-pthread", "-f", "-m", "-O", "-W"];
     const NEVER: &[&str] = &["-ftime", "-fcrash", "-fdiagnostics", "-Wa,", "-Wl,"];
     let (mut kept, mut flags) = (vec![], flags.into_iter());
     while let Some(flag) = flags.next() {
@@ -788,7 +795,13 @@ fn flags_for_looking(flags: Vec<OsString>) -> Vec<OsString> {
             kept.push(flag);
             kept.extend(flags.next());
         } else if let Some(passed) = name.strip_prefix("-Wp,") {
-            if passed.split(',').all(|flag| ["-D", "-U", "-I"].iter().any(|start| flag.starts_with(start))) {
+            // What each of them needs can be in the next part too.
+            let mut parts = passed.split(',');
+            let mut fine = true;
+            while let Some(part) = parts.next() {
+                fine &= ["-D", "-U", "-I"].iter().any(|start| part.starts_with(start)) && (part.len() > 2 || parts.next().is_some());
+            }
+            if fine {
                 kept.push(flag);
             }
         } else if PAIRS.iter().chain(SINGLE).any(|start| name.starts_with(start)) && !NEVER.iter().any(|start| name.starts_with(start)) {
@@ -1405,6 +1418,10 @@ impl Job {
             let folder = file.parent().unwrap_or(Path::new("/"));
             tests.depends || tests.includes.iter().any(|name| !known.contains(&tidy(folder.join(name))))
         };
+        // Another file with options can have any of them, so then it's left at what's written.
+        if self.project_flags().iter().any(|flag| flag.starts_with('@')) {
+            return false;
+        }
         let plain = |flag: &String| flag.starts_with("-std=") || flag.starts_with("-W") && !flag.contains(',');
         // The first two only say which folder they're for.
         !self.project_flags().iter().skip(2).all(plain) || known.iter().any(hides)

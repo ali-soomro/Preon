@@ -506,6 +506,8 @@ fn cpp_tests_are_what_the_compiler_sees() {
         ("line", "#line 100\n#if __cplusplus\nvoid test_a() {}\n#endif\n", vec![("test_a", Passed)]),
         ("line_of", "void test_a() {}\n#if __cplusplus\n#line 20 \"other.cpp\"\nvoid test_b() { __builtin_abort(); }\n#endif\n", vec![("test_a", Passed), ("test_b", Failed)]),
         ("line_short", "#if __cplusplus\n# 20 \"other.cpp\"\nvoid test_b() { __builtin_abort(); }\n#endif\n", vec![("test_b", Failed)]),
+        ("attribute", "#define all(x) x\nvoid __attribute__((noinline)) test_a() { __builtin_abort(); }\nint main() { return 0; }\n", vec![("test_a", Failed)]),
+        ("unnamed", "#define CASE(n) void test_##n()\nnamespace { int main() { return 0; } }\nCASE(a) {}\nvoid test_b() {}\n", vec![("test_a", Passed), ("test_b", Passed)]),
         ("other", "#define CASE(n) void test_##n()\n#ifdef DEBUG\nnamespace debug { void test_a() {} }\n#else\nnamespace release { CASE(a) {} }\n#endif\n", vec![("release::test_a", Passed), ("debug::test_a", Skipped)]),
         ("space", "#define CHECKS suite\n#define HERE 1\nnamespace CHECKS { void test_a() {} }\n#undef CHECKS\n", vec![("suite::test_a", Passed)]),
         ("between", "#ifdef DEBUG\n#endif\nvoid test_a() /* a comment\ncontinued */ { __builtin_abort(); }\nint main() { return 0; }\n", vec![("test_a", Failed)]),
@@ -551,9 +553,14 @@ fn cpp_tests_are_what_the_compiler_sees() {
     for name in ["probe.d", "probe.dia"] {
         assert_eq!(fs::read_to_string(folder.join(name)).unwrap(), "mine");
     }
+    // Nor if the options are in a file of their own.
+    fs::write(folder.join("compile_flags.txt"), "@flags.rsp\n").unwrap();
+    fs::write(folder.join("flags.rsp"), "-MMD -MF probe.d\n").unwrap();
+    assert_eq!(status(&run(&answer).0), expect(&[("probe.cpp", Passed)]));
+    assert_eq!(fs::read_to_string(folder.join("probe.d")).unwrap(), "mine");
     // Options that change how the compiler's answer looks don't matter either.
     let file = write("plain.cpp", "#ifdef HERE\nvoid test_a() { __builtin_abort(); }\n#endif\n");
-    fs::write(file.with_file_name("compile_flags.txt"), "-P\n-D\nHERE\n").unwrap();
+    fs::write(file.with_file_name("compile_flags.txt"), "-P\n-Wp,-D,HERE\n").unwrap();
     assert_eq!(status(&run(&file).0), expect(&[("test_a", Failed)]));
     // The answer can be included through a link.
     let answer = write("linked.cpp", "void test_own() {}\n");

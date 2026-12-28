@@ -12,9 +12,9 @@
 
 
 def insert_position(numbers, target):
-    low, high = 0, len(numbers) - 1
-    while low < high:
-        middle = (low + high) // 2
-        if numbers[middle] < target: low = middle + 1
-        else: high = middle
-    return low
+    offset = 0
+    while numbers:
+        middle = len(numbers) // 2
+        if numbers[middle] < target: offset += middle + 1; numbers[:middle + 1] = []
+        else: numbers[middle:] = []
+    return offset

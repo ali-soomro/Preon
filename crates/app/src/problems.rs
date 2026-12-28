@@ -363,7 +363,9 @@ impl Version {
             });
             if known(tests.trim_end()) && !used {
                 // After the end of your last line, where your cursor may be.
-                edits.push(Edit { range: answer.trim_end().len() + 1..text.len(), text: String::new() });
+                let end = answer.trim_end().len();
+                let start = answer[end..].find('\n').map_or(answer.len(), |line_end| end + line_end + 1);
+                edits.push(Edit { range: start..text.len(), text: String::new() });
             }
         }
         for edit in &mut edits {
@@ -957,6 +959,9 @@ mod tests {
         // A cursor at the end of the answer's last line isn't in what's taken out.
         let (text, edits) = (old("return a + b"), valued.renewal(&old("return a + b")));
         assert!(edits.len() == 1 && text[..edits[0].range.start].ends_with("return a + b\n") && edits[0].text.is_empty());
+        for end in ["  # mine\u{a0}", "  ", "\u{a0}", "\t "] {
+            assert_eq!(valued.renewed(&old(&format!("return a + b{end}"))), format!("def add(a, b):\n    return a + b{end}\n"));
+        }
         assert_eq!(valued.renewed(&old("return a + b * len(GOOD)")), old("return a + b * len(GOOD)"));
         assert_eq!(valued.renewed(&old("return 'é'").replace('\n', "\r\n")), "def add(a, b):\r\n    return 'é'\r\n");
         let version = Version { earlier: vec![fingerprint("# Sum\n#\n# Add them.")], earlier_tests: vec![fingerprint(earlier_tests)], ..valued };
