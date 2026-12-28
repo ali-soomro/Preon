@@ -36,7 +36,7 @@ vector<int> after(TreeNode* root) {
     flatten(root);
     vector<int> found;
     for (TreeNode* node = root; node; node = node->right) {
-        assert(count(nodes.begin(), nodes.end(), node) && "part of the chain is a new node, not one of the tree's");
+        assert(std::count(nodes.begin(), nodes.end(), node) && "part of the chain is a new node, not one of the tree's");
         assert(node->left == nullptr && "a node still has something on its left");
         found.push_back(node->val);
         assert(found.size() <= 100 && "the chain goes round in a loop");

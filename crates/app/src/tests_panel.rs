@@ -342,7 +342,9 @@ impl Workspace {
     fn save_and_run(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.tests.after_saving = Some(file);
         for index in 0..self.tabs.len() {
-            if self.tabs[index].path.is_some() && self.tabs[index].document.is_modified() {
+            // One whose file was deleted only matters here if it's the one you're running.
+            let tab = &self.tabs[index];
+            if tab.path.is_some() && (tab.document.is_modified() || tab.gone && index == self.active) {
                 self.save(index, window, cx);
             }
         }

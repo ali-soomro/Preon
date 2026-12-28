@@ -65,21 +65,16 @@ def test_zero_and_minus_one():
 
 
 def test_text_is_enough():
-    # Another program makes the text, so nothing else that you keep is there.
-    import os, tempfile
-    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="surrogatepass", newline="") as file:
-        child = os.fork()
-        if child == 0:
-            try:
-                file.write(serialize(tree(123_456, -234_567, None, 345_678)))
-                file.flush()
-            finally:
-                os._exit(0)
-        os.waitpid(child, 0)
-        file.seek(0)
-        text = file.read()
-    # No other test has these numbers, so nothing about them can be known here.
-    assert level_order(deserialize(text)) == [123_456, -234_567, None, 345_678]
+    # One program makes the text and another one reads it, so nothing else that you keep is there.
+    import ast, subprocess, sys
+    def alone(code):
+        code = f"import sys; sys.path[:0] = {sys.path!r}; import serialize_and_deserialize_binary_tree as yours; {code}"
+        ran = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        assert ran.returncode == 0, ran.stderr
+        return ast.literal_eval(ran.stdout.splitlines()[-1])
+    text = alone("Node = yours.TreeNode; print(ascii(yours.serialize(Node(123_456, Node(-234_567, Node(345_678))))))")
+    found = alone(f"root = yours.deserialize({text!a}); left = root.left; print([root.val, left.val, left.left.val, root.right, left.right])")
+    assert found == [123_456, -234_567, 345_678, None, None]
 
 
 def test_biggest_and_smallest_numbers():
