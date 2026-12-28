@@ -24,9 +24,9 @@ use gpui::{
     PathPromptOptions, Pixels, Point, PromptLevel, UTF16Selection, Window, prelude::*,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Arc, LazyLock, Mutex},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
     ops::Range,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -126,6 +126,8 @@ pub struct Tab {
     order: Option<usize>,
     /// Where a save is being written right now.
     pub(crate) saving: Option<PathBuf>,
+    /// When the last save began.
+    save_began: Option<Instant>,
     close_when_saved: bool,
     /// You made this empty file or typed in it, so it's more than a stand-in for no files.
     wanted: bool,
@@ -351,6 +353,8 @@ pub(crate) enum Then {
     Show,
     /// To a place in the file, and then perhaps a little further.
     GoTo(Position, Option<Motion>),
+    /// Like that, but not at all if you've done something since.
+    Definition(Position),
     /// Changes that replace this name everywhere they're made.
     /// Changes that replace this name, asked for at this time.
     Apply(Vec<TextEdit>, String, SystemTime),
@@ -611,7 +615,8 @@ impl Workspace {
             });
             // The rest comes from files, which can be on a slow drive.
             let Ok((files, show)) = started else { return };
-            for (index, tab) in files {
+            let mut files = VecDeque::from(files);
+            while let Some((index, tab)) = files.pop_front() {
                 let path = tab.path.clone();
                 let read = cx.background_spawn(async move {
                     match path {
@@ -621,11 +626,16 @@ impl Workspace {
                 });
                 let read = read.await;
                 let updated = this.update(cx, |this, cx| {
+                    let open = tab.path.is_some() && this.tabs.iter().any(|other| other.path == tab.path);
+                    // Another tab is being saved over it. If that fails, it still has to come back.
+                    if !open && tab.path.as_ref().is_some_and(|path| this.has(path)) {
+                        return Some((index, tab));
+                    }
                     this.arriving.retain(|(other, _)| *other != index);
                     cx.notify();
                     // Opened by you in the meantime.
-                    if tab.path.as_ref().is_some_and(|path| this.has(path)) {
-                        return;
+                    if open {
+                        return None;
                     }
                     match read {
                         Ok((document, disk)) => {
@@ -641,9 +651,15 @@ impl Workspace {
                         // It had no unsaved changes, so nothing is lost.
                         Err(error) => this.message = format!("Couldn't reopen {}: {error}", tab.path.unwrap_or_default().display()),
                     }
+                    None
                 });
-                if updated.is_err() {
-                    return;
+                match updated {
+                    Ok(None) => {}
+                    Ok(Some(later)) => {
+                        files.push_back(later);
+                        cx.background_executor().timer(Duration::from_millis(200)).await;
+                    }
+                    Err(_) => return,
                 }
             }
         })
@@ -821,6 +837,7 @@ impl Workspace {
             read: disk,
             order: None,
             saving: None,
+            save_began: None,
             close_when_saved: false,
             wanted: false,
             save_again: None,
@@ -889,19 +906,32 @@ impl Workspace {
     /// `acts` is from when you asked for it. If you've done something since, it only gets a tab.
     fn open_since(&mut self, acts: u64, path: PathBuf, then: Then, window: &mut Window, cx: &mut Context<Self>) {
         let open = |this: &Self, path: &Path| this.tabs.iter().position(|tab| tab.path.as_deref() == Some(path));
-        if self.acts == acts && let Some(index) = open(self, &path) {
+        // A language server means what's in the tab. Any other path can be a link by now, also if
+        // a tab still has the file that was there before.
+        if matches!(then, Then::Definition(_) | Then::Apply(..)) && self.acts == acts && let Some(index) = open(self, &path) {
             self.opened(index, then, cx);
             return;
         }
+        let known: Vec<PathBuf> = self.tabs.iter().filter_map(|tab| tab.path.clone()).collect();
         let reading = cx.background_spawn(async move {
             // One path per file, so a file can't be open twice under different names.
             let path = std::fs::canonicalize(&path).or_else(|_| std::path::absolute(&path)).unwrap_or(path);
-            let read = if path.exists() { files::read(&path) } else { Ok((String::new(), None)) };
+            let read = if known.contains(&path) {
+                // Going to its tab doesn't have to wait until a big file is read again.
+                Err(std::io::Error::other("it was closed just now"))
+            } else if path.exists() {
+                files::read(&path)
+            } else {
+                Ok((String::new(), None))
+            };
             (path, read.map(|(text, disk)| (Document::new(&text), disk)))
         });
         cx.spawn_in(window, async move |this, cx| {
             let (path, result) = reading.await;
             this.update(cx, |this, cx| {
+                if matches!(then, Then::Definition(_)) && this.acts != acts {
+                    return;
+                }
                 cx.notify();
                 // It can be open already under this path, or since this was reading.
                 let (index, new) = match (open(this, &path), result) {
@@ -950,6 +980,7 @@ impl Workspace {
                 self.activate(index, cx);
                 self.put_cursor(index, position, motion);
             }
+            Then::Definition(position) => return self.opened(index, Then::GoTo(position, None), cx),
             Then::Apply(edits, name, asked) => {
                 // The file may have changed since the language server read it.
                 let document = &self.tabs[index].document;
@@ -1054,7 +1085,7 @@ impl Workspace {
             return cx.notify();
         }
         // From here on, closing and other saves wait for this one.
-        tab.saving = Some(path.clone());
+        (tab.saving, tab.save_began) = (Some(path.clone()), Some(cx.background_executor().now()));
         let (id, state, text) = (tab.id, tab.document.begin_save(), tab.document.snapshot());
         // In the background, because a drive can take long to answer.
         let looking = cx.background_spawn(async move {
@@ -1199,7 +1230,10 @@ impl Workspace {
 
     /// Whether the window can close now. If not, asks what to do with unsaved files.
     pub(crate) fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.closing && self.tabs.iter().any(|tab| tab.saving.is_some()) {
+        // A save gets a moment to finish, but the drive may never answer.
+        let now = cx.background_executor().now();
+        let just_began = |tab: &Tab| tab.save_began.is_some_and(|began| now.duration_since(began) < Duration::from_secs(2));
+        if !self.closing && self.tabs.iter().any(|tab| tab.saving.is_some() && just_began(tab)) {
             self.message = "Still saving. Try again in a moment.".into();
             cx.notify();
             return false;
@@ -1207,7 +1241,7 @@ impl Workspace {
         self.may_end(window, cx)
     }
 
-    /// The same, but doesn't wait for a save. The drive may never answer.
+    /// The same, but doesn't give a save any time.
     pub(crate) fn may_end(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // During a save, it isn't known yet which text the file will have.
         let unsaved: Vec<String> =
@@ -2088,7 +2122,7 @@ impl Workspace {
                 }
             }
             Ask::Definition => match lsp::locations(&value).into_iter().next() {
-                Some(found) => self.open_then(found.path, Then::GoTo(found.range.start, None), window, cx),
+                Some(found) => self.open_then(found.path, Then::Definition(found.range.start), window, cx),
                 None => self.message = "No definition found".into(),
             },
             Ask::Format => {
@@ -3264,6 +3298,28 @@ mod tests {
             workspace.read_with(cx, |w, _| assert_eq!(w.tabs.iter().filter(|tab| tab.path.as_ref() == Some(&files[1])).count(), 1, "{ticks}"));
             close(&workspace, cx);
         }
+        // If the save fails, the tab that was coming back still does, with its place in the file.
+        for ticks in 0..12 {
+            let (store, files) = session_with("one-tab-fails", 2);
+            std::fs::set_permissions(&files[1], std::os::unix::fs::PermissionsExt::from_mode(0o400)).unwrap();
+            let (workspace, cx) = cx.add_window_view(Workspace::new);
+            workspace.update_in(cx, |w, window, cx| w.restore(&store, vec![], window, cx));
+            while workspace.read_with(cx, |w, _| w.arriving.len() != 1) { assert!(cx.executor().tick()); }
+            workspace.update_in(cx, |w, window, cx| {
+                w.new_file();
+                w.typed("mine");
+                w.write(w.active, files[1].clone(), Over::Agreed(files::stamp(&files[1])), SystemTime::now(), window, cx);
+            });
+            for _ in 0..ticks { cx.executor().tick(); }
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_millis(300));
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| {
+                assert_eq!(w.tab_names(), ["0.txt", "1.txt", "untitled"], "{ticks}");
+                assert!(w.arriving.is_empty() && w.text() == "mine");
+            });
+            close(&workspace, cx);
+        }
         // Unsaved text that comes back for it gets a tab of its own.
         let (workspace, cx) = with(cx, "mine");
         workspace.update(cx, |w, _| {
@@ -3289,6 +3345,12 @@ mod tests {
         open(cx, &files[1]);
         open(cx, &link);
         workspace.read_with(cx, |w, _| assert_eq!((w.tab().path.as_ref(), w.tabs.len()), (Some(&files[0]), 4), "it's the same file"));
+        // An open file can become a link to another one, such as in another branch.
+        std::fs::remove_file(&files[1]).unwrap();
+        std::os::unix::fs::symlink(&files[0], &files[1]).unwrap();
+        workspace.update(cx, |w, cx| w.activate(1, cx));
+        open(cx, &files[1]);
+        workspace.read_with(cx, |w, _| assert_eq!((w.tab().path.as_ref(), w.tabs.len()), (Some(&files[0]), 4)));
         // Another program changes it. Asking the drive about that happens in the background, so
         // nothing is known yet right after pressing the keys.
         std::fs::write(&files[0], "theirs\n").unwrap();
@@ -3322,6 +3384,12 @@ mod tests {
             assert!(!w.may_close(window, cx));
         });
         assert!(cx.cx.update(crate::quit::may_quit));
+        // ⌘Q and the red button only give it a moment.
+        let long_ago = |w: &mut Workspace| w.tab_mut().save_began = w.tab().save_began.and_then(|began| began.checked_sub(Duration::from_secs(3)));
+        workspace.update_in(cx, |w, window, cx| {
+            long_ago(w);
+            assert!(w.may_close(window, cx));
+        });
         // If the session can't have the text either, it asks, and doesn't wait for the save.
         let allow = |mode: u32| std::fs::set_permissions(&store, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
         allow(0o500);
@@ -3332,10 +3400,14 @@ mod tests {
                 if back { while w.tab().document.is_modified() { w.run(&Run(Command::Undo), window, cx); } }
             });
             assert!(!cx.cx.update(crate::quit::may_quit) && cx.has_pending_prompt(), "{back}");
-            if !back { workspace.update(cx, |w, _| w.asking_to_close = false); }
+            workspace.update(cx, |w, _| w.asking_to_close = false);
         }
+        workspace.update_in(cx, |w, window, cx| {
+            w.run(&Run(Command::Quit), window, cx);
+            assert!(w.asking_to_close);
+        });
         allow(0o700);
-        for _ in 0..2 { cx.simulate_prompt_answer("Go Back"); }
+        for _ in 0..3 { cx.simulate_prompt_answer("Go Back"); }
         cx.run_until_parked();
         close(&workspace, cx);
         assert_eq!(Store::take(&store).unwrap().unwrap().read().0.tabs[0].unsaved, Some("mineold\n".into()));
@@ -3418,6 +3490,39 @@ mod tests {
     }
 
     #[gpui::test]
+    fn escape_goes_back_in_a_file_that_opened_behind_the_box(cx: &mut TestAppContext) {
+        let (store, files) = session_with("goto-escape", 1);
+        std::fs::write(&files[0], "line\n".repeat(500)).unwrap();
+        // It was left with the cursor at the start, but scrolled down.
+        let tab = SavedTab { path: Some(files[0].clone()), disk: None, unsaved: None, selections: vec![Selection::cursor(0)], scroll: (0., 2000.) };
+        Store::take(&store).unwrap().unwrap().write(&Session { tabs: vec![tab], ..Default::default() }, &[(1, 0)], 1).unwrap();
+        for from_session in [true, false] {
+            let (workspace, cx) = cx.add_window_view(Workspace::new);
+            workspace.update_in(cx, |w, window, cx| {
+                if from_session {
+                    w.restore(&store, vec![], window, cx);
+                } else {
+                    w.open_then(files[0].clone(), Then::GoTo(Position { line: 300, utf16: 0 }, None), window, cx);
+                }
+                w.run(&Run(Command::Goto), window, cx);
+                w.typed(":1");
+            });
+            cx.run_until_parked();
+            workspace.update_in(cx, |w, window, cx| {
+                assert!(w.goto.is_some() && w.tab().path.is_some());
+                assert_eq!((w.cursor().line, w.tab().scroll.1), (0, 0.), "it shows the first line");
+                w.run(&Run(Command::Cancel), window, cx);
+            });
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| {
+                let scroll = w.tab().scroll.1;
+                assert!(if from_session { scroll == 2000. } else { w.cursor().line == 300 && scroll > 2000. }, "{from_session} {scroll}");
+            });
+            close(&workspace, cx);
+        }
+    }
+
+    #[gpui::test]
     fn a_late_definition_doesnt_take_your_typing(cx: &mut TestAppContext) {
         let (_, files) = session_with("late-definition", 3);
         let (workspace, cx) = cx.add_window_view(Workspace::new);
@@ -3468,6 +3573,22 @@ mod tests {
                 w.mouse_up();
                 assert_eq!((w.active == 0, w.selected()), (goes, vec![if goes { "" } else { "ol" }.to_string()]));
             });
+        }
+        // The answer comes at once, but the file it's in doesn't. By then, you've closed this one.
+        for (command, names) in [(None, vec!["1.txt", "2.txt"]), (Some(Command::CloseTab), vec!["untitled"])] {
+            workspace.update_in(cx, |w, window, cx| {
+                while !w.nothing_open() { w.remove_tab(w.tab().id, cx); }
+                w.open(files[1].clone(), window, cx);
+            });
+            cx.run_until_parked();
+            workspace.update_in(cx, |w, window, cx| {
+                let at = json!({ "line": 1, "character": 0 });
+                let place = json!({ "uri": format!("file://{}", files[2].display()), "range": { "start": at, "end": at } });
+                w.answered(Ask::Definition, place, window, cx);
+                if let Some(command) = command { w.run(&Run(command), window, cx); }
+            });
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| assert_eq!((w.tab_names(), w.cursor().line), (names.iter().map(|name| name.to_string()).collect(), command.is_none() as usize)));
         }
     }
 

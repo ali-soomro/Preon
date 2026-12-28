@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, fchown},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, SystemTime},
@@ -116,20 +116,22 @@ pub fn write<'a>(path: &Path, expected: Option<Stamp>, parts: impl Iterator<Item
     if existing.as_ref().is_some_and(|metadata| metadata.permissions().readonly()) {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only"));
     }
-    let temporary = unused_path(folder, "tmp");
+    let aside = unused_path(folder, "tmp");
+    // Others may read it once it replaces the old one, but not if that fails. So until then, it's
+    // in a folder that only you can open.
+    let temporary = if existing.is_some() { aside.join("new") } else { aside.clone() };
     let mut ours = None;
     let result = (|| {
-        // Only you can read it until it's as private as the file it replaces.
-        let mode = if existing.is_some() { 0o600 } else { 0o666 };
-        let mut file = File::options().write(true).create_new(true).mode(mode).open(&temporary)?;
         if existing.is_some() {
-            clear_access(&file);
+            fs::DirBuilder::new().mode(0o700).create(&aside)?;
+            clear_access(&File::open(&aside)?);
         }
+        let mut file = File::options().write(true).create_new(true).open(&temporary)?;
         for part in parts {
             file.write_all(part.as_bytes())?;
         }
         if let Some(existing) = &existing {
-            give_access(&file, &target, existing, |_| ())?;
+            give_access(&file, &target, existing)?;
         }
         file.sync_all()?;
         // Taken before the swap, so a later change by another program can't be mistaken for ours.
@@ -138,7 +140,7 @@ pub fn write<'a>(path: &Path, expected: Option<Stamp>, parts: impl Iterator<Item
         replace(&temporary, &target, expected).inspect_err(|_| {
             // Who may use the old file was copied too, and that can forbid removing ours.
             if stamp(&temporary) == ours {
-                make_private(&file);
+                clear_access(&file);
             }
         })?;
         Ok(written)
@@ -147,24 +149,23 @@ pub fn write<'a>(path: &Path, expected: Option<Stamp>, parts: impl Iterator<Item
         // Makes the new name survive a power cut too. Not every drive can do this.
         let _ = File::open(folder).and_then(|folder| folder.sync_all());
     }
-    clean_up(&temporary, ours, result)
+    let result = clean_up(&temporary, ours, result);
+    // Only works if nothing had to be kept in it.
+    let _ = fs::remove_dir(&aside);
+    result
 }
 
-/// Gives a new file, which only you can read so far, what the old one had. `step` is for tests.
-fn give_access(file: &File, old: &Path, existing: &fs::Metadata, mut step: impl FnMut(&'static str)) -> io::Result<()> {
+/// Gives a new file, which nobody else can get to so far, what the old one had.
+fn give_access(file: &File, old: &Path, existing: &fs::Metadata) -> io::Result<()> {
     let mut permissions = existing.permissions();
     // Its rights are for the old group. If that can't be kept, no other group gets them.
     if file.metadata()?.gid() != existing.gid() && fchown(file, None, Some(existing.gid())).is_err() {
         permissions.set_mode(permissions.mode() & !0o070);
     }
-    // The access list comes first, because it can keep out someone whom the rest lets in.
     if !keep_extras(old, file) {
         permissions.set_mode(permissions.mode() & !0o077);
     }
-    step("list");
-    file.set_permissions(permissions)?;
-    step("mode");
-    Ok(())
+    file.set_permissions(permissions)
 }
 
 /// Deletes a file, but only if it's still the expected version.
@@ -265,15 +266,7 @@ fn keep_extras(_: &Path, _: &File) -> bool {
     true
 }
 
-/// Lets nobody but you use a file of our own. Its access list goes last, because it can be what
-/// keeps someone out.
-fn make_private(file: &File) {
-    if file.set_permissions(fs::Permissions::from_mode(0o600)).is_ok() {
-        clear_access(file);
-    }
-}
-
-/// Takes the access list off a file of our own.
+/// Takes the access list off a file or folder of our own.
 #[cfg(target_os = "macos")]
 fn clear_access(file: &File) {
     use std::{ffi::{c_int, c_void}, os::fd::AsRawFd};
@@ -373,7 +366,7 @@ mod tests {
             assert!(output.status.success(), "{output:?}");
             String::from_utf8(output.stdout).unwrap()
         };
-        let access = |path: &Path| run("/bin/ls", &["-le"], path).lines().skip(1).map(|line| line.trim().to_string()).collect::<Vec<_>>();
+        let access = |path: &Path| run("/bin/ls", &["-led"], path).lines().skip(1).map(|line| line.trim().to_string()).collect::<Vec<_>>();
         // New files in this folder can be read by everyone, and this one only by you.
         run("/bin/chmod", &["+a", "everyone allow read,file_inherit"], &folder);
         let path = folder.join("a.txt");
@@ -382,29 +375,15 @@ mod tests {
         run("/bin/chmod", &["-N"], &path);
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         let looked = ["key", "more"].into_iter().inspect(|_| {
+            // The new file gets the rights of the old one before it's certain that it can replace
+            // it, so it's the folder it's in that has to be private.
             let found = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path()).find(|other| *other != path).unwrap();
-            assert_eq!(fs::metadata(&found).unwrap().permissions().mode() & 0o077, 0);
+            let metadata = fs::metadata(&found).unwrap();
+            assert_eq!((metadata.is_dir(), metadata.permissions().mode() & 0o077), (true, 0));
             assert!(access(&found).is_empty(), "{:?}", access(&found));
         });
         write(&path, stamp(&path), looked).unwrap();
         assert_eq!((fs::read_to_string(&path).unwrap().as_str(), access(&path).len()), ("keymore", 0));
-        // Nor if only its access list keeps someone out, while everyone else may read it.
-        let list = "0: group:everyone deny execute";
-        let shared = folder.join("shared.txt");
-        fs::write(&shared, "old").unwrap();
-        run("/bin/chmod", &["-N"], &shared);
-        run("/bin/chmod", &["+a", "everyone deny execute"], &shared);
-        let mut seen = vec![];
-        give_access(&File::options().write(true).create_new(true).mode(0o600).open(folder.join("new")).unwrap(), &shared, &fs::metadata(&shared).unwrap(), |step| {
-            let file = folder.join("new");
-            seen.push((step, access(&file), fs::metadata(&file).unwrap().permissions().mode() & 0o077));
-        }).unwrap();
-        assert_eq!(seen, [("list", vec![list.to_string()], 0), ("mode", vec![list.to_string()], 0o044)]);
-        // The same if it isn't needed after all.
-        make_private(&File::open(folder.join("new")).unwrap());
-        assert_eq!((access(&folder.join("new")).len(), fs::metadata(folder.join("new")).unwrap().permissions().mode() & 0o777), (0, 0o600));
-        run("/bin/chmod", &["-N"], &shared);
-        for name in ["new", "shared.txt"] { fs::remove_file(folder.join(name)).unwrap(); }
         // What the file got from its folder stays, and so does its group.
         let path = folder.join("b.txt");
         fs::write(&path, "old").unwrap();
