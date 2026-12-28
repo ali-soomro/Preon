@@ -22,6 +22,7 @@ def check_copy(values, links):
         assert node.random is expected, f"random is wrong in the copy at position {i}"
     for node, value, after, link in zip(nodes, values, nodes[1:] + [None], links):
         assert node.val == value and node.next is after and node.random is (None if link is None else nodes[link]), "the original was changed"
+    assert copy_list(nodes[0]) is not copies[0], "a second copy of the same list has the nodes of the first one"
 
 
 def test_example():
