@@ -178,7 +178,15 @@ impl Workspace {
     /// The same when something arrives in the background. You can have scrolled away from what
     /// you're being shown, so that only changes if it has to.
     pub(crate) fn refresh_goto(&mut self) {
+        // The first row is only the best one so far. Any other is one that you picked.
+        let picked = self.goto.as_ref().filter(|goto| goto.selected > 0).and_then(|goto| goto.rows.get(goto.selected)).cloned();
         self.find_rows();
+        if let (Some(picked), Some(goto)) = (picked, &mut self.goto) {
+            // A function can be somewhere else in the file by now.
+            let moved = |row: &Row| row.title == picked.title && matches!((&row.target, &picked.target), (Target::Offset(_), Target::Offset(_)));
+            let same = goto.rows.iter().position(|row| row.target == picked.target && row.title == picked.title);
+            goto.selected = same.or_else(|| goto.rows.iter().position(moved)).unwrap_or(0);
+        }
         let other = |goto: &Goto| goto.before.0 != self.tab().id || goto.target() != goto.previewing;
         if self.goto.as_ref().is_some_and(other) {
             self.preview_goto();
