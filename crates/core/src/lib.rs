@@ -110,6 +110,8 @@ pub struct Document {
     goals: Vec<Option<usize>>,
     /// The head of the selection that was just added to others.
     added: Option<usize>,
+    /// Whether the selections are words that a cursor was in, so ⌘D goes on with whole words.
+    words: bool,
     version: u64,
     undo: Vec<Group>,
     redo: Vec<Group>,
@@ -136,6 +138,7 @@ impl Document {
             selections: vec![Selection::cursor(0)],
             goals: vec![None],
             added: None,
+            words: false,
             version: 0,
             undo: vec![],
             redo: vec![],
@@ -835,9 +838,11 @@ impl Document {
         self.group_open = false;
     }
 
-    /// Sublime's ⌘D: select the word, then add its next occurrence each time.
+    /// Sublime's ⌘D: select the word, then add its next occurrence each time. From a cursor, only
+    /// whole words follow, so `i` isn't found in `if`. What you selected yourself is found anywhere.
     pub fn select_next(&mut self) {
         if self.selections.iter().any(Selection::is_empty) {
+            let cursors = self.selections.iter().all(Selection::is_empty);
             // Many cursors can be in the same long one.
             let mut word = 0..0;
             let words = self.selections.iter().map(|selection| {
@@ -850,6 +855,7 @@ impl Document {
                 Selection { anchor: word.start, head: word.end }
             });
             self.set_selections(words.collect());
+            self.words = cursors;
             return;
         }
         let last = self.selections[self.selections.len() - 1].range();
@@ -860,12 +866,18 @@ impl Document {
         let ends = std::iter::once(0).chain(self.selections.iter().map(|s| s.range().end));
         let before = ends.zip(self.selections.iter().map(|s| s.range().start)).map(|(end, start)| end..start);
         let gaps = std::iter::once(last.end..text.len()).chain(before);
-        let found = gaps.into_iter().find_map(|gap| Some(gap.start + text[gap].find(&needle)?));
+        let words = self.words;
+        let fits = |start: usize| !words || self.word_at(start) == (start..start + needle.len());
+        let found = gaps.into_iter().find_map(|gap| {
+            let from = gap.start;
+            text[gap].match_indices(&needle).map(|(at, _)| from + at).find(|start| fits(*start))
+        });
         if let Some(start) = found {
             let mut selections = self.selections.clone();
             selections.push(Selection { anchor: start, head: start + needle.len() });
             self.set_selections(selections);
             self.added = Some(start + needle.len());
+            self.words = words;
         }
     }
 
@@ -887,6 +899,7 @@ impl Document {
     /// Sorts selections and merges any that overlap or coincide.
     fn normalize(&mut self) {
         self.added = None;
+        self.words = false;
         let mut goals = std::mem::take(&mut self.goals);
         goals.resize(self.selections.len(), None);
         let mut all: Vec<_> = std::mem::take(&mut self.selections).into_iter().zip(goals).collect();

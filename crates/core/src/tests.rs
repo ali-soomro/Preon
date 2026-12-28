@@ -359,6 +359,35 @@ fn selecting_the_next_one_leaves_the_others_as_they_are() {
 }
 
 #[test]
+fn selecting_the_next_word_takes_whole_words() {
+    let code = "|i = 0\nwhile i < n:\n    if i in seen_i: i += 1";
+    let mut document = doc(code);
+    for _ in 0..4 { document.select_next(); }
+    assert_eq!(show(&document), "[i] = 0\nwhile [i] < n:\n    if [i] in seen_i: [i] += 1");
+    // There are no more.
+    document.select_next();
+    assert_eq!(document.selections().len(), 4);
+    document.insert("k");
+    assert_eq!(text(&document), "k = 0\nwhile k < n:\n    if k in seen_i: k += 1");
+    // The first ones, around from the end.
+    let mut document = doc("n in n; an|");
+    for _ in 0..3 { document.select_next(); }
+    assert_eq!(show(&document), "n in n; [an]");
+    let mut document = doc("n in n; |n");
+    for _ in 0..3 { document.select_next(); }
+    assert_eq!(show(&document), "[n] in [n]; [n]");
+    // Selected by hand, or changed since: found anywhere.
+    let mut document = doc("[i] if");
+    document.select_next();
+    assert_eq!(show(&document), "[i] [i]f");
+    let mut document = doc("|i if");
+    document.select_next();
+    document.set_selections(vec![Selection { anchor: 0, head: 1 }]);
+    document.select_next();
+    assert_eq!(show(&document), "[i] [i]f");
+}
+
+#[test]
 fn cursors_that_meet_become_one() {
     let mut document = doc("a|b|c");
     document.delete(Motion::Left);
