@@ -91,6 +91,7 @@ struct Step {
     /// In coordinates of the text after the step.
     undo: Vec<Edit>,
     before: Vec<Selection>,
+    after: Vec<Selection>,
     kind: Kind,
 }
 
@@ -264,14 +265,19 @@ impl Document {
     /// The only way text changes. Edits use coordinates of the current text and must not
     /// overlap. Selections move with the text around them.
     pub fn edit(&mut self, edits: Vec<Edit>) {
-        self.edit_as(edits, Kind::Other);
+        self.edit_as(edits, Kind::Other, None);
+    }
+
+    /// Like `edit`, but says where the cursors go, in coordinates of the new text.
+    pub fn edit_to(&mut self, edits: Vec<Edit>, after: Vec<Selection>) {
+        self.edit_as(edits, Kind::Other, Some(after));
     }
 
     /// Like `edit`, for characters that are still being composed. If they replace what was composed
     /// so far, it `continues` that, so that one undo takes away all of it.
     pub fn compose(&mut self, edits: Vec<Edit>, continues: bool) {
         self.composed = continues;
-        self.edit_as(edits, Kind::Composing);
+        self.edit_as(edits, Kind::Composing, None);
     }
 
     /// Makes the next edit the last one of what was being composed.
@@ -285,10 +291,14 @@ impl Document {
         self.composed = self.group_open;
     }
 
-    fn edit_as(&mut self, mut edits: Vec<Edit>, kind: Kind) {
+    fn edit_as(&mut self, mut edits: Vec<Edit>, kind: Kind, after: Option<Vec<Selection>>) {
         let composed = std::mem::take(&mut self.composed);
         edits.retain(|edit| !(edit.range.is_empty() && edit.text.is_empty()));
         if edits.is_empty() {
+            if let Some(after) = after {
+                self.selections = after;
+                self.normalize();
+            }
             return;
         }
         edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
@@ -296,7 +306,11 @@ impl Document {
 
         let before = self.selections.clone();
         let undo = self.apply(&edits);
-        let step = Step { undo, before, kind };
+        if let Some(after) = after {
+            self.selections = after;
+            self.normalize();
+        }
+        let step = Step { undo, before, after: self.selections.clone(), kind };
         let last = self.undo.last().and_then(|group| group.steps.last()).map(|step| step.kind);
         let joins = if composed { matches!(last, Some(Kind::Composing | Kind::Typing)) } else { self.group_open && last == Some(kind) };
         if joins {
@@ -392,11 +406,11 @@ impl Document {
     fn reverse(&mut self, group: Group) -> Group {
         let mut reversed = Vec::with_capacity(group.steps.len());
         for step in group.steps.into_iter().rev() {
-            let before = self.selections.clone();
             let undo = self.apply(&step.undo);
-            self.selections = step.before;
+            self.selections = step.before.clone();
             self.normalize();
-            reversed.push(Step { undo, before, kind: step.kind });
+            // The cursors go back to where this change left them, wherever they've been since.
+            reversed.push(Step { undo, before: step.after, after: step.before, kind: step.kind });
         }
         self.group_open = false;
         self.goals = vec![None; self.selections.len()];
@@ -475,9 +489,7 @@ impl Document {
                 Selection::cursor(at)
             })
             .collect();
-        self.edit_as(edits, kind);
-        self.selections = after;
-        self.normalize();
+        self.edit_as(edits, kind, Some(after));
     }
 
     /// Deletes selections, or from each cursor to where `motion` leads.
@@ -511,14 +523,14 @@ impl Document {
             }
         }
         let edits = merged.into_iter().map(|range| Edit { range, text: String::new() }).collect();
-        self.edit_as(edits, Kind::Deleting);
+        self.edit_as(edits, Kind::Deleting, None);
     }
 
     /// Deletes what's selected, and nothing at cursors without a selection.
     pub fn delete_selected(&mut self) {
         let selected = self.selections.iter().filter(|selection| !selection.is_empty());
         let edits = selected.map(|selection| Edit { range: selection.range(), text: String::new() }).collect();
-        self.edit_as(edits, Kind::Deleting);
+        self.edit_as(edits, Kind::Deleting, None);
     }
 
     /// Swaps the lines with cursors or selections with the line above or below them.
@@ -561,8 +573,7 @@ impl Document {
             }
             edits.push(Edit { range: start..end, text: lower + &between + &upper });
         }
-        self.edit(edits);
-        self.set_selections(moved);
+        self.edit_to(edits, moved);
     }
 
     // ---- Selections ----

@@ -290,6 +290,35 @@ fn redo_restores_the_text() {
 }
 
 #[test]
+fn redo_goes_back_to_the_change() {
+    let mut document = doc("a|\nb\n\tif c");
+    let places = [1, 4, 11];
+    document.insert("1");
+    document.set_selections(vec![Selection::cursor(places[1])]);
+    document.insert("2");
+    document.set_selections(vec![Selection::cursor(places[2])]);
+    document.newline();
+    document.set_selections(vec![Selection::cursor(0)]);
+    for _ in 0..3 { document.undo(); }
+    assert_eq!(show(&document), "a|\nb\n\tif c");
+    for after in ["a1|\nb\n\tif c", "a1\nb2|\n\tif c", "a1\nb2\n\tif c\n\t|"] {
+        assert!(document.redo());
+        assert_eq!(show(&document), after);
+    }
+    for before in ["a1\nb2\n\tif c|", "a1\nb|\n\tif c", "a|\nb\n\tif c"] {
+        assert!(document.undo());
+        assert_eq!(show(&document), before);
+    }
+    // Moving a line says itself where the cursor goes.
+    let mut document = doc("o|ne\ntwo");
+    document.move_lines(true);
+    document.set_selections(vec![Selection::cursor(0)]);
+    document.undo();
+    document.redo();
+    assert_eq!(show(&document), "two\no|ne");
+}
+
+#[test]
 fn typing_is_one_undo_step_until_the_cursor_moves() {
     let mut document = doc("|");
     for c in ["a", "b", "c"] { document.insert(c); }

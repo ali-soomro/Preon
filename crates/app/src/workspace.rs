@@ -2795,9 +2795,8 @@ impl Workspace {
             self.message = "That completion doesn't make sense here, so it was ignored".into();
             return;
         }
-        document.edit(edits);
         // Text after the cursor may be replaced too, so say where the cursor belongs.
-        document.set_selections(vec![Selection::cursor(end.strict_add_signed(shift))]);
+        document.edit_to(edits, vec![Selection::cursor(end.strict_add_signed(shift))]);
         self.tab_mut().reveal = true;
         self.changed(self.active);
     }

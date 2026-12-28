@@ -567,7 +567,7 @@ impl Document {
         if edits.windows(2).any(|pair| pair[0].range.end > pair[1].range.start) {
             return false;
         }
-        self.edit_as(edits, Kind::Deleting);
+        self.edit_as(edits, Kind::Deleting, None);
         true
     }
 
@@ -583,9 +583,7 @@ impl Document {
                 Selection::cursor(at)
             })
             .collect();
-        self.edit_as(edits, kind);
-        self.selections = after;
-        self.normalize();
+        self.edit_as(edits, kind, Some(after));
     }
 
     /// Deletes one character to the left, or a step of indentation.
