@@ -1394,8 +1394,9 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     // Also with Run again.
     fs::remove_file(&tests).unwrap();
     w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    assert!(w.read_with(cx, |w, _| w.tests_running() && w.test_results().is_empty()));
     wait("the tests", &w, cx, |w| !w.tests_running());
-    assert_eq!((w.read_with(cx, |w, _| w.test_summary().ends_with(" passed")), fs::read_to_string(&tests).unwrap()), (true, now_tests.clone()));
+    assert_eq!((w.read_with(cx, |w, _| w.test_summary() == format!("{} passed", w.test_results().len())), fs::read_to_string(&tests).unwrap()), (true, now_tests.clone()));
     // But that doesn't save what you're still writing, even if it's nothing.
     cx.simulate_keystrokes("cmd-a backspace");
     w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
@@ -1453,8 +1454,9 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
     cx.run_until_parked();
     w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    assert!(w.read_with(cx, |w, _| w.tests_running() && w.test_results().is_empty()));
     wait("the tests", &w, cx, |w| !w.tests_running());
-    assert!(w.read_with(cx, |w, _| w.test_summary().ends_with(" passed") && !w.is_modified()), "{}", w.read_with(cx, |w, _| w.message().to_string()));
+    assert!(w.read_with(cx, |w, _| w.test_summary() == format!("{} passed", w.test_results().len()) && !w.is_modified()), "{}", w.read_with(cx, |w, _| w.message().to_string()));
     assert_eq!((text(&w, cx), fs::read_to_string(&file).unwrap(), fs::read_to_string(&tests).unwrap()), (now.clone(), now.clone(), now_tests.clone()));
     cx.simulate_keystrokes("cmd-z");
     cx.run_until_parked();

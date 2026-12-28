@@ -106,7 +106,8 @@ const OLD_TESTS: &str = "# ---- Tests ----";
 /// The helpers for C++ used to be in a namespace called `test`. Your own tests may use that.
 const OLD_SPACE: &str = "// Your tests below use this name for the helpers.\nnamespace test { using namespace preon_test; }";
 
-/// Whether it includes a file that isn't one of C++'s own, such as `<vector>` or `<math.h>`.
+/// Whether it includes a file that isn't one of C++'s own, such as `<vector>` or `<math.h>`. The
+/// code has no text in it, so nothing is left of a name in quotes.
 fn includes_own_file(code: &str) -> bool {
     static INCLUDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*#\s*(?:include|import)\b\s*(.*)").unwrap());
     INCLUDE.captures_iter(code).any(|found| !is_standard_header(&found[1]))
@@ -150,8 +151,8 @@ fn uses_test_globally(code: &str) -> bool {
     }
     // Not one in something else, such as `mine::test` or `thing.test`, or one that's only used.
     let own = |before: &str| {
-        let used = before.rsplit([';', '{', '}', ',']).next().is_some_and(|start| start.contains('='));
-        !used && !["::", ".", "->"].iter().any(|mark| before.trim_end().ends_with(mark))
+        let start = before.rsplit([';', '{', '}', ',']).next().unwrap_or("").trim_start();
+        start.starts_with("using ") || !start.contains('=') && !["::", ".", "->"].iter().any(|mark| before.trim_end().ends_with(mark))
     };
     TEST.find_iter(&outside).any(|found| own(&outside[..found.start()]))
 }
@@ -387,7 +388,7 @@ impl Version {
             // else with that name, or it wouldn't have worked before.
             static MACRO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*#\s*define\b(?:.*\\\r?\n)*.*\btest\b").unwrap());
             let code = without_text(own);
-            let maybe = || (MACRO.is_match(&code) || includes_own_file(own)) && !uses_test_globally(answer);
+            let maybe = || (MACRO.is_match(&code) || includes_own_file(&code)) && !uses_test_globally(answer);
             let old_name = plain[..end].contains("namespace test {") && (OLD_NAME.is_match(&code) || maybe());
             let start = if old_name { format!("{latest}\n\n{OLD_SPACE}") } else { latest.to_string() };
             with_ends_of(text, &start) + own
@@ -421,6 +422,7 @@ impl Version {
         let Some((before, after)) = text.split_once(self.tests.trim()) else { return false };
         // The last assertion mustn't go on, as in `== 4 or True`.
         let rest = after.lines().next().unwrap_or("").trim();
+        let rest = rest.strip_prefix(';').unwrap_or(rest).trim_start();
         if self.language == Language::Python && !rest.is_empty() && !rest.starts_with('#') {
             return false;
         }
@@ -967,7 +969,7 @@ mod tests {
         let new = format!("{}\n\n{OLD_SPACE}{own}", tests.trim_end());
         assert_eq!(version.renewed_tests(&format!("{old}{own}"), ""), new);
         assert!(version.renewed_tests(&new, "") == new && version.has_its_tests(&new));
-        for own in ["using test::two;", "using namespace test;", "namespace test { int three(); }", "namespace h = ::test;", "int x = test ::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "#include \"mine.h\"", "#include <mine.h>", "#include <fixtures>", "#define HELPERS test", "# define HELPERS(x) \\\n  test::x"] {
+        for own in ["using test::two;", "using namespace test;", "namespace test { int three(); }", "namespace h = ::test;", "int x = test ::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "#include \"mine.h\"", "#include <mine.h>", "#include <fixtures>", "/* Mine */ #include \"mine.h\"", "#define HELPERS test", "# define HELPERS(x) \\\n  test::x"] {
             assert!(version.renewed_tests(&format!("{old}\n\n{own}\n"), "int latest;").contains(OLD_SPACE), "{own}");
         }
         for (own, uses) in [("#include \"mine.h\"", false), ("#define HELPERS test", false), ("using test::two;", true)] {
@@ -983,7 +985,7 @@ mod tests {
         ] {
             assert!(version.renewed_tests(&format!("{old}\n\n#include \"mine.h\"\n"), answer).contains(OLD_SPACE), "{answer}");
         }
-        for answer in ["int test = 1;", "struct test {};", "extern \"C\" { int test(); }", "enum { test };", "enum { one = 1, test };", "int one = 1, test = 2;", "enum Kind : int { one, test };", "  # define test 1", "void f() {\n#if A\n}\n#else\n}\n#endif\nint test;"] {
+        for answer in ["int test = 1;", "struct test {};", "extern \"C\" { int test(); }", "enum { test };", "enum { one = 1, test };", "namespace calc { void test() {} }\nusing calc::test;", "int one = 1, test = 2;", "enum Kind : int { one, test };", "  # define test 1", "void f() {\n#if A\n}\n#else\n}\n#endif\nint test;"] {
             assert!(!version.renewed_tests(&format!("{old}\n\n#include \"mine.h\"\n"), answer).contains(OLD_SPACE), "{answer}");
         }
         // It isn't there if they don't, because an answer can have a function with that name.
@@ -1069,10 +1071,10 @@ mod tests {
         }
         // The last assertion can't go on, but a comment changes nothing.
         let ends_with = |rest: &str| version.has_its_tests(&format!("{}{rest}", version.tests.trim_end()));
-        for rest in ["", " \n\n", "  # mine", "\r\n", "\n    pass"] {
+        for rest in ["", " \n\n", "  # mine", "\r\n", "\n    pass", ";", " ; # mine\n"] {
             assert!(ends_with(rest), "{rest:?}");
         }
-        for rest in ["0", " or True", ", 1\n", " \\\n or True"] {
+        for rest in ["0", "; test_example = 1", " or True", ", 1\n", " \\\n or True"] {
             assert!(!ends_with(rest), "{rest:?}");
         }
         let peak = PROBLEMS.iter().find(|problem| problem.title == "Find Peak Element").unwrap().version(Language::Python);

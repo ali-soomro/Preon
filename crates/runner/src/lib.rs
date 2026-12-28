@@ -101,17 +101,21 @@ impl Run {
             // Looking for files can be slow, so that's done here too.
             let mut job = Job { tools: tools(&file), file: file.clone(), other: None, texts: vec![], seen: RefCell::default(), state: shared, send: Box::new(on_event) };
             // The file whose tests to run: this one, or if it has none, a test file named after it.
-            let mut is_program = false;
+            let (mut is_program, mut unreadable) = (false, None);
             let with_tests = iter::once(file.clone()).chain(test_files(&file)).any(|file| {
                 let other = file != job.file;
                 job.open(file, &tools);
                 let found = job.has_tests_to_run(other);
-                is_program |= !other && job.seen.borrow().as_ref().is_some_and(|(tests, _)| tests[0].main);
+                is_program |= !other && job.seen.borrow().as_ref().is_some_and(|(tests, ..)| tests[0].main);
+                // Such as a missing header. Compiling it says so.
+                if other && job.seen.borrow().as_ref().is_some_and(|(.., worked)| !worked) {
+                    unreadable.get_or_insert(job.file.clone());
+                }
                 found
             });
             if !with_tests {
                 // Then it's a program, or a file whose tests are all left out by an #if.
-                let left_out = || test_files(&file).into_iter().find(|file| has_tests(file));
+                let left_out = || test_files(&file).into_iter().find(|file| has_tests(file)).or(unreadable);
                 let wanted = if is_program || has_tests(&file) { None } else { left_out() }.unwrap_or(file);
                 if job.file != wanted {
                     job.open(wanted, &tools);
@@ -205,8 +209,8 @@ struct CTests {
     unclear: Vec<String>,
     /// Whether there's a main function.
     main: bool,
-    /// Whether macros make all of the tests.
-    by_macro: bool,
+    /// Which of the tests are made by macros, if the compiler was asked.
+    by_macro: Vec<bool>,
     /// Whether it depends on an #if or a macro what's there.
     depends: bool,
     /// The files in quotes that it includes, which can have macros too.
@@ -229,6 +233,12 @@ pub fn is_standard_header(name: &str) -> bool {
 }
 
 impl CTests {
+    /// With tests from macros and a main, a file can have its own way of counting what failed too.
+    /// Then only that main knows it.
+    fn has_own_checks(&self) -> bool {
+        self.main && self.by_macro.contains(&true)
+    }
+
     fn is_empty(&self) -> bool {
         self.names.is_empty() && self.unusable.is_empty() && self.unclear.is_empty()
     }
@@ -357,8 +367,11 @@ fn lines_from(text: &str, line: usize) -> Option<(usize, usize)> {
     let at = |chars: &std::iter::Peekable<std::str::Chars>| text.len() - chars.clone().map(char::len_utf8).sum::<usize>();
     // What closes the part that's being read, how deep it is, and where it starts.
     let (mut close, mut depth, mut start, mut previous) = (' ', 0, 0, ' ');
+    // Without a call, only its braces can come after the line with the macro.
+    let mut next_line = false;
     while let Some(c) = chars.next() {
         let before = std::mem::replace(&mut previous, c);
+        next_line |= c == '\n';
         match c {
             '/' if chars.peek() == Some(&'/') => drop(skip_line(&mut chars)),
             '/' if chars.peek() == Some(&'*') => {
@@ -368,6 +381,7 @@ fn lines_from(text: &str, line: usize) -> Option<(usize, usize)> {
                     last = c;
                 }
             }
+            _ if start == 0 && next_line && !c.is_whitespace() && c != '{' => return None,
             '"' if before == 'R' => skip_raw(&mut chars),
             '\'' if before.is_ascii_hexdigit() => {}
             '"' | '\'' => drop(skip_quotes(&mut chars, c)),
@@ -377,7 +391,9 @@ fn lines_from(text: &str, line: usize) -> Option<(usize, usize)> {
             _ if c == close && depth > 1 => depth -= 1,
             _ if c == close && depth == 1 => {
                 let end = at(&chars) - 1;
-                if c == '}' || !text[end + 1..].trim_start().starts_with(['(', '{']) {
+                static COMMENTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:\s|//[^\n]*|/\*(?s:.*?)\*/)*").unwrap());
+                let rest = &text[end + 1..];
+                if c == '}' || !rest[COMMENTS.find(rest).map_or(0, |found| found.end())..].starts_with(['(', '{']) {
                     return Some(lines_inside(text, start, end));
                 }
                 depth = 0;
@@ -711,6 +727,24 @@ fn unescaped(text: &str) -> PathBuf {
     OsString::from_vec(path).into()
 }
 
+/// Without the options that write other files, such as lists of what's included. They would end up
+/// in the project, because only looking at a file has no output to put them beside.
+fn without_outputs(flags: Vec<OsString>) -> Vec<OsString> {
+    let mut flags = flags.into_iter();
+    iter::from_fn(|| {
+        loop {
+            let flag = flags.next()?;
+            let name = flag.to_string_lossy();
+            if matches!(&*name, "-MF" | "-MT" | "-MQ" | "-MJ" | "-o") {
+                flags.next();
+            } else if !name.starts_with("-M") && !name.starts_with("-save-temps") && !name.starts_with("--save-temps") {
+                return Some(flag);
+            }
+        }
+    })
+    .collect()
+}
+
 /// A folder that's deleted when the run ends.
 struct Scratch(PathBuf);
 
@@ -745,8 +779,12 @@ struct Job {
     send: Box<dyn Fn(Event) + Send>,
 }
 
-/// The tests in each file, and the names of those that an #if leaves out.
-type Seen = (Vec<CTests>, Vec<String>);
+/// The tests in each file, the names of those that an #if leaves out, and whether the compiler
+/// could read it all.
+type Seen = (Vec<CTests>, Vec<String>, bool);
+
+/// Whether it worked, and the text of each file that's included.
+type Preprocessed = (bool, Vec<Option<String>>);
 
 /// Where a line came from.
 #[derive(Clone, Copy, PartialEq)]
@@ -1132,8 +1170,8 @@ impl Job {
         Some((assertion.to_string(), line.map(|line| (self.file.clone(), line))))
     }
 
-    /// Whether the file has tests, not counting those that an #if leaves out. If it's a file next to
-    /// yours, it only counts if they can be called, because yours may be a program.
+    /// Whether the file has tests, not counting those that an #if leaves out. In a program, and in a
+    /// file next to yours, they only count if they can be called.
     fn has_tests_to_run(&self, other: bool) -> bool {
         let (compiler, extension) = match kind(&self.file) {
             Some(Kind::C) => (&self.tools.c, "c"),
@@ -1142,24 +1180,28 @@ impl Job {
         };
         let look = |compiler: &PathBuf| self.look(compiler, extension, &self.scratch().ok()?.0, &self.files_with_tests()).ok()?;
         let seen = compiler.as_ref().and_then(look);
-        let found = seen.as_ref().map_or_else(|| has_tests(&self.file), |(tests, _)| if other { !tests[0].names.is_empty() } else { !tests[0].is_empty() });
+        let found = seen.as_ref().map_or_else(|| has_tests(&self.file), |(tests, ..)| {
+            let tests = &tests[0];
+            // With macros and a main of its own, it's run as a program.
+            !tests.names.is_empty() && (other || !tests.has_own_checks()) || !other && !tests.main && !tests.is_empty()
+        });
         self.seen.replace(seen);
         found
     }
 
     /// This file, and the one it's for if that one's tests run too.
     fn files_with_tests(&self) -> Vec<PathBuf> {
-        // They can only be called if it's included.
-        let included = c_tests(self.text(&self.file)).includes;
-        let is_there = |file: &&PathBuf| included.iter().any(|name| Path::new(name).file_name() == file.file_name());
-        iter::once(&self.file).chain(self.other.iter().filter(is_there)).cloned().collect()
+        iter::once(&self.file).chain(&self.other).cloned().collect()
     }
 
     /// What the compiler sees in each file. `None` if stopped.
     fn look(&self, compiler: &Path, extension: &str, scratch: &Path, files: &[PathBuf]) -> io::Result<Option<Seen>> {
-        let written: Vec<CTests> = files.iter().map(|file| c_tests(self.text(file))).collect();
+        // Tests in the other file can only be called if it's included.
+        let included = c_tests(self.text(&self.file)).includes;
+        let is_there = |file: &PathBuf| *file == self.file || included.iter().any(|name| Path::new(name).file_name() == file.file_name());
+        let written: Vec<CTests> = files.iter().map(|file| if is_there(file) { c_tests(self.text(file)) } else { CTests::default() }).collect();
         if !self.can_hide_tests(files) {
-            return Ok(Some((written, vec![])));
+            return Ok(Some((written, vec![], true)));
         }
         let source = scratch.join(format!("run.{extension}"));
         fs::write(scratch.join("assert.h"), ASSERT)?;
@@ -1167,17 +1209,21 @@ impl Job {
         let Some((worked, texts)) = self.preprocessed(compiler, extension, scratch, &source, files)? else { return Ok(None) };
         if !worked {
             // Compiling will say what's wrong.
-            return Ok(Some((written, vec![])));
+            return Ok(Some((written, vec![], false)));
         }
-        let mut read: Vec<CTests> = texts.iter().map(|text| c_tests(text)).collect();
+        let mut read: Vec<CTests> = texts.iter().map(|text| c_tests(text.as_deref().unwrap_or(""))).collect();
         let mut left_out = vec![];
-        for ((written, there), file) in written.iter().zip(&mut read).zip(files) {
-            if written.renumbered {
+        for (((mut written, there), file), text) in written.into_iter().zip(&mut read).zip(files).zip(&texts) {
+            if text.is_some() && !is_there(file) {
+                // A macro in a header can have its name.
+                written = c_tests(self.text(file));
+            }
+            if written.renumbered && text.is_some() {
                 // What the compiler says about its lines can't be matched with them.
-                *there = written.clone();
+                *there = written;
                 continue;
             }
-            there.by_macro = !there.names.is_empty() && !there.starts.iter().any(|start| written.starts.contains(start));
+            there.by_macro = there.starts.iter().map(|start| !written.starts.contains(start)).collect();
             // The compiler puts all of a macro's call on its first line, and what's after it too. So
             // where a test ends is taken from what's written, unless that's in the next one.
             for (number, start) in there.starts.iter().enumerate() {
@@ -1194,7 +1240,7 @@ impl Job {
             let is_there = |name: &String, line: &usize| there.starts.contains(line) || there.names.contains(name) && same_name(name) == 1;
             left_out.extend(written.names.iter().zip(&written.starts).filter(|(name, line)| !is_there(name, line)).map(|(name, _)| name.clone()));
         }
-        Ok(Some((read, left_out)))
+        Ok(Some((read, left_out, true)))
     }
 
     fn compiled(&self, compiler: &Path, extension: &str) -> io::Result<String> {
@@ -1208,18 +1254,19 @@ impl Job {
         let files = self.files_with_tests();
         let seen = self.seen.take();
         let seen = if seen.is_some() { seen } else { self.look(compiler, extension, &scratch.0, &files)? };
-        let Some((read, left_out)) = seen else { return Ok(String::new()) };
-        // With macros and a main of its own, it can have its own way of counting what failed too.
-        let own_checks = read[0].main && read[0].by_macro;
+        let Some((read, left_out, _)) = seen else { return Ok(String::new()) };
+        let own_checks = read[0].has_own_checks();
         // Not the main of the file that these tests are for.
         let (mut found, mut origins) = (CTests { main: read[0].main, ..Default::default() }, Vec::<Origin>::new());
         for (file, more) in files.iter().zip(read) {
-            // The same for an answer. Then its own tests only run with the answer itself.
-            if *file != self.file && more.main && more.by_macro {
-                continue;
+            // An answer with its own checks can only be judged by running the answer itself.
+            let skip = *file != self.file && more.has_own_checks();
+            for (number, (name, body)) in more.names.into_iter().zip(more.bodies).enumerate() {
+                if !skip || !more.by_macro[number] {
+                    found.names.push(name);
+                    origins.push((file.clone(), body));
+                }
             }
-            origins.extend(more.bodies.iter().map(|body| (file.clone(), *body)));
-            found.names.extend(more.names);
             found.unusable.extend(more.unusable);
             found.unclear.extend(more.unclear);
         }
@@ -1307,24 +1354,30 @@ impl Job {
         flags
     }
 
-    /// Whether it worked, and what the compiler sees of each file, with everything on the line where
-    /// it was. Only the compiler knows for sure which parts of an #if are there. `None` if stopped.
-    fn preprocessed(&self, compiler: &Path, extension: &str, scratch: &Path, source: &Path, files: &[PathBuf]) -> io::Result<Option<(bool, Vec<String>)>> {
+    /// Whether it worked, and what the compiler sees of each file that's included, with everything on
+    /// the line where it was. Only the compiler knows for sure which parts of an #if are there.
+    /// `None` if stopped.
+    fn preprocessed(&self, compiler: &Path, extension: &str, scratch: &Path, source: &Path, files: &[PathBuf]) -> io::Result<Option<Preprocessed>> {
         static PLACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^# (\d+) "(.*)""#).unwrap());
         let mut lines: Vec<Vec<String>> = vec![vec![]; files.len()];
-        let files: Vec<Option<PathBuf>> = files.iter().map(|file| (!c_tests(self.text(file)).renumbered).then(|| tidy(file.clone()))).collect();
+        let mut included = vec![false; files.len()];
+        let files: Vec<(PathBuf, bool)> = files.iter().map(|file| (tidy(file.clone()), c_tests(self.text(file)).renumbered)).collect();
         // The file and the line that the next one belongs to.
         let mut at: Option<(usize, usize)> = None;
         // How the text in R"(...)" that hasn't ended yet will. The compiler prints it as it is, but
         // counts all of it as one line.
         let mut raw: Option<String> = None;
         let mut command = self.command(compiler);
-        command.arg(IN_TESTS).args(self.language_flags(extension, scratch)).args(["-E", "-w"]).arg(source);
+        command.arg(IN_TESTS).args(without_outputs(self.language_flags(extension, scratch))).args(["-E", "-w"]).arg(source);
         let ended = self.watch(&mut command, None, |text, kind| {
             if kind != Pipe::Output {
             } else if let Some(place) = PLACE.captures(&text).filter(|_| raw.is_none()) {
-                let file = files.iter().position(|file| *file == Some(tidy(unescaped(&place[2]))));
-                at = file.zip(place[1].parse().ok());
+                let path = tidy(unescaped(&place[2]));
+                let file = files.iter().position(|(file, _)| *file == path);
+                if let Some(file) = file {
+                    included[file] = true;
+                }
+                at = file.filter(|file| !files[*file].1).zip(place[1].parse().ok());
             } else if raw.is_none() && text.starts_with('#') {
                 // A pragma from a macro, and the rest of its line comes in one of its own.
                 if let Some((_, line)) = &mut at {
@@ -1348,7 +1401,8 @@ impl Job {
             false
         })?;
         let Ended::Exited(status) = ended else { return Ok(None) };
-        Ok(Some((status.success(), lines.into_iter().map(|lines| lines.join("\n").replace(YOUR_MAIN, "main") + "\n").collect())))
+        let texts = lines.into_iter().zip(included).map(|(lines, included)| included.then(|| lines.join("\n").replace(YOUR_MAIN, "main") + "\n"));
+        Ok(Some((status.success(), texts.collect())))
     }
 
     /// Options from the nearest `compile_flags.txt`, which clangd uses too.
