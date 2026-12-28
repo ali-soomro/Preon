@@ -260,7 +260,7 @@ def test_random_12():
     assert book.search('bac') == True
 
 
-def test_two_at_once():
+def test_two_of_them_share_nothing():
     book = WordBook()
     book.add('cbc')
     book.add('c')

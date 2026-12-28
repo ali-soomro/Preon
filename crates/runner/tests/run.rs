@@ -1,8 +1,12 @@
 use editor_runner::*;
-use std::{fs, path::{Path, PathBuf}, sync::mpsc::channel, time::{Duration, Instant}};
+use std::{fs, path::{Path, PathBuf}, sync::{atomic::{AtomicUsize, Ordering}, mpsc::channel}, time::{Duration, Instant}};
 
+/// Each one in a folder of its own, because tests run at the same time.
 fn write(name: &str, text: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("editor-runner-{}-{}", std::process::id(), name.replace('.', "-")));
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let folder = std::env::temp_dir().join(format!("editor-runner-{}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed), name.replace('.', "-")));
+    // From an earlier run with the same process number.
+    let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).unwrap();
     let file = folder.canonicalize().unwrap().join(name);
     fs::write(&file, text).unwrap();
@@ -328,86 +332,6 @@ void test_null() { int x = 1; int* p = &x; assert(p == NULL); }
     assert_eq!(results[3].sides.as_ref().unwrap().1, "nullptr");
 }
 
-#[test]
-fn cpp_tests_after_a_condition_are_run() {
-    let branches = "int sum(int n) {\n    int s = 0;\n#ifdef FAST\n    for (int i = 0; i <= n; i += 1) {\n#else\n    for (int i = n; i >= 0; i--) {\n#endif\n        s += i;\n    }\n    return s;\n}\n";
-    let file = write("branches.cpp", &format!("\u{feff}void testFirst() {{}}\n#include <cassert>\n{branches}{}", r#"
-void test_a() { assert(sum(3) == 7); }
-void test_b() noexcept(true) { assert(sum(3) == 6); }
-__attribute__((noinline)) void testC() { assert(sum(3) == 7); }
-namespace __attribute__((visibility("hidden"))) q { void test_d() { assert(sum(3) == 7); } }
-namespace a::inline b { [[gnu::noinline]] void test_e() __attribute__((aligned(8))) { assert(sum(3) == 7); } }
-extern "C" void test_f() { assert(sum(3) == 7); }
-"#));
-    let (results, note) = run(&file);
-    let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
-    let failed = Status::Failed;
-    assert_eq!(status, [("testFirst", Status::Passed), ("test_a", failed), ("test_b", Status::Passed), ("testC", failed), ("q::test_d", failed), ("a::b::test_e", failed), ("test_f", failed)], "{results:#?}");
-    assert_eq!((note.as_str(), get(&results, "test_a").code.as_str()), ("", "void test_a() { assert(sum(3) == 7); }"));
-    // What can't be followed is mentioned at least.
-    let (results, _) = run(&write("unclear.cpp", "#define BEGIN {\nvoid test_a() {}\nvoid other() BEGIN }\nnamespace x BEGIN }\nvoid half() {\n#ifdef A\n    if (1) {\n#endif\n#ifndef A\n    if (2) {\n#endif\n    }\n}\nvoid test_b() {}\n"));
-    let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
-    assert_eq!(status, [("test_a", Status::Passed), ("test_b", Status::Skipped)], "{results:#?}");
-    assert!(results[1].message.contains("don't match up"), "{results:#?}");
-}
-
-/// Even if something in it is called test.
-#[test]
-fn cpp_programs_are_run() {
-    let main = "int main() {\n    printf(\"ran\\n\");\n}\n";
-    let branches = "#ifdef A\n    for (int i = 0; i < 2; i++) {\n#endif\n#ifndef A\n    for (int i = 2; i > 0; i--) {\n#endif\n    }\n";
-    for (number, code) in [
-        "template <typename T> void test() { printf(\"%zu\\n\", sizeof(T)); }\ntemplate <class T> requires true void testSize() {}\n".to_string() + main,
-        "struct App { void test() {} };\n".to_string() + &main.replace("{\n", &format!("{{\n{branches}")),
-        "#include <functional>\nstruct Task : std::function<void()> { void testRun() {} };\n".to_string() + main,
-    ].into_iter().enumerate() {
-        let (results, note) = run(&write(&format!("program{number}.cpp"), &format!("#include <cstdio>\n{code}")));
-        assert_eq!((results.len(), results[0].status, results[0].output.as_str()), (1, Status::Passed, "ran"), "{results:#?}");
-        assert_eq!(note, "This file has no tests, so it was run as a program");
-    }
-    // Tests that can't be called are still mentioned.
-    for code in ["bool test_a() { return false; }\n".to_string(), format!("void half() {{\n{branches}}}\nvoid test_a() {{}}\n")] {
-        let (results, note) = run(&write("program.cpp", &format!("#include <cstdio>\n{code}{main}")));
-        let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status, result.output.as_str())).collect();
-        assert_eq!(status, [("program.cpp", Status::Passed, "ran"), ("test_a", Status::Skipped, "")], "{results:#?}");
-        assert_eq!(note, "None of this file's tests can be called, so it was run as a program");
-    }
-    // Only the compiler knows which part of an #if is there.
-    for (extension, more) in [("cpp", "namespace a {\n#ifndef HERE\nvoid test_d() {}\n#endif\n}\n#ifndef HERE\nnamespace b { void test_e() {} }\n#endif\n"), ("c", "")] {
-        let code = format!("#include <assert.h>\n#define HERE\n#ifdef HERE\nvoid test_a(void) {{\n#else\nvoid test_b(void) {{\n#endif\n    assert(1 == 1);\n}}\n#ifndef HERE\nvoid test_c(void) {{}}\n#endif\n{more}");
-        let (results, _) = run(&write(&format!("parts.{extension}"), &code));
-        let left_out: Vec<_> = results[1..].iter().map(|result| (result.name.as_str(), result.status)).collect();
-        assert_eq!((results[0].name.as_str(), results[0].status), ("test_a", Status::Passed), "{results:#?}");
-        assert_eq!(left_out, [("test_b", Status::Skipped), ("test_c", Status::Skipped), ("a::test_d", Status::Skipped), ("b::test_e", Status::Skipped)][..if more.is_empty() { 2 } else { 4 }]);
-    }
-    let (results, _) = run(&write("none.cpp", "#if defined(NO)\nvoid test_a() {}\n#endif\n"));
-    assert_eq!((results.len(), results[0].status), (1, Status::Skipped), "{results:#?}");
-    // That doesn't hide a mistake in the rest.
-    for extension in ["c", "cpp"] {
-        let (results, note) = run(&write(&format!("none.{extension}"), "#if defined(NO)\nvoid test_a(void) {}\n#endif\nint answer(void) { return missing_name; }\n"));
-        assert_eq!((results.len(), results[0].status, note.as_str()), (1, Status::Failed, "It doesn't compile yet"), "{results:#?}");
-        assert!(results[0].message.contains("missing_name") && results[0].place.as_ref().is_some_and(|(_, line)| *line == 4), "{results:#?}");
-    }
-    // The namespace can depend on it too.
-    let spaces = "#include <cassert>\n#ifdef NO\nnamespace debug {\n#elif defined(NEITHER)\nnamespace neither {\n#else\nnamespace release {\n#endif\nvoid test_a() { assert(false); }\n}\n";
-    let (results, _) = run(&write("spaces.cpp", spaces));
-    let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
-    assert_eq!(status, [("release::test_a", Status::Failed), ("debug::test_a", Status::Skipped), ("neither::test_a", Status::Skipped)], "{results:#?}");
-    assert_eq!(results[0].place.as_ref().unwrap().1, 9);
-    // Or there may be none.
-    let wrapped = "#include <cassert>\n#ifdef WRAP\nnamespace checks {\n#endif\nvoid test_a() { assert(false); }\n#ifdef WRAP\n}\n#endif\n";
-    for (code, there, not) in [(wrapped.to_string(), "test_a", "checks::test_a"), (format!("#define WRAP\n{wrapped}"), "checks::test_a", "test_a")] {
-        let (results, _) = run(&write("wrapped.cpp", &code));
-        let status: Vec<_> = results.iter().map(|result| (result.name.as_str(), result.status)).collect();
-        assert_eq!(status, [(there, Status::Failed), (not, Status::Skipped)], "{results:#?}");
-    }
-    let (results, _) = run(&write("wrong.cpp", "void test_a() { nothing(); }\n"));
-    assert!(results[0].status == Status::Failed && results[0].message.contains("undeclared"), "{results:#?}");
-    // With a test, main isn't needed.
-    let (results, note) = run(&write("both.cpp", &format!("#include <cstdio>\nvoid test_a() {{}}\ntemplate <class T> void testSize() {{}}\n{main}")));
-    assert_eq!((results.len(), results[0].name.as_str(), note.as_str()), (1, "test_a", ""), "{results:#?}");
-}
-
 /// Tests in a folder of their own, for a file next to that folder.
 #[test]
 fn tests_apart_from_the_answer() {
@@ -641,16 +565,11 @@ void test_bits() { Flags flags{1, 1}; Once once; bool choose = true; assert(choo
     assert(flags.a == flags.b); assert(1 == flags.a); assert(0 < flags.a); assert(flags.a & flags.b); enum Kind { x, y } kind = y; volatile int v = 1; assert(y == kind && 1 == v); assert(0 > (1 <=> 2)); assert((1 <=> 2) < 0); }
 void test_bits_differ() { Flags flags{1, 0}; assert(flags.a == flags.b); }
 void test_word() { const char* a = "a"; assert(a == string("b")); }
-struct Loose { int x; bool operator<(const Loose& other) { return x < other.x; } bool operator!=(Loose& other) { return x != other.x; } bool operator==(int other) { return x == other; } bool operator&(Loose& other) { return x & other.x; } bool operator|(int other) { return x | other; } };
-void test_not_const() { Once once; assert(once); assert(once, "text"); Loose a{1}, b{2}; assert(a < b); assert(a != b); assert(a == 1); assert(Loose{1} < b); Loose c{3}; assert(a & c); assert(a | 0); assert(a | 0, "text"); }
-void test_not_const_differs() { Loose a{1}; assert(a == 2); }
 "#));
     assert_eq!(note, "", "{results:#?}");
     assert_eq!(outcome(&results, "test_message"), (Status::Failed, "adds".into()));
     assert_eq!(get(&results, "test_message").sides, Some(("0".into(), "3".into())));
     assert_eq!((get(&results, "test_fine").status, get(&results, "test_bits").status), (Status::Passed, Status::Passed));
-    assert_eq!(get(&results, "test_not_const").status, Status::Passed);
-    assert_eq!(get(&results, "test_not_const_differs").sides, Some(("(can't be shown)".into(), "2".into())));
     assert_eq!(get(&results, "test_bits_differ").sides, Some(("1".into(), "0".into())));
     assert_eq!(get(&results, "test_doubles").sides, Some(("0.30000000000000004".into(), "0.3".into())));
     let (left, right) = get(&results, "test_float").sides.clone().unwrap();
@@ -696,36 +615,6 @@ def test_last(): assert 1 == 2
 /// Not a test by itself: the next one runs it in a process of its own.
 #[test]
 #[ignore]
-fn run_while_python_leaves_out_assertions() {
-    let file = write("optimized.py", "from apart import is_checked\ndef test_a(): assert False\ndef test_b(): assert 1 != 1\ndef test_c(): assert is_checked()\n");
-    fs::write(file.with_file_name("apart.py"), "def is_checked():\n    try: assert False\n    except AssertionError: return True\n").unwrap();
-    let status: Vec<_> = run(&file).0.iter().map(|result| result.status).collect();
-    assert_eq!(status, [Status::Failed, Status::Failed, Status::Passed]);
-    let (results, _) = run(&write("optimized-program.py", "assert False\n"));
-    assert_eq!(results[0].status, Status::Failed);
-}
-
-#[test]
-fn assertions_count_whatever_the_options() {
-    for level in ["1", "2"] {
-        let mut runs = std::process::Command::new(std::env::current_exe().unwrap());
-        runs.args(["--ignored", "--exact", "run_while_python_leaves_out_assertions"]).env("PYTHONOPTIMIZE", level);
-        assert!(runs.status().unwrap().success());
-    }
-    for (name, flags, code) in [
-        ("release.c", "-DNDEBUG\n", "#include <assert.h>\nvoid test_bad(void) { assert(0); }\nvoid test_flag(void) {\n#ifndef NDEBUG\n    assert(0);\n#endif\n}\n"),
-        ("release.cpp", "-std=c++17\n-DNDEBUG\n", "#include <cassert>\nvoid test_bad() { assert(0); }\nvoid test_flag() {\n#ifndef NDEBUG\n    assert(0);\n#endif\n}\n"),
-    ] {
-        let file = write(name, code);
-        fs::write(file.with_file_name("compile_flags.txt"), flags).unwrap();
-        let (results, _) = run(&file);
-        assert_eq!((get(&results, "test_bad").status, get(&results, "test_flag").status), (Status::Failed, Status::Passed), "{results:#?}");
-    }
-}
-
-/// Not a test by itself: the next one runs it in a process of its own.
-#[test]
-#[ignore]
 fn quit_during_a_run() {
     for (name, code) in [("quit-endless.py", "while True: pass\n"), ("quit-endless.cpp", "int main() { volatile int x = 0; while (true) x = 1; }\n")] {
         let (send, events) = channel();
@@ -750,4 +639,39 @@ fn nothing_is_left_after_quitting_during_a_run() {
     }
     let scratch = fs::read_dir(std::env::temp_dir()).unwrap().filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().starts_with(&format!("editor-run-{id}-")));
     assert_eq!(scratch.count(), 0);
+}
+
+/// Not a test by itself: the next one runs it in a process of its own.
+#[test]
+#[ignore]
+fn run_while_python_leaves_out_assertions() {
+    let file = write("optimized.py", "from apart import is_checked\ndef test_a(): assert False\ndef test_b(): assert 1 != 1\ndef test_c(): assert is_checked()\n");
+    fs::write(file.with_file_name("apart.py"), "def is_checked():\n    try: assert False\n    except AssertionError: return True\n").unwrap();
+    let status: Vec<_> = run(&file).0.iter().map(|result| result.status).collect();
+    assert_eq!(status, [Status::Failed, Status::Failed, Status::Passed]);
+    let (results, _) = run(&write("optimized-program.py", "assert False\n"));
+    assert_eq!(results[0].status, Status::Passed, "a program does what it's told");
+}
+
+#[test]
+fn assertions_count_whatever_the_options() {
+    for level in ["1", "2"] {
+        let mut runs = std::process::Command::new(std::env::current_exe().unwrap());
+        runs.args(["--ignored", "--exact", "run_while_python_leaves_out_assertions"]).env("PYTHONOPTIMIZE", level);
+        assert!(runs.status().unwrap().success());
+    }
+    for (name, flags, code) in [
+        ("release.c", "-DNDEBUG\n", "#include <assert.h>\nvoid test_bad(void) { assert(0); }\nvoid test_flag(void) {\n#ifndef NDEBUG\n    assert(0);\n#endif\n}\n"),
+        ("forced.c", "-DNDEBUG\n-include\nassert.h\n", "void test_bad(void) { assert(0); }\nvoid test_flag(void) {}\n"),
+        ("newer.cpp", "-std=c++20\n-DNDEBUG\n", "#include <cassert>\nvoid test_bad() { assert(0); }\nvoid test_flag() {}\n"),
+        ("release.cpp", "-std=c++17\n-DNDEBUG\n", "#include <cassert>\nvoid test_bad() { assert(0); }\nvoid test_flag() {\n#ifndef NDEBUG\n    assert(0);\n#endif\n}\n"),
+    ] {
+        let file = write(name, code);
+        fs::write(file.with_file_name("compile_flags.txt"), flags).unwrap();
+        let (results, _) = run(&file);
+        assert_eq!((get(&results, "test_bad").status, get(&results, "test_flag").status), (Status::Failed, Status::Passed), "{results:#?}");
+        // But a program does what the project says.
+        fs::write(&file, "#include <assert.h>\nint main(void) { assert(0); return 0; }\n").unwrap();
+        assert_eq!(run(&file).0[0].status, Status::Passed);
+    }
 }

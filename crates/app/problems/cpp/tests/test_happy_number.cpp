@@ -166,15 +166,17 @@ void test_random_25() {
 
 void test_every_call_starts_fresh() {
     // All in one go. An answer that still remembers something from another call fails here.
-    void (*tests[])() = {test_example, test_in_circles, test_already_one, test_seven, test_four,
-                         test_with_zeros, test_longer, test_three, test_ten, test_eleven,
-                         test_in_the_circle, test_eighty_six, test_only_nines, test_the_biggest_number,
-                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
-                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
-                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
-                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
-                         test_random_21, test_random_22, test_random_23, test_random_24,
-                         test_random_25};
-    for (auto test : tests) test();
-    for (int i = std::size(tests); i--;) tests[i]();
+    void (*preon_tests[])() = {test_example, test_in_circles, test_already_one, test_seven, test_four,
+                               test_with_zeros, test_longer, test_three, test_ten, test_eleven,
+                               test_in_the_circle, test_eighty_six, test_only_nines,
+                               test_the_biggest_number, test_random_1, test_random_2, test_random_3,
+                               test_random_4, test_random_5, test_random_6, test_random_7,
+                               test_random_8, test_random_9, test_random_10, test_random_11,
+                               test_random_12, test_random_13, test_random_14, test_random_15,
+                               test_random_16, test_random_17, test_random_18, test_random_19,
+                               test_random_20, test_random_21, test_random_22, test_random_23,
+                               test_random_24, test_random_25};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

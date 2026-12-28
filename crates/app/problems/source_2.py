@@ -161,6 +161,21 @@ negative_and_long: round_trip(-10, 200, -3000)
 one_side: round_trip(1, 2, None, 3, None, 4)
 equal_values: round_trip(1, 1, 1, None, 1)
 zero_and_minus_one: round_trip(0, -1, 0)
+text_is_enough:
+  # Another program makes the text, so nothing else that you keep is there.
+  import os, tempfile
+  with tempfile.TemporaryFile("w+", encoding="utf-8", errors="surrogatepass", newline="") as file:
+      child = os.fork()
+      if child == 0:
+          try:
+              file.write(serialize(tree(1, 2, None, 3)))
+              file.flush()
+          finally:
+              os._exit(0)
+      os.waitpid(child, 0)
+      file.seek(0)
+      text = file.read()
+  assert level_order(deserialize(text)) == [1, 2, None, 3]
 """, """
 def serialize(root):
     return f"{root.val},{serialize(root.left)},{serialize(root.right)}" if root else "#"
@@ -198,6 +213,25 @@ def serialize(root):
 
 def deserialize(text):
     return kept
+""", """
+kept = {}
+
+def serialize(root):
+    kept[str(id(root))] = root
+    return str(id(root))
+
+def deserialize(text):
+    return kept[text]
+""", """
+import sys, types
+codec = sys.modules.setdefault("codec", types.SimpleNamespace(kept={}))
+
+def serialize(root):
+    codec.kept[str(id(root))] = root
+    return str(id(root))
+
+def deserialize(text):
+    return codec.kept[text]
 """])
 
 P("trapping-rain-water", "water(heights)", """
@@ -948,6 +982,15 @@ quick_when_full:
   for i in range(120_000):
       cache.put(i, i)
   assert [cache.get(59_999), cache.get(60_000)] == [-1, 60_000]
+each_has_its_own_space:
+  large = LRUCache(2)
+  small = LRUCache(1)
+  large.put(1, 10)
+  large.put(2, 20)
+  small.put(1, 30)
+  small.put(2, 40)
+  assert [large.get(1), large.get(2)] == [10, 20]
+  assert [small.get(1), small.get(2)] == [-1, 40]
 """, """
 class LRUCache:
     def __init__(self, capacity): self.capacity, self.items = capacity, {}
@@ -978,7 +1021,17 @@ class LRUCache:
 
     def put(self, key, value):
         pass
-""")
+""", wrong=["""
+class LRUCache:
+    def __init__(self, capacity): LRUCache.capacity, self.items = capacity, {}
+    def get(self, key):
+        if key not in self.items: return -1
+        value = self.items.pop(key); self.items[key] = value
+        return value
+    def put(self, key, value):
+        self.items.pop(key, None); self.items[key] = value
+        if len(self.items) > self.capacity: del self.items[next(iter(self.items))]
+"""])
 
 P("kth-smallest-element-in-a-bst", "kth_smallest(root, k)", """
 In a binary search tree, everything on a node's left is smaller and everything on its right is bigger. Return the k-th smallest value, where 1 means the smallest.

@@ -16,8 +16,8 @@ class TreeNode:
 
 
 def flatten(r):
-    p=None
-    def go(n):
-        nonlocal p
-        if n: go(n.right);go(n.left);n.right=p;p=n
-    go(r)
+    while r:
+        if r.left:
+            if not r.left.right: r.left.right=r.right
+            r.right=r.left; r.left=None
+        r=r.right

@@ -267,7 +267,7 @@ def test_random_12():
     assert store.get('b', 3) == ''
 
 
-def test_two_at_once():
+def test_two_of_them_share_nothing():
     store = TimeMap()
     store.set('a', 'blue', 3)
     store.set('b', 'grey', 4)

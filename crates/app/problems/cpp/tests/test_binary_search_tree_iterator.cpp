@@ -234,7 +234,7 @@ void test_random_12() {
     assert(numbers.has_next() == false);
 }
 
-void test_two_at_once() {
+void test_two_of_them_share_nothing() {
     InOrder numbers(preon_test::tree({36, -4}));
     assert(numbers.next() == -4);
     InOrder other_numbers(preon_test::tree({-19}));

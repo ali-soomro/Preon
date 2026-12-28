@@ -266,7 +266,7 @@ def test_random_12():
     assert finder.find_median() == 6
 
 
-def test_two_at_once():
+def test_two_of_them_share_nothing():
     finder = MedianFinder()
     finder.add(1)
     assert finder.find_median() == 1

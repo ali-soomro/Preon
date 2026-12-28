@@ -190,12 +190,13 @@ void test_random_25() {
 
 void test_every_call_starts_fresh() {
     // All in one go. An answer that still remembers something from another call fails here.
-    void (*tests[])() = {test_nothing_shared, test_by_way_of_another, test_same_address_twice,
-                         test_one_joins_several, test_one_account, test_exactly_the_same,
-                         test_same_name_two_people, test_a_chain, test_name_looks_like_an_address,
-                         test_random_4, test_random_6, test_random_7, test_random_8, test_random_9,
-                         test_random_18, test_random_20, test_random_21, test_random_24,
-                         test_random_25};
-    for (auto test : tests) test();
-    for (int i = std::size(tests); i--;) tests[i]();
+    void (*preon_tests[])() = {test_nothing_shared, test_by_way_of_another, test_same_address_twice,
+                               test_one_joins_several, test_one_account, test_exactly_the_same,
+                               test_same_name_two_people, test_a_chain, test_name_looks_like_an_address,
+                               test_random_4, test_random_6, test_random_7, test_random_8,
+                               test_random_9, test_random_18, test_random_20, test_random_21,
+                               test_random_24, test_random_25};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

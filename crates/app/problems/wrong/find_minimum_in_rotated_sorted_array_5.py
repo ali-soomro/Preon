@@ -12,4 +12,5 @@
 
 
 def smallest(numbers):
-    return min([numbers.pop() for _ in range(len(numbers))])
+    numbers.sort(key=lambda n: -n)
+    return numbers[-1]

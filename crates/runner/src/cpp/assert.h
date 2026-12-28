@@ -1,11 +1,15 @@
 // Used while the editor runs your tests, in place of the system's <assert.h>.
 // It works the same, but also reports both sides of a failed comparison.
 #if !defined(__cplusplus) || __cplusplus < 202002L
-// Tests have to fail even if the project turns assertions off.
+// Tests have to fail even if the project turns assertions off. But a program does what it says.
+#ifdef EDITOR_TEST_RUN
 #pragma push_macro("NDEBUG")
 #undef NDEBUG
 #include_next <assert.h>
 #pragma pop_macro("NDEBUG")
+#else
+#include_next <assert.h>
+#endif
 #else
 #ifndef EDITOR_TEST_ASSERT_H
 #define EDITOR_TEST_ASSERT_H
@@ -112,13 +116,6 @@ inline std::string note;
 
 template <class T> inline constexpr bool is_number = std::is_arithmetic_v<std::remove_cvref_t<T>> || std::is_enum_v<std::remove_cvref_t<T>>;
 
-// A function, so a comma that isn't inside anything can't make the condition disappear. It takes
-// `const T&` because a bit-field, as in `a ? flags.b : flags.c`, can't be passed in another way.
-template <class T> constexpr bool holds(const T& condition) {
-    if constexpr (requires { static_cast<bool>(condition); }) return static_cast<bool>(condition);
-    else return static_cast<bool>(const_cast<T&>(condition));
-}
-
 template <class L> struct Left {
     const L& value;
 
@@ -140,11 +137,9 @@ template <class L> struct Left {
         if constexpr (std::is_pointer_v<L> && std::is_integral_v<std::remove_cvref_t<R>>) return keep(value op static_cast<L>(nullptr), null); \
         else EDITOR_TEST_PLAIN(op) \
     }
-    // The result of <=> can only be compared with the literal 0. And an operator may have been
-    // written without const.
+    // The result of <=> can only be compared with the literal 0.
 #define EDITOR_TEST_PLAIN(op) \
-        if constexpr (!requires { value op other; } && requires { const_cast<L&>(value) op other; }) return keep(static_cast<bool>(const_cast<L&>(value) op other), other); \
-        else if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<R>>) return keep(value op 0, other); \
+        if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<R>>) return keep(value op 0, other); \
         else if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<L>>) return keep(0 op other, other); \
         else return keep(static_cast<bool>(value op other), other);
     EDITOR_TEST_COMPARE(==)
@@ -161,19 +156,13 @@ template <class L> struct Left {
 #undef EDITOR_TEST_PLAIN
     // These bind less tightly than a comparison, so they see this instead of the value.
 #define EDITOR_TEST_BITS(op) \
-    template <class R> requires(is_number<R>) constexpr decltype(auto) operator op(const R& other) && { \
-        if constexpr (requires { value op other; }) return value op other; \
-        else return const_cast<L&>(value) op other; \
-    } \
-    template <class R> requires(!is_number<R>) constexpr decltype(auto) operator op(R&& other) && { \
-        if constexpr (requires { value op std::forward<R>(other); }) return value op std::forward<R>(other); \
-        else return const_cast<L&>(value) op std::forward<R>(other); \
-    }
+    template <class R> requires(is_number<R>) constexpr decltype(auto) operator op(const R& other) && { return value op other; } \
+    template <class R> requires(!is_number<R>) constexpr decltype(auto) operator op(R&& other) && { return value op std::forward<R>(other); }
     EDITOR_TEST_BITS(&)
     EDITOR_TEST_BITS(|)
     EDITOR_TEST_BITS(^)
 #undef EDITOR_TEST_BITS
-    constexpr explicit operator bool() const { return holds(value); }
+    constexpr explicit operator bool() const { return static_cast<bool>(value); }
 };
 
 struct Start {
@@ -212,6 +201,12 @@ constexpr bool begin() {
     return true;
 }
 
+// A function, so a comma that isn't inside anything can't make the condition disappear. It takes
+// `const T&` because a bit-field, as in `a ? flags.b : flags.c`, can't be passed in another way.
+template <class T> constexpr bool holds(const T& condition) {
+    if constexpr (requires { static_cast<bool>(condition); }) return static_cast<bool>(condition);
+    else return static_cast<bool>(const_cast<T&>(condition));
+}
 template <class T> constexpr bool holds(const T& condition, std::string_view text) {
     bool ok = holds(condition);
     if (!ok && !std::is_constant_evaluated()) note = text;
@@ -222,7 +217,11 @@ template <class T> constexpr bool holds(const T& condition, std::string_view tex
 #endif
 
 #undef assert
+#if defined(NDEBUG) && !defined(EDITOR_TEST_RUN)
+#define assert(...) ((void)0)
+#else
 #define assert(...) \
     ((::editor_test::begin() && ::editor_test::holds(::editor_test::Start{} <= __VA_ARGS__)) \
          ? (void)0 : ::editor_test::fail(#__VA_ARGS__, __FILE__, __LINE__))
+#endif
 #endif

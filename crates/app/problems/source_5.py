@@ -49,9 +49,33 @@ class Counted(list):
     def copy(self):
         return self[:]
 
+    def after(self, i):
+        # What comes after it has to move.
+        return len(range(len(self))[i:]) if i >= 0 else min(-i, len(self))
+
     def pop(self, i=-1):
-        self.looks += 1
+        self.looks += self.after(i)
         return self.bare(list.pop(self, i))
+
+    def __delitem__(self, i):
+        # Cutting off the end moves nothing.
+        start, stop, step = i.indices(len(self)) if isinstance(i, slice) else (0, 0, 0)
+        self.looks += self.after(i) if not step else len(self) - max(start, stop) if step == 1 else len(self)
+        list.__delitem__(self, i)
+
+    def __setitem__(self, i, items):
+        if isinstance(i, slice):
+            items = list(items)
+            start, stop, step = i.indices(len(self))
+            self.looks += len(items) + (len(self) - max(start, stop) if len(items) != len(range(start, stop, step)) else 0)
+        list.__setitem__(self, i, items)
+
+    def remove(self, item):
+        del self[self.index(item)]
+
+    def insert(self, i, item):
+        self.looks += 1 + self.after(i)
+        list.insert(self, i, item)
 
     def reverse(self):
         self.looks += len(self)
@@ -278,7 +302,8 @@ return low
 for i in range(len(numbers)):
     if numbers[i] >= target: return i
 return len(numbers)
-""", helpers=COUNTED, wrong=["low, high = 0, len(numbers) - 1\nwhile low < high:\n    middle = (low + high) // 2\n    if numbers[middle] < target: low = middle + 1\n    else: high = middle\nreturn low"])
+""", helpers=COUNTED, wrong=["offset = 0\nwhile numbers:\n    middle = len(numbers) // 2\n    if numbers[middle] < target: offset += middle + 1; numbers[:middle + 1] = []\n    else: numbers[middle:] = []\nreturn offset",
+            "low, high = 0, len(numbers) - 1\nwhile low < high:\n    middle = (low + high) // 2\n    if numbers[middle] < target: low = middle + 1\n    else: high = middle\nreturn low"])
 
 P("search-a-2d-matrix", "contains(grid, target)", """
 Every row of the grid is in order, and each row starts with a bigger number than the one before ends with. Return True if the target is in the grid. Don't look at every number. Taking a slice counts as looking at everything in it.
@@ -400,7 +425,9 @@ while low < high:
 return numbers[low]
 """, slow="""
 return min(numbers)
-""", helpers=COUNTED, wrong=["low, high = 0, len(numbers) - 1\nwhile low < high:\n    middle = (low + high) // 2\n    if numbers[middle] >= numbers[low]: low = middle + 1\n    else: high = middle\nreturn numbers[low]",
+""", helpers=COUNTED, wrong=["first = numbers[0]\nnumbers.remove(first)\nif not numbers: return first\nlow, high = 0, len(numbers) - 1\nwhile low < high:\n    middle = (low + high) // 2\n    if numbers[middle] > numbers[high]: low = middle + 1\n    else: high = middle\nreturn min(first, numbers[low])",
+            "first = numbers.pop(0)\nif not numbers: return first\nlow, high = 0, len(numbers) - 1\nwhile low < high:\n    middle = (low + high) // 2\n    if numbers[middle] > numbers[high]: low = middle + 1\n    else: high = middle\nreturn min(first, numbers[low])",
+            "low, high = 0, len(numbers) - 1\nwhile low < high:\n    middle = (low + high) // 2\n    if numbers[middle] >= numbers[low]: low = middle + 1\n    else: high = middle\nreturn numbers[low]",
             "numbers.sort()\nreturn numbers[0]", "numbers.sort(key=lambda n: -n)\nreturn numbers[-1]", "from heapq import heapify\nheapify(numbers)\nreturn numbers[0]",
             "return min([numbers.pop() for _ in range(len(numbers))])", "return min(numbers * 1)"])
 

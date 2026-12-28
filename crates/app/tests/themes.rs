@@ -34,6 +34,7 @@ fn a_theme_is_copied_only_once() {
     let unknown = r##"{ "colors": { "brand new": "#000002" } }"##;
     for (case, locked, theirs) in [("fine", None, theirs), ("settings", Some("settings.json"), theirs), ("theme", Some("themes/My theme.json"), theirs), ("unknown", None, unknown)] {
         let folder = std::env::temp_dir().join(format!("editor-themes-{}/{case}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
         let config = folder.join("config");
         fs::create_dir_all(config.join("themes")).unwrap();
         // SAFETY: this is the only test in this program, and no other thread is running.

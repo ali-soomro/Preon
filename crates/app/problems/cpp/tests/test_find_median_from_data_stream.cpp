@@ -273,7 +273,7 @@ void test_random_12() {
     assert(finder.find_median() == 6.0);
 }
 
-void test_two_at_once() {
+void test_two_of_them_share_nothing() {
     MedianFinder finder;
     finder.add(1);
     assert(finder.find_median() == 1.0);

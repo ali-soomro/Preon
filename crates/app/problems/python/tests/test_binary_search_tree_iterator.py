@@ -226,7 +226,7 @@ def test_random_12():
     assert numbers.has_next() == False
 
 
-def test_two_at_once():
+def test_two_of_them_share_nothing():
     numbers = InOrder(tree(36, -4))
     assert numbers.next() == -4
     other_numbers = InOrder(tree(-19))
