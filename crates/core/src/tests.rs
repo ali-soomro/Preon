@@ -412,6 +412,28 @@ fn cutting_lines() {
 }
 
 #[test]
+fn copied_lines_are_pasted_as_lines() {
+    for (before, lines, after) in [
+        ("one\n  tw|o", "  x\n", "one\n  x\n  tw|o"),
+        ("one|", "x\n", "x\none|"),
+        ("|one\ntwo", "x\n", "x\n|one\ntwo"),
+        ("one\r\nt|wo", "x\n", "one\r\nx\r\nt|wo"),
+        // One for each, or all of them for each. Two cursors in one line get it once.
+        ("a|\nb|", "x\ny\n", "x\na|\ny\nb|"),
+        ("a|\nb|", "x\n", "x\na|\nx\nb|"),
+        ("a|b|\nc", "x\n", "x\na|b|\nc"),
+        // What's selected is replaced.
+        ("a[b]c", "x\n", "ax\n|c"),
+    ] {
+        let mut document = doc(before);
+        document.paste_lines(lines);
+        assert_eq!(show(&document), after);
+        document.undo();
+        assert_eq!(show(&document), before);
+    }
+}
+
+#[test]
 fn cursors_that_meet_become_one() {
     let mut document = doc("a|b|c");
     document.delete(Motion::Left);

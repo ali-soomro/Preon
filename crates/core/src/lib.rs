@@ -454,17 +454,36 @@ impl Document {
         if self.selections.len() > 1 && lines.len() == self.selections.len() {
             self.insert_each(|_, i| lines[i].to_string(), Kind::Other);
         } else {
-            let unix = text.replace("\r\n", "\n");
-            let like = |document: &Self, i: usize| {
-                // Nothing to go by.
-                if document.line_count() == 1 {
-                    return text.to_string();
-                }
-                let ending = document.line_ending(document.line_of(document.selections[i].range().start));
-                if ending == "\n" { unix.clone() } else { unix.replace('\n', ending) }
-            };
-            self.insert_each(like, Kind::Other);
+            self.insert_each(|document, i| document.like(text, document.selections[i].range().start), Kind::Other);
         }
+    }
+
+    /// Pastes whole lines, which were copied or cut without selecting anything, above the ones the
+    /// cursors are in. Those stay where they are in their lines.
+    pub fn paste_lines(&mut self, text: &str) {
+        if self.selections.iter().any(|selection| !selection.is_empty()) {
+            return self.paste(text);
+        }
+        let mut into: Vec<usize> = self.selections.iter().map(|s| self.line_of(s.head)).collect();
+        into.dedup();
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let each = into.len() > 1 && lines.len() == into.len();
+        let edits = into.iter().enumerate().map(|(i, line)| {
+            let at = self.line_start(*line);
+            Edit { range: at..at, text: self.like(if each { lines[i] } else { text }, at) }
+        });
+        self.edit(edits.collect());
+    }
+
+    /// The text with line endings like those around `at`.
+    fn like(&self, text: &str, at: usize) -> String {
+        // Nothing to go by.
+        if self.line_count() == 1 {
+            return text.to_string();
+        }
+        let unix = text.replace("\r\n", "\n");
+        let ending = self.line_ending(self.line_of(at));
+        if ending == "\n" { unix } else { unix.replace('\n', ending) }
     }
 
     /// Starts a new line with the current line's indentation.

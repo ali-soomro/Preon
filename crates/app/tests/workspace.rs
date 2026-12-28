@@ -1986,6 +1986,24 @@ fn backticks_show_the_tests_in_code(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_copied_line_is_pasted_as_a_line(cx: &mut TestAppContext) {
+    let path = folder("lines").join("a.py");
+    fs::write(&path, "    x = 1\ny = 2\n").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    // Duplicates the line, from the end of it.
+    cx.simulate_keystrokes("cmd-right cmd-c cmd-v");
+    assert_eq!(text(&w, cx), "    x = 1\n    x = 1\ny = 2\n");
+    cx.simulate_input("0");
+    assert_eq!(text(&w, cx), "    x = 1\n    x = 10\ny = 2\n");
+    // Moves one.
+    cx.simulate_keystrokes("cmd-x down cmd-left right cmd-v");
+    assert_eq!(text(&w, cx), "    x = 1\ny = 2\n    x = 10\n");
+    // What was selected goes where the cursor is.
+    cx.simulate_keystrokes("cmd-up cmd-right shift-left cmd-c cmd-v cmd-v");
+    assert_eq!(text(&w, cx), "    x = 11\ny = 2\n    x = 10\n");
+}
+
+#[gpui::test]
 fn cutting_leaves_other_cursors_alone(cx: &mut TestAppContext) {
     let file = folder("cutting").join("a.txt");
     fs::write(&file, "foo\nbar\nbaz").unwrap();

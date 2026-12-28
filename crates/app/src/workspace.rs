@@ -2966,6 +2966,16 @@ fn colours(path: Option<&Path>, document: &Document) -> Option<Colours> {
     Some(Colours { id: NEXT.fetch_add(1, Ordering::Relaxed), grammar, tree: None, parsing: None, outdated: true })
 }
 
+/// Marks text on the clipboard as whole lines, copied without selecting them.
+const LINES: &str = "preon-lines";
+
+fn copied(document: &Document, one_line: bool) -> ClipboardItem {
+    if one_line || document.selections().iter().any(|selection| !selection.is_empty()) {
+        return ClipboardItem::new_string(document.copy());
+    }
+    ClipboardItem::new_string_with_metadata(document.copy(), LINES.into())
+}
+
 /// Commands that work in any text, from a whole file to the find box. Returns whether
 /// this was one of them.
 pub(crate) fn edit_text(document: &mut Document, command: Command, page: isize, one_line: bool, cx: &mut App) -> bool {
@@ -2977,15 +2987,19 @@ pub(crate) fn edit_text(document: &mut Document, command: Command, page: isize, 
             Redo => {
                 document.redo();
             }
-            Copy => cx.write_to_clipboard(ClipboardItem::new_string(document.copy())),
+            Copy => cx.write_to_clipboard(copied(document, one_line)),
             Cut => {
-                cx.write_to_clipboard(ClipboardItem::new_string(document.copy()));
+                cx.write_to_clipboard(copied(document, one_line));
                 document.cut();
             }
             Paste => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    let text = if one_line { text.lines().next().unwrap_or("").to_string() } else { text };
-                    document.paste(&text);
+                let item = cx.read_from_clipboard();
+                let lines = item.as_ref().and_then(ClipboardItem::metadata).is_some_and(|about| about == LINES);
+                match item.and_then(|item| item.text()) {
+                    Some(text) if one_line => document.paste(text.lines().next().unwrap_or("")),
+                    Some(text) if lines => document.paste_lines(&text),
+                    Some(text) => document.paste(&text),
+                    None => {}
                 }
             }
             DeleteLeft => document.delete(Motion::Left),
