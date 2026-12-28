@@ -1521,14 +1521,33 @@ impl Job {
 
     fn compile_errors(&self, log: &str) {
         static ERROR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?):(\d+):\d+: (?:fatal )?error: (.+)$").unwrap());
-        let mut any = false;
-        for found in log.lines().filter_map(|line| ERROR.captures(line)).take(20) {
-            any = true;
-            let place = (tidy(PathBuf::from(&found[1])), found[2].parse().unwrap_or(1));
-            self.report(TestResult {
-                place: Some(place),
-                ..failed("Compiler error".into(), found[3].to_string(), Duration::ZERO, String::new())
-            }, None, None);
+        // Where your code led to an error inside a header, such as one of the standard library.
+        static CAUSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?):(\d+):\d+: note: .*(?:requested here|expanded from .*)$").unwrap());
+        let place = |found: &regex::Captures| (tidy(PathBuf::from(&found[1])), found[2].parse().unwrap_or(1));
+        let folders: Vec<&Path> = self.other.iter().chain([&self.file]).filter_map(|file| file.parent()).collect();
+        let is_yours = |file: &Path| folders.iter().any(|folder| file.starts_with(folder));
+        let mut errors: Vec<((PathBuf, usize), String, Option<bool>)> = vec![];
+        for line in log.lines() {
+            if let Some(found) = ERROR.captures(line) {
+                let place = place(&found);
+                let elsewhere = (!is_yours(&place.0)).then_some(false);
+                errors.push((place, found[3].to_string(), elsewhere));
+            } else if let Some((there, _, moved @ Some(false))) = errors.last_mut()
+                && let Some(cause) = CAUSE.captures(line).map(|found| place(&found)).filter(|cause| is_yours(&cause.0))
+            {
+                (*there, *moved) = (cause, Some(true));
+            }
+        }
+        let any = !errors.is_empty();
+        // One line of yours can lead to several errors in there. The first says the most.
+        let mut led = vec![];
+        errors.retain(|(place, _, moved)| {
+            let again = *moved == Some(true) && led.contains(place);
+            led.push(place.clone());
+            !again
+        });
+        for (place, message, _) in errors.into_iter().take(20) {
+            self.report(TestResult { place: Some(place), ..failed("Compiler error".into(), message, Duration::ZERO, String::new()) }, None, None);
         }
         if !any {
             let message = if log.contains("_main\"") || log.contains("undefined reference to `main'") {

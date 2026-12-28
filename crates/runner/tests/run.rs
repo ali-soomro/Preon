@@ -197,6 +197,20 @@ fn a_python_test_that_never_ends_shows_what_it_printed() {
 }
 
 #[test]
+fn an_error_in_a_header_leads_to_your_line() {
+    let start = "#include <unordered_set>\n#include <utility>\n#include <cassert>\nusing namespace std;\n";
+    let file = write("header_error.cpp", &format!("{start}\nvoid test_a() {{\n    unordered_set<pair<int, int>> seen;\n    seen.insert({{1, 2}});\n    int x = nope; int y = nope;\n}}\n"));
+    let (results, _) = run(&file);
+    let places: Vec<usize> = results.iter().map(|result| {
+        assert_eq!((result.name.as_str(), &result.place.as_ref().unwrap().0), ("Compiler error", &file), "{result:?}");
+        line(result)
+    }).collect();
+    // Both of the last line, and one for each line that uses the set.
+    assert!(places.iter().filter(|line| **line == 9).count() == 2 && places.contains(&7), "{results:?}");
+    assert!(places.len() <= 4, "{results:?}");
+}
+
+#[test]
 fn cpp_problems_and_c() {
     let file = write("broken.cpp", "void test_a() {\n    int x = \"text\";\n    missing();\n}\n");
     let (results, note) = run(&file);
