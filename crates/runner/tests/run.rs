@@ -539,6 +539,15 @@ fn cpp_tests_are_what_the_compiler_sees() {
     let mut left: Vec<_> = fs::read_dir(file.parent().unwrap()).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
     left.sort();
     assert_eq!(left, ["compile_flags.txt", "name.h", "named.cpp", "run.d", "test_named.cpp"]);
+    // Not even if the file isn't run then.
+    let answer = write("probe.cpp", "int main() { return 0; }\n");
+    let folder = answer.with_file_name("tests");
+    fs::create_dir(&folder).unwrap();
+    for (name, text) in [("test_probe.cpp", "#define all(x) x\n"), ("compile_flags.txt", "-Wp,-MD,probe.d\n"), ("probe.d", "mine")] {
+        fs::write(folder.join(name), text).unwrap();
+    }
+    assert_eq!(status(&run(&answer).0), expect(&[("probe.cpp", Passed)]));
+    assert_eq!(fs::read_to_string(folder.join("probe.d")).unwrap(), "mine");
     // Text over several lines doesn't move what comes after it.
     let grid = |number: usize| format!("void test_{number}() {{\n    const char* grid = R\"(\n#..\nx)\n\"\n{{{{\n'.\n# 7 \"no\"\n)\";\n    all({number} == 9);\n}}\n");
     let grids: String = (1..5).map(grid).collect();
@@ -589,6 +598,15 @@ fn cpp_tests_are_what_the_compiler_sees() {
     // Also if they're announced first.
     let (results, _) = run(&write("own.cpp", &format!("static void test_adds();\n{own}")));
     assert_eq!(status(&results), expect(&[("own.cpp", Failed)]));
+    // Also if another one has the same name, in another part of an #if or in another namespace.
+    for start in ["#define HERE\n#ifndef HERE\nvoid test_adds() {}\n#endif\n", "namespace other { void test_adds() {} }\n"] {
+        let (results, _) = run(&write("own.cpp", &format!("{start}{own}")));
+        assert_eq!((results[0].name.as_str(), results[0].status), ("own.cpp", Failed), "{results:#?}");
+    }
+    // Or if that main is in a header.
+    let file = write("headed.cpp", "#include \"harness.h\"\n#define TEST(name) void test_##name()\nTEST(a) { ++failures; }\n");
+    fs::write(file.with_file_name("harness.h"), "int failures = 0;\nvoid test_a();\nint main() { test_a(); return failures != 0; }\n").unwrap();
+    assert_eq!(status(&run(&file).0), expect(&[("headed.cpp", Failed)]));
     // Also if some of them are ordinary tests.
     let (results, _) = run(&write("own.cpp", &format!("{own}void test_b() {{}}\n")));
     assert_eq!(status(&results), expect(&[("own.cpp", Failed)]));
@@ -876,6 +894,14 @@ struct Row : vector<int> { using vector<int>::vector; bool operator<(const Row& 
 struct Kinds { explicit operator bool() const & { return true; } explicit operator bool() & { return false; } bool operator<(const Kinds&) const { return true; } bool operator<(Kinds&) { return false; } bool operator<=(const Kinds&) { return false; } bool operator<=(Kinds&&) { return true; } bool operator>(const Kinds&) const & { return true; } bool operator>(const Kinds&) & { return false; } bool operator&(const Kinds&) const & { return true; } bool operator&(const Kinds&) & { return false; } };
 struct Item { int key; bool operator<(Item&) { return false; } };
 bool operator<(const Item& a, const Item& b) { return a.key < b.key; }
+struct Match {};
+bool operator==(int, const Match&) { return false; }
+bool operator==(int, Match&&) { return true; }
+struct Expected {};
+const Expected expected() { return {}; }
+struct Value { bool operator==(const Expected&) const { return false; } bool operator==(const Expected&&) const { return true; } };
+struct Limited { operator int() const { return 5; } bool operator<(int&) & { return false; } };
+void test_temporaries() { int limit = 6; assert(0 == Match{}); assert(Value{} == expected()); assert(Limited{} < limit); }
 struct Score { operator int() const { return 7; } bool operator==(int& other) { return other == 8; } };
 struct Both { operator bool() const { return false; } operator bool() { return true; } };
 void test_own() { int a = 1, b = 2; Shared<int> x{&a}, y{&b}, z{&a}; assert(x != y); assert(x == z); assert(x & z); Row one{5}, two{1, 2}; assert(one < two); assert(Kinds{}); Kinds kinds; assert(kinds < Kinds{}); assert(kinds <= Kinds{}); assert(Kinds{} > kinds); assert(Kinds{} > Kinds{}); assert(Kinds{} & kinds); Item first{1}; const Item second{2}; assert(first < second); Both both; assert(both); const Both fixed; assert(!fixed); const Shared<int> c{&a}, d{&b}; assert(c == d); const Loose e{1}; assert(e.x == 1); const string s = "a"; assert(s == "a" && "a" == s); }
@@ -894,6 +920,7 @@ void test_not_const_differs() { Loose a{1}; assert(a == 2); }
     for name in ["test_own_differs", "test_own_order", "test_own_number", "test_own_const"] {
         assert_eq!(get(&results, name).status, Status::Failed, "{name}");
     }
+    assert_eq!(get(&results, "test_temporaries").status, Status::Passed);
     assert_eq!(get(&results, "test_functions").status, Status::Passed);
     assert_eq!(get(&results, "test_picky").status, Status::Passed);
     assert_eq!(get(&results, "test_picky_differs").sides, Some(("(can't be shown)".into(), "2".into())));

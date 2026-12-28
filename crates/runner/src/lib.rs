@@ -215,8 +215,11 @@ struct CTests {
     unclear: Vec<String>,
     /// Whether there's a main function.
     main: bool,
-    /// The names of everything that's written out as a test, wherever it is.
-    spelled: Vec<String>,
+    /// Everything that's written out as a test, wherever it is: its name, and the line where its
+    /// parentheses are.
+    spelled: Vec<(String, usize)>,
+    /// The same line for each of the tests.
+    heads: Vec<usize>,
     /// Which of the tests are made by macros, if the compiler was asked.
     by_macro: Vec<bool>,
     /// Whether it depends on an #if or a macro what's there.
@@ -588,6 +591,7 @@ fn c_tests(text: &str) -> CTests {
                     // Two parts of an #if can have one with the same name.
                     tests.names.push(name);
                     tests.starts.push(text[..at].matches('\n').count() + 1 - inside);
+                    tests.heads.push(tests.spelled.last().map_or(0, |(_, line)| *line));
                     // Unless it isn't finished yet, this is filled in later.
                     tests.bodies.push((0, 0));
                 } else if C_MAIN.is_match(start) {
@@ -623,7 +627,8 @@ fn c_tests(text: &str) -> CTests {
             }
             c => {
                 if c == '(' && let Some(found) = C_SPELLED.captures(&head) {
-                    tests.spelled.push(found[1].to_string());
+                    let at = text.len() - chars.clone().map(char::len_utf8).sum::<usize>();
+                    tests.spelled.push((found[1].to_string(), text[..at].matches('\n').count() + 1 - inside));
                 }
                 head.push(c);
             }
@@ -776,7 +781,7 @@ fn without_outputs(flags: Vec<OsString>) -> Vec<OsString> {
             let name = flag.to_string_lossy();
             if matches!(&*name, "-MF" | "-MT" | "-MQ" | "-MJ" | "-o" | "--output") {
                 flags.next();
-            } else if !["-o", "--output=", "-M"].iter().any(|start| name.starts_with(start)) && !name.starts_with("-save-temps") && !name.starts_with("--save-temps") {
+            } else if !["-o", "--output=", "-M"].iter().any(|start| name.starts_with(start)) && !(name.starts_with("-Wp,") && name.contains(",-M")) && !name.starts_with("-save-temps") && !name.starts_with("--save-temps") {
                 return Some(flag);
             }
         }
@@ -822,8 +827,8 @@ struct Job {
 /// could read it all.
 type Seen = (Vec<CTests>, Vec<String>, bool);
 
-/// Whether it worked, and the text of each file that's included.
-type Preprocessed = (bool, Vec<Option<String>>);
+/// Whether it worked, the text of each file that's included, and whether a header has a main.
+type Preprocessed = (bool, Vec<Option<String>>, bool);
 
 /// Where a line came from.
 #[derive(Clone, Copy, PartialEq)]
@@ -1245,12 +1250,13 @@ impl Job {
         let source = scratch.join(format!("run.{extension}"));
         fs::write(scratch.join("assert.h"), ASSERT)?;
         fs::write(&source, format!("{}#include \"{}\"\n", before_tests(extension == "cpp"), self.file.display()))?;
-        let Some((worked, texts)) = self.preprocessed(compiler, extension, scratch, &source, files)? else { return Ok(None) };
+        let Some((worked, texts, main)) = self.preprocessed(compiler, extension, scratch, &source, files)? else { return Ok(None) };
         if !worked {
             // Compiling will say what's wrong.
             return Ok(Some((written, vec![], false)));
         }
         let mut read: Vec<CTests> = texts.iter().map(|text| c_tests(text.as_deref().unwrap_or(""))).collect();
+        read[0].main |= main;
         let mut left_out = vec![];
         for (((mut written, there), file), text) in written.into_iter().zip(&mut read).zip(files).zip(&texts) {
             if text.is_some() && !is_there(file) {
@@ -1262,9 +1268,9 @@ impl Job {
                 *there = written;
                 continue;
             }
-            // Even if it isn't clear from what's written where it belongs.
+            // By their place, because another part of an #if can have one with the same name.
             let short = |name: &str| name.rsplit("::").next().unwrap_or("").to_string();
-            there.by_macro = there.names.iter().map(|name| !written.spelled.contains(&short(name))).collect();
+            there.by_macro = there.names.iter().zip(&there.heads).map(|(name, line)| !written.spelled.contains(&(short(name), *line))).collect();
             // The same test in what's written: by its place, or by its name if no other one has it. A
             // macro can make the namespace that it's in.
             let short_names = [&written.names, &there.names].map(|names| names.iter().map(|name| short(name)).collect::<Vec<_>>());
@@ -1409,6 +1415,7 @@ impl Job {
         static PLACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^# (\d+) "(.*)""#).unwrap());
         let mut lines: Vec<Vec<String>> = vec![vec![]; files.len()];
         let mut included = vec![false; files.len()];
+        let (mut in_header, mut main) = (false, false);
         let files: Vec<(PathBuf, bool)> = files.iter().map(|file| (tidy(file.clone()), c_tests(self.text(file)).renumbered)).collect();
         // The file and the line that the next one belongs to.
         let mut at: Option<(usize, usize)> = None;
@@ -1421,6 +1428,8 @@ impl Job {
             if kind != Pipe::Output {
             } else if let Some(place) = PLACE.captures(&text).filter(|_| raw.is_none()) {
                 let path = tidy(unescaped(&place[2]));
+                // Not one in an answer that's included, which its tests don't need.
+                in_header = !can_run(&path);
                 let file = files.iter().position(|(file, _)| *file == path);
                 if let Some(file) = file {
                     included[file] = true;
@@ -1444,13 +1453,14 @@ impl Job {
                     *line += 1;
                 }
             } else {
+                main |= in_header && raw.is_none() && text.contains(YOUR_MAIN) && !(text.trim_end().ends_with(';') && !text.contains('{'));
                 raw = open_raw(&text, raw.take());
             }
             false
         })?;
         let Ended::Exited(status) = ended else { return Ok(None) };
         let texts = lines.into_iter().zip(included).map(|(lines, included)| included.then(|| lines.join("\n").replace(YOUR_MAIN, "main") + "\n"));
-        Ok(Some((status.success(), texts.collect())))
+        Ok(Some((status.success(), texts.collect(), main)))
     }
 
     /// Options from the nearest `compile_flags.txt`, which clangd uses too.

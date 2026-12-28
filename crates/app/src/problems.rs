@@ -131,7 +131,9 @@ fn uses_test_globally(code: &str) -> bool {
     for c in code.chars() {
         match c {
             '{' | '(' | '[' => {
-                let seen = c == '{' && OUTSIDE.captures(&outside).is_some_and(|found| found.name("own").is_none());
+                // `auto [a, b] = ...` makes names outside too.
+                let names = || outside.trim_end().trim_end_matches('&').trim_end().ends_with("auto");
+                let seen = c == '[' && names() || c == '{' && OUTSIDE.captures(&outside).is_some_and(|found| found.name("own").is_none());
                 hidden.push(!seen);
                 outside.push(c);
             }
@@ -151,7 +153,7 @@ fn uses_test_globally(code: &str) -> bool {
     }
     // Not one in something else, such as `mine::test` or `thing.test`, or one that's only used.
     let own = |before: &str| {
-        let start = before.rsplit([';', '{', '}', ',']).next().unwrap_or("").trim_start();
+        let start = before.rsplit([';', '{', '}', ',', '[']).next().unwrap_or("").trim_start();
         // `namespace test {` can be opened again, but not after `namespace test = ...`.
         let reopened = before.trim_end().ends_with("namespace") && !outside[before.len() + "test".len()..].trim_start().starts_with('=');
         !reopened && (start.starts_with("using ") || !start.contains('=') && !["::", ".", "->"].iter().any(|mark| before.trim_end().ends_with(mark)))
@@ -614,6 +616,15 @@ impl Workspace {
         let tab = |this: &Self, path: &Path| this.tabs.iter().position(|tab| tab.path.as_deref().is_some_and(|open| is_same(open, path)));
         let (main, tests) = (tab(self, &path), tab(self, &tests_path));
         let (found, found_tests) = (files::stamp(&path), files::stamp(&tests_path));
+        // Another program can have written in it since. Then that's what counts.
+        if let Some((index, stamp)) = main.zip(found)
+            && self.tabs[index].disk != found
+            && !self.tabs[index].document.is_modified()
+            && self.tabs[index].saving.is_none()
+        {
+            let now = files::read_config(&path)?;
+            self.show_new_contents(index, &now, stamp);
+        }
 
         let text = match main {
             Some(index) => self.tabs[index].document.snapshot().to_string(),
@@ -987,7 +998,7 @@ mod tests {
         ] {
             assert!(version.renewed_tests(&format!("{old}\n\n#include \"mine.h\"\n"), answer).contains(OLD_SPACE), "{answer}");
         }
-        for answer in ["int test = 1;", "struct test {};", "extern \"C\" { int test(); }", "enum { test };", "namespace other {}\nnamespace test = other;", "enum { one = 1, test };", "namespace calc { void test() {} }\nusing calc::test;", "int one = 1, test = 2;", "enum Kind : int { one, test };", "  # define test 1", "void f() {\n#if A\n}\n#else\n}\n#endif\nint test;"] {
+        for answer in ["int test = 1;", "struct test {};", "extern \"C\" { int test(); }", "enum { test };", "const auto& [one, test] = pair{1, 2};", "namespace other {}\nnamespace test = other;", "enum { one = 1, test };", "namespace calc { void test() {} }\nusing calc::test;", "int one = 1, test = 2;", "enum Kind : int { one, test };", "  # define test 1", "void f() {\n#if A\n}\n#else\n}\n#endif\nint test;"] {
             assert!(!version.renewed_tests(&format!("{old}\n\n#include \"mine.h\"\n"), answer).contains(OLD_SPACE), "{answer}");
         }
         // It isn't there if they don't, because an answer can have a function with that name.
