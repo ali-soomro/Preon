@@ -503,7 +503,8 @@ pub fn completions(value: &Value) -> Vec<Completion> {
             }
             let text = edit["newText"].as_str().or(item["insertText"].as_str()).unwrap_or(&label).to_string();
             Some(Completion {
-                detail: item["detail"].as_str().unwrap_or("").to_string(),
+                // For an import that's added, this says from where.
+                detail: item["labelDetails"]["description"].as_str().or(item["detail"].as_str()).unwrap_or("").to_string(),
                 filter: item["filterText"].as_str().unwrap_or(&label).to_string(),
                 sort: item["sortText"].as_str().unwrap_or(&label).to_string(),
                 range,
@@ -574,6 +575,13 @@ mod tests {
         let bytes = format!("Content-Length: {}\r\n\r\n{half}Content-Length: 1\r\n\r\n2", half.len());
         let mut input = bytes.as_bytes();
         assert_eq!((read_message(&mut input).unwrap(), read_message(&mut input).unwrap()), (Some(Value::Null), Some(json!(2))));
+    }
+
+    #[test]
+    fn an_import_says_where_it_is_from() {
+        let from = |module: &str| json!({ "label": "Counter", "detail": "Auto-import", "labelDetails": { "description": module } });
+        let found = completions(&json!([from("collections"), from("typing"), { "label": "x", "detail": "int" }]));
+        assert_eq!(found.iter().map(|item| item.detail.as_str()).collect::<Vec<_>>(), ["collections", "typing", "int"]);
     }
 
     #[test]
