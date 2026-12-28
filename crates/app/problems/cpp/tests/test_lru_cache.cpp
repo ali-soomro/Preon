@@ -290,7 +290,7 @@ void test_random_12() {
     cache.put(5, 34);
 }
 
-void test_two_at_once() {
+void test_two_of_them_share_nothing() {
     LRUCache cache(3);
     cache.put(3, 39);
     cache.put(5, 97);

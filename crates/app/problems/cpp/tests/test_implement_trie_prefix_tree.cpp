@@ -236,12 +236,13 @@ void test_random_12() {
     assert(trie.starts_with("abaa") == false);
 }
 
-void test_two_at_once() {
+void test_two_of_them_share_nothing() {
     Trie trie;
     trie.insert("a");
     assert(trie.starts_with("a") == true);
     assert(trie.search("a") == true);
     assert(trie.starts_with("a") == true);
+    trie.insert("aba");
     Trie other_trie;
     other_trie.insert("ab");
     other_trie.insert("ab");
@@ -251,7 +252,6 @@ void test_two_at_once() {
     other_trie.insert("ab");
     other_trie.insert("bba");
     assert(other_trie.starts_with("bb") == true);
-    trie.insert("aba");
     assert(trie.starts_with("a") == true);
     trie.insert("bbb");
     assert(trie.search("a") == true);

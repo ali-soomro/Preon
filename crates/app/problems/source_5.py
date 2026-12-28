@@ -73,6 +73,23 @@ class Counted(list):
     def remove(self, item):
         del self[self.index(item)]
 
+    def append(self, item):
+        self.looks += 1
+        list.append(self, item)
+
+    def extend(self, items):
+        items = list(items)
+        self.looks += len(items)
+        list.extend(self, items)
+
+    def __iadd__(self, items):
+        self.extend(items)
+        return self
+
+    def __imul__(self, times):
+        self[:] = self * times
+        return self
+
     def insert(self, i, item):
         self.looks += 1 + self.after(i)
         list.insert(self, i, item)
@@ -302,7 +319,8 @@ return low
 for i in range(len(numbers)):
     if numbers[i] >= target: return i
 return len(numbers)
-""", helpers=COUNTED, wrong=["offset = 0\nwhile numbers:\n    middle = len(numbers) // 2\n    if numbers[middle] < target: offset += middle + 1; numbers[:middle + 1] = []\n    else: numbers[middle:] = []\nreturn offset",
+""", helpers=COUNTED, wrong=["from bisect import bisect_left\nextra = (1 << len(numbers).bit_length()) - len(numbers)\nnumbers.extend([float('inf')] * extra)\nfound = bisect_left(numbers, target)\ndel numbers[-extra:]\nreturn found",
+            "offset = 0\nwhile numbers:\n    middle = len(numbers) // 2\n    if numbers[middle] < target: offset += middle + 1; numbers[:middle + 1] = []\n    else: numbers[middle:] = []\nreturn offset",
             "low, high = 0, len(numbers) - 1\nwhile low < high:\n    middle = (low + high) // 2\n    if numbers[middle] < target: low = middle + 1\n    else: high = middle\nreturn low"])
 
 P("search-a-2d-matrix", "contains(grid, target)", """
@@ -386,6 +404,13 @@ few_looks:
   first, last = positions(numbers, 7)
   assert (first, last) == (1, 99_998)
   assert numbers.looks <= 200, f"you looked at the list {numbers.looks} times"
+few_looks_near_the_end:
+  numbers = Counted(range(100_000))
+  first, last = positions(numbers, 99_998)
+  assert (first, last) == (99_998, 99_998)
+  first, last = positions(numbers, 200_000)
+  assert (first, last) == (-1, -1)
+  assert numbers.looks <= 400, f"you looked at the list {numbers.looks} times"
 """, """
 def first(value):
     low, high = 0, len(numbers)
@@ -399,7 +424,10 @@ return [a, b - 1] if a < b else [-1, -1]
 """, slow="""
 found = [i for i in range(len(numbers)) if numbers[i] == target]
 return [found[0], found[-1]] if found else [-1, -1]
-""", helpers=COUNTED, wrong=["def first(value):\n    low, high = 0, len(numbers)\n    while low < high:\n        middle = (low + high) // 2\n        if numbers[middle] < value: low = middle + 1\n        else: high = middle\n    return low\nreturn [first(target), first(target + 1) - 1]"])
+""", helpers=COUNTED, wrong=["from bisect import bisect_left, bisect_right\nn = len(numbers)\nnumbers.extend(numbers)\na, b = bisect_left(numbers, target, 0, n), bisect_right(numbers, target, n, 2 * n) - n\nreturn [a, b - 1] if a < b else [-1, -1]",
+            "from bisect import bisect_left, bisect_right\nn = len(numbers)\nnumbers += numbers\na, b = bisect_left(numbers, target, 0, n), bisect_right(numbers, target, n, 2 * n) - n\nreturn [a, b - 1] if a < b else [-1, -1]",
+            "from bisect import bisect_right\ntry: first = numbers.index(target)\nexcept ValueError: return [-1, -1]\nreturn [first, bisect_right(numbers, target) - 1]",
+            "def first(value):\n    low, high = 0, len(numbers)\n    while low < high:\n        middle = (low + high) // 2\n        if numbers[middle] < value: low = middle + 1\n        else: high = middle\n    return low\nreturn [first(target), first(target + 1) - 1]"])
 
 P("find-minimum-in-rotated-sorted-array", "smallest(numbers)", """
 A list of different numbers was in order, and then some of them were moved from the start to the end, or none. Return the smallest number. Halve what's left to search each time, instead of looking at every number. Taking a slice counts as looking at everything in it.

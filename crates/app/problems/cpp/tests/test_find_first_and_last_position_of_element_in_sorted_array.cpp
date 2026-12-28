@@ -6,6 +6,13 @@
 
 namespace preon_test {
 
+// range(2, 5) is {2, 3, 4}.
+vector<int> range(int start, int end, int step = 1) {
+    vector<int> items;
+    for (int i = start; step > 0 ? i < end : i > end; i += step) items.push_back(i);
+    return items;
+}
+
 template <class T> T joined(T first, const T& second) {
     first.insert(first.end(), second.begin(), second.end());
     return first;
@@ -62,6 +69,12 @@ void test_few_looks() {
         numbers[i] = 1;
         assert((positions(numbers, 7) == vector<int>{i + 1, 999'998}));
     }
+}
+
+void test_few_looks_near_the_end() {
+    vector<int> numbers = preon_test::range(0, 1'000'000);
+    for (int i = 999'999; i >= 900'000; i--) assert((positions(numbers, i) == vector<int>{i, i}));
+    for (int i = 0; i < 100'000; i++) assert((positions(numbers, 1'000'000 + i) == vector<int>{-1, -1}));
 }
 
 void test_at_the_start() {
@@ -231,6 +244,7 @@ void test_every_call_starts_fresh() {
                                test_random_15, test_random_16, test_random_17, test_random_18,
                                test_random_19, test_random_20, test_random_21, test_random_22,
                                test_random_23, test_random_24, test_random_25};
-    for (int i = 0; i < std::size(preon_tests); i++) preon_tests[i]();
-    for (int i = std::size(preon_tests); i--;) preon_tests[i]();
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

@@ -276,8 +276,8 @@ many_nodes:
   vector<int> items = range(0, 1'000);
   round_trip(vector<optional<int>>(items.begin(), items.end()));
 text_is_enough:
-  string text = serialized_elsewhere({1, 2, null, 3});
-  assert((level_order(deserialize(text)) == vector<optional<int>>{1, 2, null, 3}));
+  string text = serialized_elsewhere({123'456, -234'567, null, 345'678});
+  assert((level_order(deserialize(text)) == vector<optional<int>>{123'456, -234'567, null, 345'678}));
 """, wrong=["""
 unordered_map<string, TreeNode*> kept;
 

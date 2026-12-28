@@ -228,12 +228,13 @@ def test_random_12():
     assert trie.starts_with('abaa') == False
 
 
-def test_two_at_once():
+def test_two_of_them_share_nothing():
     trie = Trie()
     trie.insert('a')
     assert trie.starts_with('a') == True
     assert trie.search('a') == True
     assert trie.starts_with('a') == True
+    trie.insert('aba')
     other_trie = Trie()
     other_trie.insert('ab')
     other_trie.insert('ab')
@@ -243,7 +244,6 @@ def test_two_at_once():
     other_trie.insert('ab')
     other_trie.insert('bba')
     assert other_trie.starts_with('bb') == True
-    trie.insert('aba')
     assert trie.starts_with('a') == True
     trie.insert('bbb')
     assert trie.search('a') == True

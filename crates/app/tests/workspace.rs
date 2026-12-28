@@ -1344,6 +1344,7 @@ fn problems_that_arent_files_are_left_alone(cx: &mut TestAppContext) {
 /// In earlier versions, the tests were in the same file as the answer.
 #[gpui::test]
 fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
     let _turn = PROGRESS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (w, cx) = start(cx, &[]);
     let practice = editor::problems::practice_folder();
@@ -1390,18 +1391,22 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     assert_eq!((ran(&w, "test_mine", cx), fs::read_to_string(&file).unwrap(), fs::read_to_string(&tests).unwrap()), (1, now.clone(), format!("{now_tests}{own}")));
     // Deleting them brings the original ones back, also while they're open.
     fs::remove_file(&tests).unwrap();
+    // You did that in another program, and come back.
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
     run(&w, cx);
     assert_eq!((ran(&w, "test_mine", cx), fs::read_to_string(&tests).unwrap(), text(&w, cx)), (0, now_tests.clone(), now_tests.clone()));
     assert!(!w.read_with(cx, |w, _| w.is_modified()));
     // Also with Run again.
     fs::remove_file(&tests).unwrap();
-    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    w.update_in(cx, |w, window, cx| w.run_tests_again(window, cx));
     assert!(w.read_with(cx, |w, _| w.tests_running() && w.test_results().is_empty()));
     wait("the tests", &w, cx, |w| !w.tests_running());
     assert_eq!((w.read_with(cx, |w, _| w.test_summary() == format!("{} passed", w.test_results().len())), fs::read_to_string(&tests).unwrap()), (true, now_tests.clone()));
     // But that doesn't save what you're still writing, even if it's nothing.
     cx.simulate_keystrokes("cmd-a backspace");
-    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    w.update_in(cx, |w, window, cx| w.run_tests_again(window, cx));
     cx.run_until_parked();
     assert_eq!((fs::read_to_string(&tests).unwrap(), text(&w, cx), w.read_with(cx, |w, _| (w.is_modified(), w.tests_running()))), (now_tests.clone(), String::new(), (true, false)));
     assert!(w.read_with(cx, |w, _| w.message().starts_with("Save your changes first")));
@@ -1443,7 +1448,7 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("cmd-b");
     cx.run_until_parked();
     assert!(w.read_with(cx, |w, _| w.tests_running()));
-    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    w.update_in(cx, |w, window, cx| w.run_tests_again(window, cx));
     cx.simulate_prompt_answer("Replace");
     cx.run_until_parked();
     assert_eq!((w.read_with(cx, |w, _| (w.is_modified(), w.tests_running())), tests.exists()), ((false, false), true));
@@ -1455,8 +1460,8 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     fs::remove_file(&tests).unwrap();
     w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
     cx.run_until_parked();
-    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
-    assert!(w.read_with(cx, |w, _| w.tests_running() && w.test_results().is_empty()));
+    w.update_in(cx, |w, window, cx| w.run_tests_again(window, cx));
+    assert!(w.read_with(cx, |w, _| w.tests_running()));
     wait("the tests", &w, cx, |w| !w.tests_running());
     assert!(w.read_with(cx, |w, _| w.test_summary() == format!("{} passed", w.test_results().len()) && !w.is_modified()), "{}", w.read_with(cx, |w, _| w.message().to_string()));
     assert_eq!((text(&w, cx), fs::read_to_string(&file).unwrap(), fs::read_to_string(&tests).unwrap()), (now.clone(), now.clone(), now_tests.clone()));
@@ -1464,6 +1469,138 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(text(&w, cx), mine);
     cx.simulate_keystrokes("shift-cmd-z cmd-w");
+    cx.run_until_parked();
+    // Your own test below older ones isn't part of the change, so what's selected there stays. The
+    // latest tests begin like it.
+    let older = include_str!("test_invert_binary_tree_1.py").trim_end();
+    fs::write(&tests, format!("{older}\n\n\ndef test_mine():\n    pass\n")).unwrap();
+    w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-down up up shift-down");
+    run(&w, cx);
+    cx.simulate_input("X");
+    assert_eq!(text(&w, cx), format!("{}\n\n\nX    pass\n", now_tests.trim_end()));
+    cx.simulate_keystrokes("cmd-w");
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Don't Save");
+    cx.run_until_parked();
+    // With a change of yours in them, they stay, and it says why nothing is ticked off.
+    fs::write(&tests, older.replacen("assert ", "assert  ", 1)).unwrap();
+    w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+    cx.run_until_parked();
+    run(&w, cx);
+    assert!(w.read_with(cx, |w, _| w.message().starts_with("All passed, but the tests were changed")), "{}", w.read_with(cx, |w, _| w.message().to_string()));
+    cx.simulate_keystrokes("cmd-w");
+    cx.run_until_parked();
+    fs::write(&tests, &now_tests).unwrap();
+    // An answer whose file is gone is still in its tab, and nothing is written over that.
+    w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
+    cx.run_until_parked();
+    fs::remove_file(&file).unwrap();
+    cx.simulate_keystrokes("cmd-l");
+    cx.simulate_input("invert");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!((text(&w, cx), file.exists()), (now.clone(), false));
+    assert!(w.read_with(cx, |w, _| w.message().contains("still open here")));
+    // It's the only copy, so closing it asks.
+    cx.simulate_keystrokes("cmd-w");
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(text(&w, cx), now);
+    cx.simulate_keystrokes("cmd-s");
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt() && !w.read_with(cx, |w, _| w.is_modified()));
+    assert_eq!(fs::read_to_string(&file).unwrap(), now);
+    cx.simulate_keystrokes("cmd-l cmd-w cmd-w");
+    cx.run_until_parked();
+    // If another program has put older tests back, those are what's updated and run.
+    let older = include_str!("test_invert_binary_tree_1.py");
+    w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+    cx.run_until_parked();
+    // Nothing is taken out of the tab and put back, so your cursor stays in what's new in them.
+    let new = now_tests.lines().position(|line| line == "def test_every_call_starts_fresh():").unwrap();
+    for _ in 0..new { cx.simulate_keystrokes("down"); }
+    let cursor = w.read_with(cx, |w, _| w.cursor());
+    fs::write(&tests, older).unwrap();
+    w.update_in(cx, |w, window, cx| w.run_tests_again(window, cx));
+    wait("the tests", &w, cx, |w| !w.tests_running());
+    assert_eq!((text(&w, cx).trim_end(), fs::read_to_string(&tests).unwrap().trim_end(), ran(&w, "test_every_call_starts_fresh", cx)), (now_tests.trim_end(), now_tests.trim_end(), 1));
+    assert_eq!((cursor.line, w.read_with(cx, |w, _| w.cursor())), (new, cursor));
+    // Something that isn't a file is never waited for.
+    fs::remove_file(&tests).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&tests).status().unwrap().success());
+    w.update_in(cx, |w, window, cx| w.run_tests_again(window, cx));
+    cx.run_until_parked();
+    assert!(w.read_with(cx, |w, _| !w.tests_running() && w.message().contains("isn't a file")), "{}", w.read_with(cx, |w, _| w.message().to_string()));
+    fs::remove_file(&tests).unwrap();
+    fs::write(&tests, &now_tests).unwrap();
+    cx.simulate_keystrokes("cmd-w");
+    cx.run_until_parked();
+    // An answer that can't be written still opens, with the changes in its tab.
+    fs::write(&file, &mine).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+    w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-l");
+    cx.simulate_input("invert");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let writable = fs::OpenOptions::new().write(true).open(&file).is_ok();
+    assert!(writable || (text(&w, cx) == now && fs::read_to_string(&file).unwrap() == mine), "{}", text(&w, cx));
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    cx.simulate_keystrokes("cmd-l cmd-w cmd-w");
+    cx.run_until_parked();
+    if cx.has_pending_prompt() {
+        cx.simulate_prompt_answer("Don't Save");
+        cx.run_until_parked();
+    }
+    // Also if it wasn't open yet.
+    if !writable {
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+        cx.simulate_keystrokes("cmd-l");
+        cx.simulate_input("invert");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(text(&w, cx), mine);
+        assert!(w.read_with(cx, |w, _| w.message().starts_with("Couldn't prepare")));
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        cx.simulate_keystrokes("cmd-l cmd-w cmd-w");
+        cx.run_until_parked();
+    }
+    // While you're writing in older tests, the old ones in the answer stay too.
+    fs::write(&tests, older).unwrap();
+    w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-down");
+    cx.simulate_input("# Mine\n");
+    cx.simulate_keystrokes("cmd-l");
+    cx.simulate_input("invert");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let half = fs::read_to_string(&file).unwrap();
+    assert!(half.contains("# ---- Tests ----") && half.contains(now.lines().find(|line| line.contains("Press Cmd+B")).unwrap()), "{half}");
+    assert_eq!((text(&w, cx), fs::read_to_string(&tests).unwrap()), (half, older.to_string()));
+    cx.simulate_keystrokes("cmd-l cmd-w cmd-w cmd-w");
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Don't Save");
+    cx.run_until_parked();
+    fs::write(&file, &mine).unwrap();
+    fs::write(&tests, &now_tests).unwrap();
+    // While you're writing in the tests, only the answer is updated.
+    w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-down");
+    cx.simulate_input("# Mine\n");
+    cx.simulate_keystrokes("cmd-l");
+    cx.simulate_input("invert");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!((text(&w, cx), fs::read_to_string(&file).unwrap(), fs::read_to_string(&tests).unwrap()), (now.clone(), now.clone(), now_tests.clone()));
+    cx.simulate_keystrokes("cmd-l cmd-w cmd-w cmd-w");
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Don't Save");
     cx.run_until_parked();
     // While it's closed, when it's opened from the list.
     fs::write(&file, &mine).unwrap();

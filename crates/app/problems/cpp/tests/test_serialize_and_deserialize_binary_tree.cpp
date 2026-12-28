@@ -105,8 +105,8 @@ void test_zero_and_minus_one() {
 }
 
 void test_text_is_enough() {
-    string text = preon_test::serialized_elsewhere({1, 2, null, 3});
-    assert((preon_test::level_order(deserialize(text)) == vector<optional<int>>{1, 2, null, 3}));
+    string text = preon_test::serialized_elsewhere({123'456, -234'567, null, 345'678});
+    assert((preon_test::level_order(deserialize(text)) == vector<optional<int>>{123'456, -234'567, null, 345'678}));
 }
 
 void test_biggest_and_smallest_numbers() {
@@ -247,6 +247,7 @@ void test_every_call_starts_fresh() {
                                test_random_17, test_random_18, test_random_19, test_random_20,
                                test_random_21, test_random_22, test_random_23, test_random_24,
                                test_random_25};
-    for (int i = 0; i < std::size(preon_tests); i++) preon_tests[i]();
-    for (int i = std::size(preon_tests); i--;) preon_tests[i]();
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }
