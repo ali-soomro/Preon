@@ -149,12 +149,13 @@ impl Store {
             return Err(damaged("it's from a different version of the editor"));
         }
         let mut problem = None;
-        let mut tabs = vec![];
+        let (mut tabs, mut used) = (vec![], vec![]);
         for tab in value["tabs"].as_array().ok_or_else(|| damaged("the session file is damaged"))? {
             let path = tab["path"].as_str().map(PathBuf::from);
             let unsaved = match tab.get("text") {
                 Some(Value::Null) => Ok(None),
-                Some(Value::String(name)) if is_text_file(name) => files::read_config(&self.folder.join(name)).map(|text| Some(Rope::from_str(&text))),
+                // Two tabs never have the same one. Then another is nobody's, and would be deleted.
+                Some(Value::String(name)) if is_text_file(name) && !used.contains(name) => files::read_config(&self.folder.join(name)).map(|text| Some(Rope::from_str(&text))),
                 // Its text may be there, but there's no telling which one it is.
                 _ => Err(damaged("the session file is damaged")),
             };
@@ -169,6 +170,7 @@ impl Store {
                     None
                 }
             };
+            used.extend(tab["text"].as_str().map(str::to_string));
             let number = |value: &Value| value.as_u64().unwrap_or(0) as usize;
             let selections = tab["selections"].as_array().into_iter().flatten();
             tabs.push(SavedTab {
@@ -417,6 +419,12 @@ mod tests {
             let kept = PathBuf::from(problem.unwrap().rsplit_once(" kept in ").unwrap().1);
             assert_eq!(count(&kept), 2);
         }
+        // Two tabs with the same text, so the other text has none.
+        let mut value = whole.clone();
+        value["tabs"][1]["text"] = value["tabs"][0]["text"].clone();
+        fs::write(folder.join("session.json"), value.to_string()).unwrap();
+        let kept = PathBuf::from(store.read().1.unwrap().rsplit_once(" kept in ").unwrap().1);
+        assert_eq!(count(&kept), 2);
         // A name that leads elsewhere is never followed. And without a proper name, there's no
         // telling which text belongs there.
         for tab in [r#"{"text":"../../secret"}"#, r#"{"text":0}"#, r#"{"txt":"text-0.txt"}"#, "5"] {
