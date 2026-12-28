@@ -1228,7 +1228,7 @@ impl Workspace {
             return;
         }
         let Some(path) = tab.path.clone() else {
-            return self.save_as(index, window, cx);
+            return self.save_as(index, false, window, cx);
         };
         self.write(index, path, Over::Shown, asked, window, cx);
     }
@@ -1241,7 +1241,8 @@ impl Workspace {
         self.tests.after_saving = None;
     }
 
-    fn save_as(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// With `close`, the tab closes once that has worked.
+    fn save_as(&mut self, index: usize, close: bool, window: &mut Window, cx: &mut Context<Self>) {
         let tab = &self.tabs[index];
         let id = tab.id;
         let home = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
@@ -1256,6 +1257,7 @@ impl Workspace {
                         // Right away, so that nothing newer than what the dialog asked about is replaced.
                         let found = files::stamp(&path);
                         this.write(index, path, Over::Agreed(found), asked, window, cx);
+                        this.tabs[index].close_when_saved |= close;
                     }
                 })
                 .ok();
@@ -1344,7 +1346,7 @@ impl Workspace {
             this.update_in(cx, |this, window, cx| {
                 let Some(index) = this.index_of(id) else { return };
                 this.tabs[index].saving = None;
-                let close = std::mem::take(&mut this.tabs[index].close_when_saved);
+                let close = std::mem::take(&mut this.tabs[index].close_when_saved) && result.is_ok();
                 match result {
                     Ok(disk) => {
                         this.servers.values_mut().for_each(|server| server.outdated = true);
@@ -1427,8 +1429,12 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             this.update_in(cx, |this, window, cx| match (answer, this.index_of(id)) {
-                // Saving can fail or need a name, so the tab stays open until you close it again.
-                (Ok(0), Some(index)) => this.save(index, window, cx),
+                // The tab only closes once it's saved, so not if that fails or you cancel it.
+                (Ok(0), Some(index)) if this.tabs[index].path.is_none() => this.save_as(index, true, window, cx),
+                (Ok(0), Some(index)) => {
+                    this.save(index, window, cx);
+                    this.tabs[index].close_when_saved = true;
+                }
                 (Ok(1), Some(_)) => this.remove_tab(id, cx),
                 _ => {}
             })
@@ -1632,7 +1638,7 @@ impl Workspace {
             MoveLineUp => document.move_lines(false),
             MoveLineDown => document.move_lines(true),
             Save => return self.save(self.active, window, cx),
-            SaveAs => return self.save_as(self.active, window, cx),
+            SaveAs => return self.save_as(self.active, false, window, cx),
             CloseTab => return self.close_tab(self.active, window, cx),
             NextTab => return self.activate((self.active + 1) % self.tabs.len(), cx),
             PreviousTab => return self.activate((self.active + self.tabs.len() - 1) % self.tabs.len(), cx),

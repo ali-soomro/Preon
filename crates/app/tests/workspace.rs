@@ -552,6 +552,50 @@ fn closing_during_a_save_waits_and_asks(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn saving_from_the_question_closes_the_tab(cx: &mut TestAppContext) {
+    let folder = folder("close-save");
+    let path = folder.join("a.txt");
+    fs::write(&path, "a").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    let close = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("cmd-w");
+        cx.simulate_prompt_answer("Save");
+        cx.run_until_parked();
+    };
+    let names = |cx: &mut VisualTestContext| w.read_with(cx, |w, _| w.tab_names());
+    cx.simulate_input("x");
+    close(cx);
+    assert_eq!((names(cx), fs::read_to_string(&path).unwrap()), (vec!["untitled".into()], "xa".into()));
+    // One without a name stays open if you don't choose one, also after saving it later.
+    cx.simulate_input("new");
+    close(cx);
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    assert_eq!(text(&w, cx), "new");
+    cx.simulate_keystrokes("cmd-s");
+    cx.simulate_new_path_selection(|_| Some(folder.join("b.txt")));
+    cx.run_until_parked();
+    assert_eq!(names(cx), ["b.txt"]);
+    cx.simulate_keystrokes("cmd-w cmd-n");
+    cx.simulate_input("newer");
+    close(cx);
+    cx.simulate_new_path_selection(|_| Some(folder.join("c.txt")));
+    cx.run_until_parked();
+    assert_eq!((names(cx), fs::read_to_string(folder.join("c.txt")).unwrap()), (vec!["untitled".into()], "newer".into()));
+    // If saving fails, it stays open and says why.
+    w.update_in(cx, |w, window, cx| w.open(path.clone(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_input("y");
+    use std::os::unix::fs::PermissionsExt;
+    let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o500);
+    close(cx);
+    allow(0o700);
+    assert_eq!(text(&w, cx), "yxa");
+    assert!(!cx.has_pending_prompt() && w.read_with(cx, |w, _| w.message().starts_with("Couldn't save")), "{}", w.read_with(cx, |w, _| w.message().to_string()));
+}
+
+#[gpui::test]
 fn save_as_never_makes_two_tabs_for_one_file(cx: &mut TestAppContext) {
     let folder = folder("save-as");
     let (a, b) = (folder.join("a.txt"), folder.join("b.txt"));
