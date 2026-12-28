@@ -1047,7 +1047,9 @@ fn sessions_come_back_after_quitting_or_crashing(cx: &mut TestAppContext) {
     };
     {
         let (w, cx) = start(cx, &[]);
-        restore(&w, cx, vec![file.clone(), gone.clone()]);
+        restore(&w, cx, vec![file.clone()]);
+        w.update_in(cx, |w, window, cx| w.open(gone.clone(), window, cx));
+        cx.run_until_parked();
         cx.simulate_keystrokes("cmd-n");
         cx.simulate_input("never saved 漢");
         cx.simulate_keystrokes("ctrl-shift-tab ctrl-shift-tab down");
@@ -1398,12 +1400,33 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     run(&w, cx);
     assert_eq!((ran(&w, "test_mine", cx), fs::read_to_string(&tests).unwrap(), text(&w, cx)), (0, now_tests.clone(), now_tests.clone()));
     assert!(!w.read_with(cx, |w, _| w.is_modified()));
+    // Another file that was deleted doesn't keep it from running.
+    let other = tests.with_file_name("scratch.txt");
+    fs::write(&other, "other").unwrap();
+    w.update_in(cx, |w, window, cx| w.open(other.clone(), window, cx));
+    cx.run_until_parked();
+    fs::remove_file(&other).unwrap();
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert!(w.read_with(cx, |w, _| w.is_modified()));
+    w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+    cx.run_until_parked();
+    run(&w, cx);
+    assert!(w.read_with(cx, |w, _| w.test_summary().ends_with(" passed")) && !other.exists());
     // Also with Run again.
     fs::remove_file(&tests).unwrap();
     w.update_in(cx, |w, window, cx| w.run_tests_again(window, cx));
     assert!(w.read_with(cx, |w, _| w.tests_running() && w.test_results().is_empty()));
     wait("the tests", &w, cx, |w| !w.tests_running());
     assert_eq!((w.read_with(cx, |w, _| w.test_summary() == format!("{} passed", w.test_results().len())), fs::read_to_string(&tests).unwrap()), (true, now_tests.clone()));
+    w.update_in(cx, |w, window, cx| w.open(other.clone(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-w");
+    cx.simulate_prompt_answer("Don't Save");
+    cx.run_until_parked();
+    w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+    cx.run_until_parked();
     // But that doesn't save what you're still writing, even if it's nothing.
     cx.simulate_keystrokes("cmd-a backspace");
     w.update_in(cx, |w, window, cx| w.run_tests_again(window, cx));

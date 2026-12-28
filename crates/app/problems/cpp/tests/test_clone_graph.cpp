@@ -40,7 +40,13 @@ void check_copy(const vector<vector<int>>& links) {
     }
     assert(found == links);
     assert(original == links);
-    assert(clone(nodes[0]) != copy && "a second copy of the same graph has the nodes of the first one");
+    waiting = {clone(nodes[0])};
+    for (int i = 0; i < waiting.size(); i++) {
+        Node* node = waiting[i];
+        assert((!seen.count(node->val) || seen[node->val] != node) && "a second copy of the same graph has nodes of the first one");
+        for (Node* other : node->neighbors)
+            if (std::count(waiting.begin(), waiting.end(), other) == 0) waiting.push_back(other);
+    }
 }
 
 }  // namespace preon_test
