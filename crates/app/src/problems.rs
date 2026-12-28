@@ -341,7 +341,8 @@ impl Version {
         let mut edits = vec![];
         let top = description(text);
         if known(&text[..top]) {
-            edits.push(Edit { range: 0..top, text: self.start[..description(self.start)].into() });
+            // Only what's different, so that what you've selected in the rest stays.
+            edits.extend(smallest_edit(&text[..top], &self.start[..description(self.start)]));
         }
         if let Some(at) = text.find(OLD_TESTS) {
             let (answer, tests) = text.split_at(at);
@@ -439,7 +440,13 @@ impl Version {
     /// own at the end is fine.
     fn has_its_tests(&self, text: &str) -> bool {
         let text = text.replace("\r\n", "\n");
-        let Some((before, after)) = text.split_once(self.tests.trim()) else { return false };
+        // There can also be a copy that's commented out.
+        let tests = self.tests.trim();
+        text.match_indices(tests).any(|(at, _)| self.tests_count_between(&text[..at], &text[at + tests.len()..]))
+    }
+
+    /// Whether the tests it came with are what's run if this is before and after them.
+    fn tests_count_between(&self, before: &str, after: &str) -> bool {
         // They can be inside of something that starts above them, such as a comment. Then others with
         // the same names can be below.
         let whole = match self.language {
@@ -714,7 +721,8 @@ impl Workspace {
         let mut edits = version.renewal(&text);
         // The old tests in the answer can only go if the file for them has the latest.
         if writing && !files::read_config(&tests_path).is_ok_and(|there| version.has_latest(&there)) {
-            edits.retain(|edit| edit.range.start == 0);
+            let top = description(&text);
+            edits.retain(|edit| edit.range.start <= top);
         }
         if !edits.is_empty() {
             match main {
@@ -993,6 +1001,9 @@ mod tests {
         assert_eq!(renewed(""), "");
         let mine = |text: &str| text.replace("    pass", "    # my note about test_a\n    return a + b");
         assert_eq!(renewed(&mine(&old)), mine(start));
+        // Only the part of the description that's different changes.
+        let old_start = start.replace("Add them quickly.", "Add them.");
+        assert!(version.renewal(&old_start).iter().map(|edit| &old_start[edit.range.clone()]).eq([""]), "{:?}", version.renewal(&old_start));
         // With anything of yours among the old tests, or if the answer needs them, they stay.
         let own = "def test_mine():\n    assert add(5, 5) == 10";
         for kept in [
@@ -1179,6 +1190,8 @@ mod tests {
         for start in ["", "// Can't be \"hard\" {", "/* if */", "#ifdef LOCAL\n#include <iostream>\n# endif", "#include \"mine.h\"\nnamespace a { int x; }"] {
             assert!(around(cpp, start, ""), "{start}");
         }
+        // One that's there as well does no harm.
+        assert!(around(cpp, &format!("/*\n{}\n*/", cpp.tests), "") && own(&format!("\'\'\'\n{}\n\'\'\'", version.tests), ""));
         let peak = PROBLEMS.iter().find(|problem| problem.title == "Find Peak Element").unwrap().version(Language::Python);
         assert!(!peak.has_its_tests(&format!("{}\n\nfrom numpy import all\n", peak.tests)));
         assert!(peak.has_its_tests(&format!("{}\n\nfrom numpy import array\n", peak.tests)));
