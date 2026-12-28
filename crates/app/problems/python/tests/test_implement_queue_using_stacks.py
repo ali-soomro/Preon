@@ -50,6 +50,14 @@ def test_looking_in_between():
     assert [queue.pop(), queue.pop()] == [2, 3]
 
 
+def test_empty_next_to_a_full_one():
+    queue = MyQueue()
+    other = MyQueue()
+    other.push(1)
+    assert queue.empty() == True
+    assert other.empty() == False
+
+
 def test_random_1():
     queue = MyQueue()
     queue.push(11)

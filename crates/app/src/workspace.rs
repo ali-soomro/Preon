@@ -1270,12 +1270,11 @@ impl Workspace {
             this.update(cx, |this, cx| {
                 let copy = this.closed.iter().position(|(closed, _)| *closed == id).and_then(|index| this.closed.remove(index).1.unsaved);
                 let Some(copy) = copy.filter(|_| gone) else { return };
-                if this.tabs.iter().any(|tab| tab.path.as_ref() == Some(&path) || tab.saving.as_ref() == Some(&path)) {
-                    return;
-                }
+                let taken = this.tabs.iter().any(|tab| tab.path.as_ref() == Some(&path) || tab.saving.as_ref() == Some(&path));
                 this.message = format!("{} was deleted by another program, so it's still open here. Save it to keep it.", path.file_name().unwrap_or_default().display());
-                // You may be typing somewhere else by now, so nothing else changes.
-                this.insert_tab(Some(path), Document::unsaved(copy), None);
+                // You can have opened it again, which gave you an empty one. And you may be typing
+                // somewhere else by now, so nothing else changes.
+                this.insert_tab(Some(path).filter(|_| !taken), Document::unsaved(copy), None);
                 this.opened_behind();
                 cx.notify();
             })
@@ -1287,8 +1286,9 @@ impl Workspace {
     /// What's open is the only copy if another program has deleted the file, so it's unsaved then,
     /// and the session keeps it.
     fn look_for_gone_files(&mut self, cx: &mut Context<Self>) {
-        let clean = |tab: &&Tab| !tab.document.is_modified() && tab.saving.is_none() && tab.disk.is_some();
-        let mut files: Vec<(u64, PathBuf)> = self.tabs.iter().filter(clean).filter_map(|tab| Some((tab.id, tab.path.clone()?))).collect();
+        // With changes too, because undoing them would make it look saved.
+        let known = |tab: &&Tab| tab.saving.is_none() && tab.disk.is_some();
+        let mut files: Vec<(u64, PathBuf)> = self.tabs.iter().filter(known).filter_map(|tab| Some((tab.id, tab.path.clone()?))).collect();
         // One look at a time for each, and by itself, because its drive can take long to answer.
         files.retain(|(id, _)| !self.looking_for_files.contains(id));
         for (id, path) in files {
@@ -1305,10 +1305,13 @@ impl Workspace {
                 let (gone, path) = looking.await;
                 this.update(cx, |this, cx| {
                     this.looking_for_files.retain(|other| *other != id);
-                    let tab = this.tabs.iter_mut().find(|tab| tab.id == id && tab.path.as_ref() == Some(&path) && clean(&&**tab));
+                    let tab = this.tabs.iter_mut().find(|tab| tab.id == id && tab.path.as_ref() == Some(&path) && known(&&**tab));
                     if let Some(tab) = tab.filter(|_| gone) {
+                        // If you had changed it, saving asks first, because it's not what you saw.
+                        if !tab.document.is_modified() {
+                            tab.disk = None;
+                        }
                         tab.document.mark_unsaved();
-                        tab.disk = None;
                         cx.notify();
                     }
                 })
@@ -1350,8 +1353,10 @@ impl Workspace {
     /// The same, but doesn't give a save any time.
     pub(crate) fn may_end(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // During a save, it isn't known yet which text the file will have.
-        let unsaved: Vec<String> =
-            self.tabs.iter().filter(|tab| tab.document.is_modified() || tab.saving.is_some()).map(Tab::name).collect();
+        let unsaved = self.tabs.iter().filter(|tab| tab.document.is_modified() || tab.saving.is_some()).map(Tab::name);
+        // It isn't known yet whether these are only here.
+        let closed = self.closed.iter().filter_map(|(_, tab)| Some(tab.path.as_ref()?.file_name()?.to_string_lossy().into_owned()));
+        let unsaved: Vec<String> = unsaved.chain(closed).collect();
         // Unsaved text comes back next time, so there's nothing to ask.
         if self.closing || self.save_session() || unsaved.is_empty() {
             return true;
@@ -2523,7 +2528,8 @@ fn pipe(program: &Path, args: &[&str], path: &Path, text: &str) -> Result<String
 /// you get the original ones back.
 fn is_gone(path: &Path) -> bool {
     use std::io::ErrorKind::{NotADirectory, NotFound};
-    std::fs::symlink_metadata(path).is_err_and(|error| matches!(error.kind(), NotFound | NotADirectory)) && !problems::are_supplied_tests(path)
+    let other = std::fs::metadata(path).map_or_else(|error| matches!(error.kind(), NotFound | NotADirectory), |found| !found.is_file());
+    other && !problems::are_supplied_tests(path)
 }
 
 /// Replaces only the part that differs, so the cursor and scrolling mostly stay put.
@@ -3050,7 +3056,34 @@ mod tests {
         assert_eq!(kept.unwrap().to_string(), "mine");
         // Also if its folder has become a file.
         std::fs::write(folder.join("b"), "").unwrap();
-        assert!(is_gone(&folder.join("b/a.txt")) && !is_gone(&folder.join("b")));
+        assert!(is_gone(&folder.join("b/a.txt")) && !is_gone(&folder.join("b")) && is_gone(&folder));
+        // Undoing what you've typed since doesn't make it look saved.
+        open(cx);
+        workspace.update_in(cx, |w, window, cx| {
+            w.activate(w.tabs.iter().position(|tab| tab.path.as_ref() == Some(&file)).unwrap(), cx);
+            w.save(w.active, window, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_prompt_answer("Replace");
+        cx.run_until_parked();
+        workspace.update(cx, |w, _| w.typed("more"));
+        std::fs::remove_file(&file).unwrap();
+        workspace.update(cx, |w, cx| w.look_for_gone_files(cx));
+        cx.run_until_parked();
+        workspace.update_in(cx, |w, window, cx| {
+            w.run(&Run(Command::Undo), window, cx);
+            assert_eq!((w.text(), w.is_modified()), ("mine".into(), true));
+            // Nor is it lost if you open it again before it's back, or can't keep the session.
+            let path = file.clone();
+            w.closed.push((99, SavedTab { path: Some(path.clone()), disk: None, unsaved: Some(Document::new("first").snapshot()), selections: vec![], scroll: (0., 0.) }));
+            w.bring_back_if_gone(99, path, cx);
+            w.session = None;
+            w.tabs.iter_mut().for_each(|tab| { let state = tab.document.begin_save(); tab.document.mark_saved(state) });
+            assert!(!w.may_close(window, cx));
+        });
+        cx.simulate_prompt_answer("Go Back");
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| assert!(w.tabs.iter().any(|tab| tab.path.is_none() && tab.text() == "first" && tab.document.is_modified())));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

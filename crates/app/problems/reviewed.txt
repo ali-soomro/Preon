@@ -5031,3 +5031,33 @@ def smallest(numbers):
 def insert_position(numbers, target):
     from bisect import bisect_left
     return bisect_left(numbers, target)
+
+### implement_queue_using_stacks W two of them share something
+class MyQueue:
+    size = 0
+    def __init__(self): self.inbox, self.outbox = [], []; MyQueue.size = 0
+    def push(self, x): self.inbox.append(x); MyQueue.size += 1
+    def peek(self):
+        if not self.outbox:
+            while self.inbox: self.outbox.append(self.inbox.pop())
+        return self.outbox[-1]
+    def pop(self): self.peek(); MyQueue.size -= 1; return self.outbox.pop()
+    def empty(self): return MyQueue.size == 0
+
+### implement_trie_prefix_tree W two of them share something
+class Trie:
+    starts = set()
+    def __init__(self): self.words = set(); Trie.starts = set()
+    def insert(self, word): self.words.add(word); Trie.starts.update(word[:i] for i in range(len(word) + 1))
+    def search(self, word): return word in self.words
+    def starts_with(self, prefix): return prefix in Trie.starts
+
+### design_add_and_search_words_data_structure W two of them share something
+class WordBook:
+    known = {}
+    def __init__(self): self.words = {}; WordBook.known = {}
+    def add(self, word): self.words.setdefault(len(word), set()).add(word); WordBook.known = {}
+    def search(self, word):
+        if word not in WordBook.known:
+            WordBook.known[word] = any(all(a == "." or a == b for a, b in zip(word, other)) for other in self.words.get(len(word), ()))
+        return WordBook.known[word]

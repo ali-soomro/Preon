@@ -764,6 +764,12 @@ many_words:
   for word in words[10_000:]:
       assert book.search(word) == False
       assert book.search(word[:4] + ".") == False
+asking_two_books_the_same:
+  book = WordBook()
+  other = WordBook()
+  book.add("zoo")
+  assert book.search("z..") == True
+  assert other.search("z..") == False
 """, """
 class WordBook:
     def __init__(self): self.root = {}
