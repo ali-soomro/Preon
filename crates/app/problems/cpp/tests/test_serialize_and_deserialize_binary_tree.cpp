@@ -105,8 +105,8 @@ void test_zero_and_minus_one() {
 }
 
 void test_text_is_enough() {
-    string text = preon_test::serialized_elsewhere({1, 2, null, 3});
-    assert((preon_test::level_order(deserialize(text)) == vector<optional<int>>{1, 2, null, 3}));
+    string text = preon_test::serialized_elsewhere({123'456, -234'567, null, 345'678});
+    assert((preon_test::level_order(deserialize(text)) == vector<optional<int>>{123'456, -234'567, null, 345'678}));
 }
 
 void test_biggest_and_smallest_numbers() {

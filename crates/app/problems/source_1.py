@@ -829,6 +829,16 @@ smallest_stays:
   stack.push(2)
   stack.pop()
   assert stack.get_min() == 1
+each_has_its_own_smallest:
+  stack = MinStack()
+  second = MinStack()
+  stack.push(3)
+  second.push(1)
+  assert [stack.get_min(), stack.top()] == [3, 3]
+  second.push(7)
+  stack.push(5)
+  assert [second.get_min(), second.top()] == [1, 7]
+  assert [stack.get_min(), stack.top()] == [3, 5]
 emptied_and_used_again:
   stack = MinStack()
   stack.push(1)
@@ -873,7 +883,18 @@ class MinStack:
 
     def get_min(self):
         pass
-""")
+""", wrong=["""
+class MinStack:
+    def __init__(self): self.items = []
+    def push(self, x):
+        MinStack.smallest = min(x, MinStack.smallest) if self.items else x
+        self.items.append((x, MinStack.smallest))
+    def pop(self):
+        self.items.pop()
+        if self.items: MinStack.smallest = self.items[-1][1]
+    def top(self): return self.items[-1][0]
+    def get_min(self): return MinStack.smallest
+"""])
 
 P("reverse-linked-list", "reverse(head)", """
 Turn the linked list around, and return its new first node. An empty list is None.

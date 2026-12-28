@@ -25,7 +25,17 @@ pub(crate) struct Goto {
     rows: Vec<Row>,
     selected: usize,
     /// Where you were, to go back to if you change your mind.
-    before: (u64, Vec<Selection>, (f64, f64)),
+    before: Before,
+    /// You're being shown another place than that.
+    previewing: bool,
+}
+
+/// The tab, what's selected in it, how far it's scrolled, and whether it still has to scroll to
+/// the cursor.
+type Before = (u64, Vec<Selection>, (f64, f64), bool);
+
+fn place_in(tab: &Tab) -> Before {
+    (tab.id, tab.document.selections().to_vec(), tab.scroll, tab.reveal)
 }
 
 /// The tab, its text and its colours.
@@ -137,8 +147,7 @@ impl Workspace {
     pub(crate) fn open_goto(&mut self, start: &str, cx: &mut Context<Self>) {
         self.front = None;
         self.close_popups();
-        let tab = self.tab();
-        let before = (tab.id, tab.document.selections().to_vec(), tab.scroll);
+        let before = place_in(self.tab());
         let near = || self.tab().path.as_ref().or(self.recent.first()).and_then(|path| project(path));
         let root = self.folder.clone().or_else(near);
         let mut input = Document::new(start);
@@ -149,7 +158,7 @@ impl Workspace {
             found.map_or(String::new(), |shortcut| keymap::pretty(&shortcut.keys))
         };
         let commands = Command::ALL.iter().map(|(command, _)| (*command, command.title(), keys(*command))).collect();
-        self.goto = Some(Goto { input, folders: None, commands, root: root.clone(), files: self.recent.clone(), symbols: None, collecting: None, entered: None, rows: vec![], selected: 0, before });
+        self.goto = Some(Goto { input, folders: None, commands, root: root.clone(), files: self.recent.clone(), symbols: None, collecting: None, entered: None, rows: vec![], selected: 0, before, previewing: false });
         self.update_goto();
         let Some(root) = root else { return };
         let listing = cx.background_spawn(async move { (list(&root), root) });
@@ -290,27 +299,27 @@ impl Workspace {
 
     /// Shows the selected line or function while you're still choosing.
     fn preview_goto(&mut self) {
-        let tab = &self.tabs[self.active];
+        let tab = &mut self.tabs[self.active];
         let Some(goto) = &mut self.goto else { return };
         // A file can open behind the box, in place of the empty tab.
         if tab.id != goto.before.0 {
-            goto.before = (tab.id, tab.document.selections().to_vec(), tab.scroll);
+            (goto.before, goto.previewing) = (place_in(tab), false);
         }
-        let (_, selections, scroll) = goto.before.clone();
         let target = match goto.rows.get(goto.selected) {
             Some(Row { target: Target::Offset(at), .. }) => Some(*at),
             _ => None,
         };
-        let tab = self.tab_mut();
         match target {
             Some(at) => {
+                goto.previewing = true;
                 tab.document.set_selections(vec![Selection::cursor(at.min(tab.document.len()))]);
                 tab.reveal = true;
             }
-            None if tab.document.selections() != selections => {
+            None if goto.previewing => {
+                goto.previewing = false;
+                let (_, selections, scroll, reveal) = goto.before.clone();
                 tab.document.set_selections(selections);
-                tab.scroll = scroll;
-                tab.reveal = false;
+                (tab.scroll, tab.reveal) = (scroll, reveal);
             }
             None => {}
         }
