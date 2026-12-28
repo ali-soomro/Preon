@@ -3217,7 +3217,23 @@ fn selected_lines(document: &Document) -> Vec<usize> {
 fn indent(document: &mut Document) {
     let tabs = uses_tabs(document);
     let several = document.selections().iter().any(|s| document.line_of(s.range().start) != document.line_of(s.range().end));
-    if several {
+    // Three clicks select a line without its end. Tab would replace all of it.
+    let whole = document.selections().iter().all(|s| {
+        let line = document.line_of(s.range().start);
+        !s.is_empty() && s.range() == (document.line_start(line)..document.line_end(line))
+    });
+    if whole {
+        let unit = if tabs { "\t".to_string() } else { " ".repeat(look().tab.len()) };
+        let starts = document.selections().iter().map(|s| s.range().start);
+        let edits = starts.map(|start| Edit { range: start..start, text: unit.clone() }).collect();
+        // All of the line stays selected, so another Tab goes on.
+        let after = document.selections().iter().enumerate().map(|(i, s)| {
+            let (start, end) = (s.range().start + i * unit.len(), s.range().end + (i + 1) * unit.len());
+            if s.head < s.anchor { Selection { anchor: end, head: start } } else { Selection { anchor: start, head: end } }
+        });
+        let after = after.collect();
+        document.edit_to(edits, after);
+    } else if several {
         let text = if tabs { "\t".to_string() } else { " ".repeat(look().tab.len()) };
         let edits = selected_lines(document)
             .into_iter()
@@ -4544,6 +4560,22 @@ mod tests {
         shown(cx);
         press(Command::ToggleTests, cx);
         assert_eq!(shown(cx).1, 200. * look().line_height as f64);
+    }
+
+    #[gpui::test]
+    fn tab_indents_a_whole_line(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "one = 1\ntwo three\n");
+        workspace.update_in(cx, |w, window, cx| {
+            w.mouse_down(2, 3, false, false, cx);
+            w.run(&Run(Command::Indent), window, cx);
+            assert_eq!(w.text(), "    one = 1\ntwo three\n");
+            w.run(&Run(Command::Indent), window, cx);
+            assert_eq!(w.text(), "        one = 1\ntwo three\n");
+            // A part of it is replaced.
+            w.mouse_down(17, 2, false, false, cx);
+            w.run(&Run(Command::Indent), window, cx);
+            assert_eq!(w.text(), "        one = 1\n     three\n");
+        });
     }
 
     #[gpui::test]
