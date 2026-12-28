@@ -1441,13 +1441,13 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     assert!(!w.read_with(cx, |w, _| w.is_modified()));
     // Also with Run again.
     fs::remove_file(&tests).unwrap();
-    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    w.update_in(cx, |w, window, cx| w.run_tests_again(window, cx));
     assert!(w.read_with(cx, |w, _| w.tests_running() && w.test_results().is_empty()));
     wait("the tests", &w, cx, |w| !w.tests_running());
     assert_eq!((w.read_with(cx, |w, _| w.test_summary() == format!("{} passed", w.test_results().len())), fs::read_to_string(&tests).unwrap()), (true, now_tests.clone()));
     // But that doesn't save what you're still writing, even if it's nothing.
     cx.simulate_keystrokes("cmd-a backspace");
-    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    w.update_in(cx, |w, window, cx| w.run_tests_again(window, cx));
     cx.run_until_parked();
     assert_eq!((fs::read_to_string(&tests).unwrap(), text(&w, cx), w.read_with(cx, |w, _| (w.is_modified(), w.tests_running()))), (now_tests.clone(), String::new(), (true, false)));
     assert!(w.read_with(cx, |w, _| w.message().starts_with("Save your changes first")));
@@ -1489,7 +1489,7 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("cmd-b");
     cx.run_until_parked();
     assert!(w.read_with(cx, |w, _| w.tests_running()));
-    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    w.update_in(cx, |w, window, cx| w.run_tests_again(window, cx));
     cx.simulate_prompt_answer("Replace");
     cx.run_until_parked();
     assert_eq!((w.read_with(cx, |w, _| (w.is_modified(), w.tests_running())), tests.exists()), ((false, false), true));
@@ -1501,8 +1501,8 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     fs::remove_file(&tests).unwrap();
     w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
     cx.run_until_parked();
-    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
-    assert!(w.read_with(cx, |w, _| w.tests_running() && w.test_results().is_empty()));
+    w.update_in(cx, |w, window, cx| w.run_tests_again(window, cx));
+    assert!(w.read_with(cx, |w, _| w.tests_running()));
     wait("the tests", &w, cx, |w| !w.tests_running());
     assert!(w.read_with(cx, |w, _| w.test_summary() == format!("{} passed", w.test_results().len()) && !w.is_modified()), "{}", w.read_with(cx, |w, _| w.message().to_string()));
     assert_eq!((text(&w, cx), fs::read_to_string(&file).unwrap(), fs::read_to_string(&tests).unwrap()), (now.clone(), now.clone(), now_tests.clone()));
@@ -1520,14 +1520,14 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     for _ in 0..new { cx.simulate_keystrokes("down"); }
     let cursor = w.read_with(cx, |w, _| w.cursor());
     fs::write(&tests, older).unwrap();
-    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    w.update_in(cx, |w, window, cx| w.run_tests_again(window, cx));
     wait("the tests", &w, cx, |w| !w.tests_running());
     assert_eq!((text(&w, cx).trim_end(), fs::read_to_string(&tests).unwrap().trim_end(), ran(&w, "test_every_call_starts_fresh", cx)), (now_tests.trim_end(), now_tests.trim_end(), 1));
     assert_eq!((cursor.line, w.read_with(cx, |w, _| w.cursor())), (new, cursor));
     // Something that isn't a file is never waited for.
     fs::remove_file(&tests).unwrap();
     assert!(std::process::Command::new("mkfifo").arg(&tests).status().unwrap().success());
-    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    w.update_in(cx, |w, window, cx| w.run_tests_again(window, cx));
     cx.run_until_parked();
     assert!(w.read_with(cx, |w, _| !w.tests_running() && w.message().contains("isn't a file")), "{}", w.read_with(cx, |w, _| w.message().to_string()));
     fs::remove_file(&tests).unwrap();

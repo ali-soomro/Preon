@@ -103,8 +103,17 @@ const CLANGD: &str = "CompileFlags:\n  Add: [-std=c++20]\nDiagnostics:\n  Unused
 /// Tests used to be in the same file as the answer, below this.
 const OLD_TESTS: &str = "# ---- Tests ----";
 
-/// The helpers for C++ used to be in a namespace called `test`. Your own tests may use that.
-const OLD_SPACE: &str = "// Your tests below use this name for the helpers.\nnamespace test { using namespace preon_test; }";
+/// The helpers for C++ used to be in a namespace called `test`. Your own tests may use that. This
+/// names each of them, so that something of yours outside with the same name isn't meant.
+fn old_space(tests: &str) -> String {
+    static HELPER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(?:const [^(\n]*?(\w+) = |(?:template|[a-zA-Z])[^(\n]*?(\w+)\()").unwrap());
+    let helpers = tests.split_once("namespace preon_test {").map_or("", |(_, rest)| rest.split("\n}  // namespace").next().unwrap_or(""));
+    let mut names: Vec<&str> = HELPER.captures_iter(helpers).filter_map(|found| Some(found.get(1).or(found.get(2))?.as_str())).collect();
+    names.sort();
+    names.dedup();
+    let names: String = names.iter().map(|name| format!(" using preon_test::{name};")).collect();
+    format!("// Your tests below use this name for the helpers.\nnamespace test {{{names} }}")
+}
 
 /// The text with these edits, which are in order.
 fn applied(text: &str, edits: &[Edit]) -> String {
@@ -120,9 +129,10 @@ fn uses_old_space(code: &str) -> bool {
     static USED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[^:\w])(?:::\s*)?test\s*::|\b(?:using\s+namespace|namespace\s+\w+\s*=)\s*(?:::\s*)?test\b").unwrap());
     static OPENED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bnamespace\s+test\s*\{").unwrap());
     let code = without_text(code);
-    // Not one that's inside of another.
+    // One that's inside of another is yours, and then the name can mean that one.
     let outside = |at: usize| code[..at].matches('{').count() == code[..at].matches('}').count();
-    USED.is_match(&code) || OPENED.find_iter(&code).any(|found| outside(found.start()))
+    let opened: Vec<bool> = OPENED.find_iter(&code).map(|found| outside(found.start())).collect();
+    opened.contains(&true) || opened.is_empty() && USED.is_match(&code)
 }
 
 /// Files can come from Windows, where lines end with \r\n. This is where a place in the text without
@@ -351,7 +361,7 @@ impl Version {
         } else if let Some(end) = known_part(&plain, &self.earlier_tests, self.tests).filter(|_| !plain.starts_with(latest)) {
             let own = &text[place_in(text, end)..];
             let old_name = plain[..end].contains("namespace test {") && uses_old_space(own);
-            let start = if old_name { format!("{latest}\n\n{OLD_SPACE}") } else { latest.to_string() };
+            let start = if old_name { format!("{latest}\n\n{}", old_space(self.tests)) } else { latest.to_string() };
             with_ends_of(text, &start) + own
         } else {
             text.to_string()
@@ -374,6 +384,11 @@ impl Version {
         let path = (1..).map(|i| folder.join(format!("{name}_{i}.{extension}"))).find(|path| !path.exists()).unwrap();
         files::write(&path, None, std::iter::once(answer))?;
         Ok(path)
+    }
+
+    /// Whether this is the latest tests, perhaps with yours below them.
+    fn has_latest(&self, text: &str) -> bool {
+        text.replace("\r\n", "\n").starts_with(self.tests.trim_end())
     }
 
     /// Whether the tests it came with are all still there, exactly as they were. Adding your
@@ -615,45 +630,25 @@ impl Workspace {
             self.show_new_contents(index, &new_tests, stamp);
         }
 
-        let text = match (main, &main_now) {
-            (_, Some(now)) => now.clone(),
-            (Some(index), _) => self.tabs[index].document.snapshot().to_string(),
-            (None, _) => read(&path)?,
+        if let Some(((index, now), stamp)) = main.zip(main_now).zip(found) {
+            self.show_new_contents(index, &now, stamp);
+        }
+        let text = match main {
+            Some(index) => self.tabs[index].document.snapshot().to_string(),
+            None => read(&path)?,
         };
         let mut edits = version.renewal(&text);
         // The old tests in the answer can only go if the file for them has the latest.
-        if writing && !files::read_config(&tests_path).is_ok_and(|there| !there.trim().is_empty() && version.renewed_tests(&there) == there) {
+        if writing && !files::read_config(&tests_path).is_ok_and(|there| version.has_latest(&there)) {
             edits.retain(|edit| edit.range.start == 0);
         }
-        let new = applied(&text, &edits);
-        if let Some((index, stamp)) = main.zip(found).filter(|_| main_now.is_some()) {
-            // In one go, so that nothing is taken out and put back again.
-            match if new == text { Ok(stamp) } else { files::write(&path, found, std::iter::once(new.as_str())) } {
-                Ok(disk) => self.show_new_contents(index, &new, disk),
-                Err(_) => {
-                    self.show_new_contents(index, &text, stamp);
+        if !edits.is_empty() {
+            match main {
+                Some(index) => {
                     self.tabs[index].document.edit(edits);
                     self.changed(index);
                 }
-            }
-        } else if new != text {
-            match main {
-                Some(index) => {
-                    // It's saved too if that saves nothing of yours. If it can't be, that's asked later.
-                    let clean = !self.tabs[index].document.is_modified() && self.tabs[index].disk == found && self.tabs[index].saving.is_none();
-                    match clean.then(|| files::write(&path, found, std::iter::once(new.as_str()))) {
-                        // One by one, so that your cursors stay where they are.
-                        Some(Ok(disk)) => {
-                            self.show_edits(index, edits, disk);
-                            self.report_saved(index);
-                        }
-                        _ => {
-                            self.tabs[index].document.edit(edits);
-                            self.changed(index);
-                        }
-                    }
-                }
-                None => drop(files::write(&path, found, std::iter::once(new.as_str()))?),
+                None => drop(files::write(&path, found, std::iter::once(applied(&text, &edits).as_str()))?),
             }
         }
         cx.notify();
@@ -967,17 +962,19 @@ mod tests {
         assert_eq!(version.renewed_tests(&windows(&with_own)), windows(&with_own));
         assert_eq!(version.renewed(&windows(&mine(start).replace(" quickly", ""))), windows(&mine(start)));
         // Your own C++ tests can still use the helpers by their old name, and aren't changed.
-        let (old, tests) = ("namespace test {\nint two();\n}\n\nvoid test_a() {}", "namespace preon_test {\nint two();\n}\n\nvoid test_a() {}\n");
+        let (old, tests) = ("namespace test {\nint two();\n}\n\nvoid test_a() {}", "namespace preon_test {\n\n// two()\nint two();\n\ntemplate <class T> T same(const T& item) {\n    return item;\n}\n\nconst vector<int> GOOD = {1};\n\n}  // namespace preon_test\n\nvoid test_a() {}\n");
+        let old_name = old_space(tests);
+        assert!(old_name.ends_with("namespace test { using preon_test::GOOD; using preon_test::same; using preon_test::two; }"), "{old_name}");
         let version = Version { language: Language::Cpp, file: "sum.cpp".into(), start: "", tests, earlier: vec![], earlier_tests: vec![fingerprint(old)] };
         let own = "\n\nvoid test_mine() { assert(test::two() == 2); }\n";
-        let new = format!("{}\n\n{OLD_SPACE}{own}", tests.trim_end());
+        let new = format!("{}\n\n{old_name}{own}", tests.trim_end());
         assert_eq!(version.renewed_tests(&format!("{old}{own}")), new);
         assert!(version.renewed_tests(&new) == new && version.has_its_tests(&new));
         for own in ["using test::two;", "using namespace test;", "namespace test { void test_mine() { two(); } }", "namespace h = ::test;", "int x = test ::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "# define HELPERS(x) \\\n  test::x"] {
-            assert!(version.renewed_tests(&format!("{old}\n\n{own}\n")).contains(OLD_SPACE), "{own}");
+            assert!(version.renewed_tests(&format!("{old}\n\n{own}\n")).contains(&old_name), "{own}");
         }
         // It isn't there if they don't, because an answer can have a function with that name.
-        for own in ["void test_mine() { assert(two() == 2); }", "// Another test case", "/* test:: */ string s = \"test::\";", "// using namespace test;", "f(u8R\"a()\"test::\")a\");", "int test = 1;", "#include \"mine.h\"", "namespace examples::test { constexpr int two = 2; }\nint three = examples::test::two + 1;", "namespace a { namespace test { int two = 2; } }\nint three = a::test::two;", "#define HELPERS test", "#define TEST(x) void test_##x()"] {
+        for own in ["void test_mine() { assert(two() == 2); }", "// Another test case", "/* test:: */ string s = \"test::\";", "// using namespace test;", "f(u8R\"a()\"test::\")a\");", "int test = 1;", "#include \"mine.h\"", "namespace examples::test { constexpr int two = 2; }\nint three = examples::test::two + 1;", "namespace a { namespace test { int two = 2; } }\nint three = a::test::two;", "namespace a { namespace test { int two(); } int three = test::two(); }", "#define HELPERS test", "#define TEST(x) void test_##x()"] {
             assert_eq!(version.renewed_tests(&format!("{old}\n\n{own}\n")), format!("{}\n\n{own}\n", tests.trim_end()));
         }
     }

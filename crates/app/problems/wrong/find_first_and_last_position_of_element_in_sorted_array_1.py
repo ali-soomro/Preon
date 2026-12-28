@@ -11,11 +11,7 @@
 
 
 def positions(numbers, target):
-    def first(value):
-        low, high = 0, len(numbers)
-        while low < high:
-            middle = (low + high) // 2
-            if numbers[middle] < value: low = middle + 1
-            else: high = middle
-        return low
-    return [first(target), first(target + 1) - 1]
+    from bisect import bisect_right
+    try: first = numbers.index(target)
+    except ValueError: return [-1, -1]
+    return [first, bisect_right(numbers, target) - 1]

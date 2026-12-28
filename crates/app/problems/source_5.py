@@ -386,6 +386,11 @@ few_looks:
   first, last = positions(numbers, 7)
   assert (first, last) == (1, 99_998)
   assert numbers.looks <= 200, f"you looked at the list {numbers.looks} times"
+few_looks_near_the_end:
+  numbers = Counted(range(100_000))
+  assert positions(numbers, 99_998) == [99_998, 99_998]
+  assert positions(numbers, 200_000) == [-1, -1]
+  assert numbers.looks <= 400, f"you looked at the list {numbers.looks} times"
 """, """
 def first(value):
     low, high = 0, len(numbers)
@@ -399,7 +404,8 @@ return [a, b - 1] if a < b else [-1, -1]
 """, slow="""
 found = [i for i in range(len(numbers)) if numbers[i] == target]
 return [found[0], found[-1]] if found else [-1, -1]
-""", helpers=COUNTED, wrong=["def first(value):\n    low, high = 0, len(numbers)\n    while low < high:\n        middle = (low + high) // 2\n        if numbers[middle] < value: low = middle + 1\n        else: high = middle\n    return low\nreturn [first(target), first(target + 1) - 1]"])
+""", helpers=COUNTED, wrong=["from bisect import bisect_right\ntry: first = numbers.index(target)\nexcept ValueError: return [-1, -1]\nreturn [first, bisect_right(numbers, target) - 1]",
+            "def first(value):\n    low, high = 0, len(numbers)\n    while low < high:\n        middle = (low + high) // 2\n        if numbers[middle] < value: low = middle + 1\n        else: high = middle\n    return low\nreturn [first(target), first(target + 1) - 1]"])
 
 P("find-minimum-in-rotated-sorted-array", "smallest(numbers)", """
 A list of different numbers was in order, and then some of them were moved from the start to the end, or none. Return the smallest number. Halve what's left to search each time, instead of looking at every number. Taking a slice counts as looking at everything in it.
