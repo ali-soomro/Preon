@@ -626,6 +626,23 @@ fn zooming_keeps_your_place(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_failure_is_found_again_after_an_edit(cx: &mut TestAppContext) {
+    let path = folder("moved-failure").join("a.py");
+    fs::write(&path, "def half(x):\n    return x // 0\n\ndef test_half():\n    assert half(4) == 2\n").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    cx.simulate_keystrokes("cmd-b");
+    wait("the test", &w, cx, |w| !w.tests_running());
+    cx.simulate_keystrokes("f4");
+    cx.run_until_parked();
+    let line = w.read_with(cx, |w, _| w.cursor().line);
+    cx.simulate_keystrokes("cmd-up");
+    cx.simulate_input("import math\n");
+    cx.simulate_keystrokes("f4");
+    cx.run_until_parked();
+    assert_eq!(w.read_with(cx, |w, _| w.cursor().line), line + 1);
+}
+
+#[gpui::test]
 fn save_as_never_makes_two_tabs_for_one_file(cx: &mut TestAppContext) {
     let folder = folder("save-as");
     let (a, b) = (folder.join("a.txt"), folder.join("b.txt"));
