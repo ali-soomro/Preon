@@ -1011,8 +1011,11 @@ impl Job {
         let script = scratch.0.join("run_tests.py");
         fs::write(&script, include_str!("run_tests.py"))?;
         let (mut running, mut loose, mut count, mut finished) = (None::<(String, Option<Origin>)>, String::new(), 0, false);
+        // What a test that takes long had printed by then. Its result has all of it.
+        let mut early = String::new();
         let mut command = self.command(python);
         // That variable would leave out assertions.
+        command.env("EDITOR_TEST_LIMIT", self.tools.limit.as_secs_f64().to_string());
         command.env_remove("PYTHONOPTIMIZE").arg("-u").arg(&script).arg(&self.file).arg(&marker).args(&self.other);
         (self.send)(Event::Progress("Loading".into()));
         let ended = self.watch(&mut command, Some(self.tools.limit), |line, _| {
@@ -1032,8 +1035,14 @@ impl Job {
                 Some("result") => {
                     running = None;
                     count += 1;
+                    early.clear();
                     let printed = std::mem::take(&mut loose);
                     self.report(self.result(name, &event, printed), origin, number(&event["at"]));
+                }
+                // It doesn't get more time for this.
+                Some("printed") => {
+                    early = event["output"].as_str().unwrap_or("").to_string();
+                    return false;
                 }
                 // Never let a lost result look like success.
                 Some("end") => finished = running.is_none() && event["results"].as_u64() == Some(count),
@@ -1042,6 +1051,7 @@ impl Job {
             true
         })?;
         let (name, origin) = running.unwrap_or_else(|| ("Loading the file".into(), None));
+        let loose = early + &loose;
         match ended {
             Ended::Stopped => {}
             Ended::TimedOut => {

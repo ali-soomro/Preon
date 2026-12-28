@@ -11,6 +11,7 @@ import io
 import json
 import os
 import sys
+import threading
 import time
 import traceback
 import types
@@ -27,7 +28,11 @@ if os.path.basename(folders[0]) == "tests":
 sys.setrecursionlimit(10_000)
 # Half an emoji can't be sent, so it becomes a question mark.
 events = os.fdopen(os.dup(1), "w", encoding="utf-8", errors="replace")
+# Two threads can send something.
+sending = threading.Lock()
 results = 0
+# What the running test has printed so far, and since when.
+running = None
 # Where the running test's code is: a file, and the first and last line inside the test.
 source = None
 # The same for every function in the files with tests, by file and first line.
@@ -37,8 +42,9 @@ statements = {}
 
 
 def send(**event):
-    events.write("\n" + marker + json.dumps(event, ensure_ascii=False) + "\n")
-    events.flush()
+    with sending:
+        events.write("\n" + marker + json.dumps(event, ensure_ascii=False) + "\n")
+        events.flush()
 
 
 def send_result(name, status, output, millis, message="", file=None, line=None, left=None, right=None, at=None):
@@ -47,6 +53,18 @@ def send_result(name, status, output, millis, message="", file=None, line=None, 
     # Everything has a limit, so that a result always fits on one line the editor can read.
     send(event="result", name=name[:500], status=status, output=output.getvalue(), millis=millis,
          message=message[:5000], source=source, at=at, file=file, line=line, left=left, right=right)
+
+
+def send_printed(after):
+    """A test that never ends is stopped from outside, so what it printed is sent before that."""
+    sent = None
+    while True:
+        now = running
+        left = after if now is None else now[1] + after - time.perf_counter()
+        if now is not None and now is not sent and left <= 0:
+            send(event="printed", output=now[0].getvalue())
+            sent = now
+        time.sleep(min(max(left, 0.05), after / 4))
 
 
 def show(value):
@@ -91,6 +109,11 @@ class ShowBothSides(ast.NodeTransformer):
 
 class Output(io.StringIO):
     """Keeps what a test prints, up to a limit."""
+
+    def __init__(self):
+        global running
+        super().__init__()
+        running = self, time.perf_counter()
 
     def write(self, text):
         super().write(text[:max(0, 100_000 - self.tell())])
@@ -367,6 +390,9 @@ def run_module(module):
 
 
 if is_main:
+    limit = float(os.environ.pop("EDITOR_TEST_LIMIT", 0))
+    if limit:
+        threading.Thread(target=send_printed, args=[limit * 0.8], daemon=True).start()
     main()
     send(event="end", results=results)
     events.flush()

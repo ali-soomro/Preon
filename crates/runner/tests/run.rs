@@ -182,6 +182,21 @@ fn cpp_tests() {
 }
 
 #[test]
+fn a_python_test_that_never_ends_shows_what_it_printed() {
+    let file = write("endless.py", "import unittest\n\ndef test_quick():\n    print('quick')\n\ndef test_a():\n    print('low', 3)\n    while True: pass\n");
+    let (results, _) = run(&file);
+    let endless = get(&results, "test_a");
+    assert!(endless.message.starts_with("Took longer than") && endless.output == "low 3", "{endless:?}");
+    assert_eq!(get(&results, "test_quick").output.trim_end(), "quick");
+    let file = write("endless_class.py", "import unittest\n\nclass TestIt(unittest.TestCase):\n    def test_a(self):\n        i = 0\n        while True:\n            i += 1\n            if i < 4: print(i)\n");
+    assert_eq!(run(&file).0[0].output.trim_end(), "1\n2\n3");
+    // One that takes long, but ends, shows it once.
+    let file = write("slow.py", "import time\n\ndef test_a():\n    print('a')\n    time.sleep(2.7)\n    print('b')\n");
+    let (results, _) = run(&file);
+    assert_eq!((results[0].status, results[0].output.trim_end()), (Status::Passed, "a\nb"));
+}
+
+#[test]
 fn cpp_problems_and_c() {
     let file = write("broken.cpp", "void test_a() {\n    int x = \"text\";\n    missing();\n}\n");
     let (results, note) = run(&file);
