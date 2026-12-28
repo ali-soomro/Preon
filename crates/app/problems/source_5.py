@@ -73,6 +73,9 @@ class Counted(list):
     def remove(self, item):
         del self[self.index(item)]
 
+    def extend(self, items):
+        list.extend(self, list(items))
+
     def insert(self, i, item):
         self.looks += 1 + self.after(i)
         list.insert(self, i, item)
@@ -388,8 +391,10 @@ few_looks:
   assert numbers.looks <= 200, f"you looked at the list {numbers.looks} times"
 few_looks_near_the_end:
   numbers = Counted(range(100_000))
-  assert positions(numbers, 99_998) == [99_998, 99_998]
-  assert positions(numbers, 200_000) == [-1, -1]
+  first, last = positions(numbers, 99_998)
+  assert (first, last) == (99_998, 99_998)
+  first, last = positions(numbers, 200_000)
+  assert (first, last) == (-1, -1)
   assert numbers.looks <= 400, f"you looked at the list {numbers.looks} times"
 """, """
 def first(value):
@@ -404,7 +409,8 @@ return [a, b - 1] if a < b else [-1, -1]
 """, slow="""
 found = [i for i in range(len(numbers)) if numbers[i] == target]
 return [found[0], found[-1]] if found else [-1, -1]
-""", helpers=COUNTED, wrong=["from bisect import bisect_right\ntry: first = numbers.index(target)\nexcept ValueError: return [-1, -1]\nreturn [first, bisect_right(numbers, target) - 1]",
+""", helpers=COUNTED, wrong=["from bisect import bisect_left, bisect_right\nn = len(numbers)\nnumbers.extend(numbers)\na, b = bisect_left(numbers, target, 0, n), bisect_right(numbers, target, n, 2 * n) - n\nreturn [a, b - 1] if a < b else [-1, -1]",
+            "from bisect import bisect_right\ntry: first = numbers.index(target)\nexcept ValueError: return [-1, -1]\nreturn [first, bisect_right(numbers, target) - 1]",
             "def first(value):\n    low, high = 0, len(numbers)\n    while low < high:\n        middle = (low + high) // 2\n        if numbers[middle] < value: low = middle + 1\n        else: high = middle\n    return low\nreturn [first(target), first(target + 1) - 1]"])
 
 P("find-minimum-in-rotated-sorted-array", "smallest(numbers)", """

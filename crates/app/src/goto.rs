@@ -26,8 +26,18 @@ pub(crate) struct Goto {
     selected: usize,
     /// Where you were, to go back to if you change your mind.
     before: Before,
-    /// You're being shown another place than that.
-    previewing: bool,
+    /// The other place that you're being shown.
+    previewing: Option<usize>,
+}
+
+impl Goto {
+    /// The selected line or function.
+    fn target(&self) -> Option<usize> {
+        match self.rows.get(self.selected)?.target {
+            Target::Offset(at) => Some(at),
+            _ => None,
+        }
+    }
 }
 
 /// The tab, what's selected in it, how far it's scrolled, and whether it still has to scroll to
@@ -111,23 +121,32 @@ fn plain(text: &str) -> String {
     if text.is_ascii() { text.to_string() } else { normal(text) }
 }
 
-/// How well `query`, which is `plain`, fits, or `None` if its letters aren't all there in order. Higher is better.
+/// One lowercase letter for each, also for the İ, which gets a dot of its own.
+fn lower(text: &str) -> String {
+    let lower: String = text.chars().filter_map(|c| c.to_lowercase().next()).collect();
+    // Some letters are only one with their accent in lowercase, such as ǰ.
+    plain(&lower)
+}
+
+/// How well `query` fits, which is `plain` and then `lower`, or `None` if its letters aren't all
+/// there in order. Higher is better.
 fn score(query: &str, text: &str) -> Option<i32> {
     // Names of any normal length. Longer ones would take too long.
-    let text: Vec<char> = plain(text).chars().take(1000).collect();
+    let shown: String = plain(text).chars().take(1000).collect();
+    let text: Vec<char> = lower(&shown).chars().collect();
+    let shown: Vec<char> = shown.chars().collect();
     let name = text.iter().rposition(|c| *c == '/').map_or(0, |at| at + 1);
-    // One letter for each, also for the İ, which gets a dot of its own in lowercase.
-    let lower = |c: char| c.to_lowercase().next();
-    let query: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).filter_map(lower).collect();
-    let same = |a: char, b: char| lower(a) == Some(b);
+    let query: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).collect();
+    // A capital inside a word, as in twoSum. Where they are isn't known if some became one.
+    let is_hump = |at: usize| shown.len() == text.len() && shown[at].is_uppercase() && shown[at - 1].is_lowercase();
     // Trying each place for the first letter finds "two sum" in "two_sum" and not spread out.
     let from = |start: usize| {
         let (mut total, mut last, mut at) = (0, None, start);
         for wanted in &query {
-            while !same(*text.get(at)?, *wanted) {
+            while text.get(at)? != wanted {
                 at += 1;
             }
-            let begins = at == 0 || !text[at - 1].is_alphanumeric() || (text[at].is_uppercase() && text[at - 1].is_lowercase());
+            let begins = at == 0 || !text[at - 1].is_alphanumeric() || is_hump(at);
             total += 1 + if last.is_some_and(|last| last + 1 == at) { 6 } else { 0 } + if begins { 5 } else { 0 } + if at >= name { 3 } else { 0 };
             last = Some(at);
             at += 1;
@@ -136,7 +155,7 @@ fn score(query: &str, text: &str) -> Option<i32> {
     };
     let best = if query.is_empty() { Some(0) } else {
         // What isn't there from one place on isn't there from a later one either.
-        (0..text.len()).filter(|start| same(text[*start], query[0])).map_while(from).max()
+        (0..text.len()).filter(|start| text[*start] == query[0]).map_while(from).max()
     };
     // Of equally good ones, the shorter is closer to what was typed.
     best.map(|best| best * 100 - text.len() as i32)
@@ -166,7 +185,7 @@ impl Workspace {
             found.map_or(String::new(), |shortcut| keymap::pretty(&shortcut.keys))
         };
         let commands = Command::ALL.iter().map(|(command, _)| (*command, command.title(), keys(*command))).collect();
-        self.goto = Some(Goto { input, folders: None, commands, root: root.clone(), files: self.recent.clone(), symbols: None, collecting: None, entered: None, rows: vec![], selected: 0, before, previewing: false });
+        self.goto = Some(Goto { input, folders: None, commands, root: root.clone(), files: self.recent.clone(), symbols: None, collecting: None, entered: None, rows: vec![], selected: 0, before, previewing: None });
         self.update_goto();
         let Some(root) = root else { return };
         let listing = cx.background_spawn(async move { (list(vec![root.clone()], |_| true), root) });
@@ -177,7 +196,7 @@ impl Workspace {
                 let Some(goto) = this.goto.as_mut().filter(|goto| goto.root.as_ref() == Some(&root)) else { return };
                 let others = files.into_iter().filter(|file| !recent.contains(file));
                 goto.files = recent.iter().cloned().chain(others).collect();
-                this.update_goto();
+                this.refresh_goto();
                 cx.notify();
             })
             .ok();
@@ -212,7 +231,7 @@ impl Workspace {
             this.update(cx, |this, cx| {
                 let Some(goto) = this.goto.as_mut().filter(|goto| goto.collecting == Some(version)) else { return };
                 goto.symbols = Some((version, symbols));
-                this.update_goto();
+                this.refresh_goto();
                 let ready = this.symbols().is_some();
                 let Some(goto) = &mut this.goto else { return };
                 // The first one is shown already, so it only has to stay.
@@ -239,6 +258,33 @@ impl Workspace {
     }
 
     pub(crate) fn update_goto(&mut self) {
+        self.find_rows();
+        self.preview_goto();
+    }
+
+    /// The same when something arrives in the background. You can have scrolled away from what
+    /// you're being shown, so that only changes if it has to.
+    pub(crate) fn refresh_goto(&mut self) {
+        self.find_rows();
+        let other = |goto: &Goto| goto.before.0 != self.tab().id || goto.target() != goto.previewing;
+        if self.goto.as_ref().is_some_and(other) {
+            self.preview_goto();
+        }
+    }
+
+    /// Call this when a file has opened that you're not taken to. It can be in front all the
+    /// same, in place of the empty tab.
+    pub(crate) fn opened_behind(&mut self) {
+        if !self.nothing_open()
+            && let Some((acts, line)) = self.line_wanted.take()
+            && acts == self.acts
+        {
+            self.put_cursor(self.active, Position { line, utf16: 0 }, None);
+        }
+        self.refresh_goto();
+    }
+
+    fn find_rows(&mut self) {
         let Some(goto) = &self.goto else { return };
         // What it starts with is as you typed it. A file's name can begin with a wide ＠.
         let query = goto.input.slice(0..goto.input.len());
@@ -247,7 +293,7 @@ impl Workspace {
         let mut rows: Vec<(i32, Row)> = vec![];
         if let Some(folders) = &goto.folders {
             let home = std::env::var("HOME").unwrap_or_default();
-            let query = plain(&query);
+            let query = lower(&plain(&query));
             for (i, folder) in folders.iter().enumerate() {
                 let shown = folder.to_string_lossy().replacen(&home, "~", 1);
                 let Some(score) = score(&query, &shown) else { continue };
@@ -256,13 +302,13 @@ impl Workspace {
                 rows.push((score, Row { title, detail: shown, target: Target::Folder(folder.clone()) }));
             }
             rows.push((i32::MIN, Row { title: "Open another folder…".into(), detail: String::new(), target: Target::Command(Command::OpenFolder) }));
-        } else if let Some(name) = query.strip_prefix('>').map(plain) {
+        } else if let Some(name) = query.strip_prefix('>').map(|name| lower(&plain(name))) {
             for (i, (command, title, keys)) in goto.commands.iter().enumerate() {
                 let Some(score) = score(&name, title) else { continue };
                 let score = if name.trim().is_empty() { -(i as i32) } else { score };
                 rows.push((score, Row { title: title.clone(), detail: keys.clone(), target: Target::Command(*command) }));
             }
-        } else if let Some(name) = query.strip_prefix('@').map(plain) {
+        } else if let Some(name) = query.strip_prefix('@').map(|name| lower(&plain(name))) {
             // All of them, in the order of the file, until something is typed.
             let score = |title: &str| if name.trim().is_empty() { Some(0) } else { score(&name, title) };
             let mut found: Vec<_> = self.symbols().unwrap_or_default().iter().filter_map(|symbol| Some((score(&symbol.0)?, symbol))).collect();
@@ -277,7 +323,7 @@ impl Workspace {
             rows.push((0, Row { title: format!("Line {line}"), detail: format!("of {}", document.line_count()), target }));
         } else if !query.starts_with(':') {
             let (name, line) = split_line(&query);
-            let name = plain(name);
+            let name = lower(&plain(name));
             let root = goto.root.as_deref();
             for (i, file) in goto.files.iter().enumerate() {
                 // The file you're in comes last when you haven't typed anything.
@@ -302,7 +348,6 @@ impl Workspace {
             goto.rows = rows;
             goto.selected = 0;
         }
-        self.preview_goto();
     }
 
     /// Shows the selected line or function while you're still choosing.
@@ -311,20 +356,16 @@ impl Workspace {
         let Some(goto) = &mut self.goto else { return };
         // A file can open behind the box, in place of the empty tab.
         if tab.id != goto.before.0 {
-            (goto.before, goto.previewing) = (place_in(tab), false);
+            (goto.before, goto.previewing) = (place_in(tab), None);
         }
-        let target = match goto.rows.get(goto.selected) {
-            Some(Row { target: Target::Offset(at), .. }) => Some(*at),
-            _ => None,
-        };
+        let target = goto.target();
+        let shown = std::mem::replace(&mut goto.previewing, target);
         match target {
             Some(at) => {
-                goto.previewing = true;
                 tab.document.set_selections(vec![Selection::cursor(at.min(tab.document.len()))]);
                 tab.reveal = true;
             }
-            None if goto.previewing => {
-                goto.previewing = false;
+            None if shown.is_some() => {
                 let (_, selections, scroll, reveal) = goto.before.clone();
                 tab.document.set_selections(selections);
                 (tab.scroll, tab.reveal) = (scroll, reveal);
@@ -370,6 +411,7 @@ impl Workspace {
         let Some(goto) = &mut self.goto else { return };
         goto.selected = index;
         let Some(row) = goto.rows.get(index).cloned() else { return };
+        let (_, line) = split_line(&goto.input.slice(0..goto.input.len()));
         self.preview_goto();
         self.goto = None;
         match row.target {
@@ -379,6 +421,8 @@ impl Workspace {
             }
             Target::Folder(folder) => self.work_in(folder, cx),
             Target::Command(command) => self.run(&Run(command), window, cx),
+            // The file that you mean can still be on its way.
+            Target::Offset(_) if self.nothing_open() => self.line_wanted = line.map(|line| (self.acts, line.saturating_sub(1))),
             Target::Offset(_) => {}
         }
     }
@@ -491,10 +535,18 @@ mod tests {
         assert_eq!(best("ts", &["tests.py", "two_sum.py"]), "two_sum.py");
         assert_eq!(best("é漢", &["e.py", "É漢.py"]), "É漢.py");
         // However the letters are stored, and in Turkish too.
-        for (query, text) in [("caf\u{e9}", "cafe\u{301}.py"), ("cafe\u{301}", "Caf\u{e9}.py"), ("İ", "İ"), ("İstanbul", "İstanbul.py"), ("istanbul", "İstanbul.py")] {
-            assert!(score(&plain(query), text).is_some(), "{query} {text}");
+        for (query, text) in [("caf\u{e9}", "cafe\u{301}.py"), ("cafe\u{301}", "Caf\u{e9}.py"), ("İ", "İ"), ("İstanbul", "İstanbul.py"), ("istanbul", "İstanbul.py"), ("j\u{30c}", "J\u{30c}.py")] {
+            assert!(score(&lower(&plain(query)), text).is_some(), "{query} {text}");
         }
-        assert!(score(&plain("cafe\u{301}"), "cafe.py").is_none());
+        assert!(score(&lower(&plain("cafe\u{301}")), "cafe.py").is_none());
+        // These are one with their accent in lowercase, but not as capitals.
+        for small in ["ǰ", "ẖ", "ẗ", "ẘ", "ẙ", "ΐ", "ΰ", "é"] {
+            for (query, text) in [(small, small.to_uppercase()), (&small.to_uppercase(), small.into())] {
+                assert!(score(&lower(&plain(query)), &format!("a{text}b.py")).is_some(), "{query} {text}");
+            }
+        }
+        // A capital still begins a word after an accent.
+        assert!(score("s", "étéSum") > score("s", "étésum"));
         let started = std::time::Instant::now();
         for text in ["a".repeat(200_000), format!("{}b", "a".repeat(200_000))] { score("ab", &text); }
         assert!(started.elapsed().as_secs() < 2);

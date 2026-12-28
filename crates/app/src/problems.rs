@@ -127,12 +127,13 @@ fn applied(text: &str, edits: &[Edit]) -> String {
 /// Whether C++ code of yours uses the helpers' old namespace.
 fn uses_old_space(code: &str) -> bool {
     static USED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[^:\w])(?:::\s*)?test\s*::|\b(?:using\s+namespace|namespace\s+\w+\s*=)\s*(?:::\s*)?test\b").unwrap());
+    static GLOBAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[^:\w\s])\s*::\s*test\s*::").unwrap());
     static OPENED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bnamespace\s+test\s*\{").unwrap());
     let code = without_text(code);
     // One that's inside of another is yours, and then the name can mean that one.
     let outside = |at: usize| code[..at].matches('{').count() == code[..at].matches('}').count();
     let opened: Vec<bool> = OPENED.find_iter(&code).map(|found| outside(found.start())).collect();
-    opened.contains(&true) || opened.is_empty() && USED.is_match(&code)
+    opened.contains(&true) || GLOBAL.is_match(&code) || opened.is_empty() && USED.is_match(&code)
 }
 
 /// Files can come from Windows, where lines end with \r\n. This is where a place in the text without
@@ -354,18 +355,21 @@ impl Version {
 
     /// The tests file with the latest tests, and with yours below them.
     fn renewed_tests(&self, text: &str) -> String {
+        self.tests_renewal(text).map_or(text.to_string(), |edit| applied(text, &[edit]))
+    }
+
+    /// What has to change for that. It ends before anything of yours.
+    fn tests_renewal(&self, text: &str) -> Option<Edit> {
         let latest = self.tests.trim_end();
         let plain = text.replace("\r\n", "\n");
         if text.trim().is_empty() {
-            self.tests.to_string()
-        } else if let Some(end) = known_part(&plain, &self.earlier_tests, self.tests).filter(|_| !plain.starts_with(latest)) {
-            let own = &text[place_in(text, end)..];
-            let old_name = plain[..end].contains("namespace test {") && uses_old_space(own);
-            let start = if old_name { format!("{latest}\n\n{}", old_space(self.tests)) } else { latest.to_string() };
-            with_ends_of(text, &start) + own
-        } else {
-            text.to_string()
+            return Some(Edit { range: 0..text.len(), text: self.tests.to_string() }).filter(|edit| edit.text != text);
         }
+        let end = known_part(&plain, &self.earlier_tests, self.tests).filter(|_| !plain.starts_with(latest))?;
+        let own = place_in(text, end);
+        let old_name = plain[..end].contains("namespace test {") && uses_old_space(&text[own..]);
+        let start = if old_name { format!("{latest}\n\n{}", old_space(self.tests)) } else { latest.to_string() };
+        Some(Edit { range: 0..own, text: with_ends_of(text, &start) })
     }
 
     /// Where you start writing.
@@ -396,9 +400,10 @@ impl Version {
     fn has_its_tests(&self, text: &str) -> bool {
         let text = text.replace("\r\n", "\n");
         let Some((before, after)) = text.split_once(self.tests.trim()) else { return false };
-        // The last assertion mustn't go on, as in `== 4 or True`. Something after a ; is on its own.
-        let after = after.trim_start_matches([' ', '\t']).strip_prefix(';').map_or(after.to_string(), |more| format!("\n{}", more.trim_start_matches([' ', '\t'])));
+        // The last assertion mustn't go on, as in `== 4 or True`. Something after a ; doesn't either,
+        // because it's still in the test: `break` would end a loop there.
         let rest = after.lines().next().unwrap_or("").trim();
+        let rest = rest.strip_prefix(';').unwrap_or(rest).trim_start();
         if self.language == Language::Python && !rest.is_empty() && !rest.starts_with('#') {
             return false;
         }
@@ -413,7 +418,7 @@ impl Version {
         }
         // Importing the same thing again changes nothing.
         let replaces = |(name, what): &(String, String)| name == "*" || theirs.iter().any(|(other, from)| name == other && (what.is_empty() || what != from));
-        theirs.is_empty() || [before, &after].iter().flat_map(|own| names(own)).all(|name| !replaces(&name))
+        theirs.is_empty() || [before, after].iter().flat_map(|own| names(own)).all(|name| !replaces(&name))
     }
 
     /// Whether these results mean it's solved: all the tests it came with have passed, so
@@ -558,6 +563,13 @@ impl Workspace {
             // Only a few warnings more if it fails.
             let _ = std::fs::create_dir_all(practice_folder()).and_then(|()| files::write(&clangd, None, std::iter::once(CLANGD)).map(drop));
         }
+        // Your answer may only be in its tab by now, so nothing is written over that.
+        let tab = self.tabs.iter().position(|tab| tab.path.as_deref().is_some_and(|open| is_same(open, &path)));
+        if let Some(index) = tab.filter(|_| !path.exists()) {
+            self.activate(index, cx);
+            self.message = format!("{} is gone from the practice folder, but it's still open here. Save it to keep it.", version.file);
+            return;
+        }
         let tests_path = version.tests_path();
         let writing = self.tabs.iter().any(|tab| tab.document.is_modified() && tab.path.as_deref().is_some_and(|open| is_same(open, &tests_path)));
         let made = if path.exists() {
@@ -623,7 +635,13 @@ impl Workspace {
             }
             let disk = files::write(&tests_path, found_tests, std::iter::once(new_tests.as_str()))?;
             if let Some(index) = tests {
-                self.show_new_contents(index, &new_tests, disk);
+                // Your own tests below aren't part of the change, so a cursor there stays.
+                let edit = version.tests_renewal(&old_tests).filter(|_| self.tabs[index].text() == old_tests);
+                let edit = edit.and_then(|edit| smallest_edit(&old_tests[..edit.range.end], &edit.text));
+                match edit {
+                    Some(edit) => self.show_edits(index, vec![edit], disk),
+                    None => self.show_new_contents(index, &new_tests, disk),
+                }
                 self.report_saved(index);
             }
         } else if let Some((index, stamp)) = tests.zip(found_tests).filter(|_| tests_now.is_some()) {
@@ -704,9 +722,13 @@ impl Workspace {
     /// Ticks off a problem once its tests pass.
     pub(crate) fn check_solved(&mut self, file: &Path, results: &[TestResult]) {
         let found = PROBLEMS.iter().find_map(|problem| Some((problem, problem.versions.iter().find(|version| is_same(file, &version.tests_path()))?)));
-        let Some((problem, version)) = found.filter(|(_, version)| version.is_solved_by(results)) else { return };
+        let Some((problem, version)) = found.filter(|_| !results.is_empty() && results.iter().all(|result| result.status == Status::Passed)) else { return };
+        // First, because older tests that you changed don't have the latest ones either.
         if !files::read_config(file).is_ok_and(|text| version.has_its_tests(&text)) {
             self.message = format!("All passed, but the tests were changed, so it isn't ticked off. Delete tests/test_{} to get them back.", version.file);
+            return;
+        }
+        if !version.is_solved_by(results) {
             return;
         }
         match mark_solved(&version.file) {
@@ -970,7 +992,7 @@ mod tests {
         let new = format!("{}\n\n{old_name}{own}", tests.trim_end());
         assert_eq!(version.renewed_tests(&format!("{old}{own}")), new);
         assert!(version.renewed_tests(&new) == new && version.has_its_tests(&new));
-        for own in ["using test::two;", "using namespace test;", "namespace test { void test_mine() { two(); } }", "namespace h = ::test;", "int x = test ::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "# define HELPERS(x) \\\n  test::x"] {
+        for own in ["using test::two;", "using namespace test;", "namespace test { void test_mine() { two(); } }", "namespace h = ::test;", "int x = test ::two();", "namespace a { namespace test { int one = 1; } }\nint two = ::test::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "# define HELPERS(x) \\\n  test::x"] {
             assert!(version.renewed_tests(&format!("{old}\n\n{own}\n")).contains(&old_name), "{own}");
         }
         // It isn't there if they don't, because an answer can have a function with that name.
@@ -1056,10 +1078,10 @@ mod tests {
         }
         // The last assertion can't go on, but a comment changes nothing.
         let ends_with = |rest: &str| version.has_its_tests(&format!("{}{rest}", version.tests.trim_end()));
-        for rest in ["", " \n\n", "  # mine", "\r\n", "\n    pass", ";", " ; # mine\n", "; print('ran')", "; print('ran'); print()\n"] {
+        for rest in ["", " \n\n", "  # mine", "\r\n", "\n    pass", ";", " ; # mine\n"] {
             assert!(ends_with(rest), "{rest:?}");
         }
-        for rest in ["0", "; test_example = 1", " or True", ", 1\n", " \\\n or True"] {
+        for rest in ["0", "; test_example = 1", "; break", "; print('ran')", " or True", ", 1\n", " \\\n or True"] {
             assert!(!ends_with(rest), "{rest:?}");
         }
         let peak = PROBLEMS.iter().find(|problem| problem.title == "Find Peak Element").unwrap().version(Language::Python);

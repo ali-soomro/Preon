@@ -1650,6 +1650,46 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     assert_eq!(text(&w, cx), mine);
     cx.simulate_keystrokes("shift-cmd-z cmd-w");
     cx.run_until_parked();
+    // Your own test below older ones isn't part of the change, so what's selected there stays. The
+    // latest tests begin like it.
+    let older = include_str!("test_invert_binary_tree_1.py").trim_end();
+    fs::write(&tests, format!("{older}\n\n\ndef test_mine():\n    pass\n")).unwrap();
+    w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-down up up shift-down");
+    run(&w, cx);
+    cx.simulate_input("X");
+    assert_eq!(text(&w, cx), format!("{}\n\n\nX    pass\n", now_tests.trim_end()));
+    cx.simulate_keystrokes("cmd-w");
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Don't Save");
+    cx.run_until_parked();
+    // With a change of yours in them, they stay, and it says why nothing is ticked off.
+    fs::write(&tests, older.replacen("assert ", "assert  ", 1)).unwrap();
+    w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+    cx.run_until_parked();
+    run(&w, cx);
+    assert!(w.read_with(cx, |w, _| w.message().starts_with("All passed, but the tests were changed")), "{}", w.read_with(cx, |w, _| w.message().to_string()));
+    cx.simulate_keystrokes("cmd-w");
+    cx.run_until_parked();
+    fs::write(&tests, &now_tests).unwrap();
+    // An answer whose file is gone is still in its tab, and nothing is written over that.
+    w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
+    cx.run_until_parked();
+    fs::remove_file(&file).unwrap();
+    cx.simulate_keystrokes("cmd-l");
+    cx.simulate_input("invert");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!((text(&w, cx), file.exists()), (now.clone(), false));
+    assert!(w.read_with(cx, |w, _| w.message().contains("still open here")));
+    cx.simulate_keystrokes("cmd-s");
+    cx.run_until_parked();
+    if cx.has_pending_prompt() { cx.simulate_prompt_answer("Replace"); }
+    cx.run_until_parked();
+    assert_eq!(fs::read_to_string(&file).unwrap(), now);
+    cx.simulate_keystrokes("cmd-l cmd-w cmd-w");
+    cx.run_until_parked();
     // If another program has put older tests back, those are what's updated and run.
     let older = include_str!("test_invert_binary_tree_1.py");
     w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));

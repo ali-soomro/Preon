@@ -20,6 +20,9 @@ const MAX_BYTES: usize = 500_000;
 const MAX_CURSORS: usize = 100;
 /// More strings inside each other than this aren't followed to the next line.
 const MAX_AROUND: usize = 3;
+/// Spaces beyond this aren't indentation. With many cursors in them, repeating them for each would be
+/// far too much text.
+const MAX_INDENT: usize = 1000;
 /// How many lines a value in a string can have.
 const MAX_VALUE_LINES: usize = 100;
 
@@ -311,18 +314,19 @@ impl Document {
     /// The start of some text, up to the first character that isn't a space.
     fn beginning(&self, range: Range<usize>) -> String {
         let mut found = false;
-        self.text.byte_slice(range).chars().take_while(|c| !std::mem::replace(&mut found, !c.is_whitespace())).collect()
+        let start = self.text.byte_slice(range).chars().take_while(|c| !std::mem::replace(&mut found, !c.is_whitespace()));
+        start.take(MAX_INDENT).collect()
     }
 
-    /// What each line up to `last` starts within. `None` if that's too much text to look through
-    /// while typing.
-    fn withins(&self, last: usize, language: Indent) -> Option<Vec<Within>> {
-        if language == Indent::Keep || last > MAX_LINES || self.line_end(last) > MAX_BYTES {
+    /// What each line up to the one with `at` starts within. `None` if there's too much text before
+    /// `at` to look through while typing.
+    fn withins(&self, at: usize, language: Indent) -> Option<Vec<Within>> {
+        let last = self.line_of(at);
+        if language == Indent::Keep || last > MAX_LINES || at > MAX_BYTES {
             return None;
         }
-        let (mut now, mut found) = (Within::Code, vec![]);
-        for line in 0..=last {
-            found.push(now);
+        let (mut now, mut found) = (Within::Code, vec![Within::Code]);
+        for line in 0..last {
             let before = now;
             read(&self.line_text(line), language, &mut now);
             if now.in_value() && !before.in_value() && !self.is_finished(line + 1, now) {
@@ -335,6 +339,7 @@ impl Document {
                     _ => Within::Code,
                 };
             }
+            found.push(now);
         }
         Some(found)
     }
@@ -359,10 +364,9 @@ impl Document {
     /// yet. `None` if it can't know, because it doesn't know the language or can't look at
     /// everything that's above.
     pub fn is_in_text(&self, at: usize, language: Indent) -> Option<bool> {
-        let line = self.line_of(at);
-        let found = self.withins(line, language)?;
+        let found = self.withins(at, language)?;
         let mut within = found[found.len() - 1];
-        let read = read(&self.slice(self.line_start(line)..at), language, &mut within);
+        let read = read(&self.slice(self.line_start(found.len() - 1)..at), language, &mut within);
         Some(read.in_comment || !read.in_value && (read.in_string || within != Within::Code))
     }
 
@@ -371,11 +375,13 @@ impl Document {
         let mut edits = vec![];
         // How far each cursor ends up before the end of its new text.
         let mut back = vec![];
-        let last = self.line_of(self.selections()[self.selections().len() - 1].range().start);
+        let last = self.selections()[self.selections().len() - 1].range().start;
         // With many cursors in a long line, that line would be read again for each of them.
         let before = |selection: &Selection| self.point(selection.range().start).1;
         let much = self.selections().iter().map(before).sum::<usize>() > MAX_BYTES;
         let withins = if much { None } else { self.withins(last, language) };
+        // What comes after the spaces to the right of the cursor before. Others can be in the same ones.
+        let mut next = None;
         for selection in self.selections() {
             let range = selection.range();
             let line = self.line_of(range.start);
@@ -383,7 +389,12 @@ impl Document {
             let head = start..range.start;
             let head = if withins.is_some() { self.slice(head) } else { self.beginning(head) };
             // A cursor can be inside a Windows line ending, past the end of the line.
-            let rest = self.beginning(range.end..self.line_end(self.line_of(range.end)).max(range.end));
+            let line_end = self.line_end(self.line_of(range.end)).max(range.end);
+            let after_spaces = next.filter(|next| *next >= range.end).unwrap_or_else(|| {
+                let spaces = self.text.byte_slice(range.end..line_end).chars().take_while(|c| c.is_whitespace());
+                range.end + spaces.map(char::len_utf8).sum::<usize>()
+            });
+            next = Some(after_spaces);
             let ending = self.line_ending(line);
             // Inside a long string or comment, it's text and not code.
             let mut within = withins.as_ref().map_or(Within::Comment, |found| found[line]);
@@ -400,11 +411,11 @@ impl Document {
             let mut indent = base.to_string();
             let mut after = String::new();
             let mut from = range.start;
-            if head.trim().is_empty() {
+            if head.len() == range.start - start && head.trim().is_empty() {
                 // Don't leave spaces behind on an empty line, unless they're part of a string, or
                 // could be.
                 let free = edits.last().is_none_or(|edit: &Edit| edit.range.end <= start);
-                if range.is_empty() && rest.is_empty() && free && (language == Indent::Keep || within == Within::Code) {
+                if range.is_empty() && range.end == line_end && free && (language == Indent::Keep || within == Within::Code) {
                     from = start;
                 }
             } else if language != Indent::Keep && within == Within::Code {
@@ -417,14 +428,14 @@ impl Document {
                 let label = ["case", "default", "public", "private", "protected"].contains(&word);
                 if let Some(closing) = closing {
                     indent += unit;
-                    if rest.trim_start().starts_with(closing) {
+                    if self.text.byte_slice(after_spaces..line_end).chars().next() == Some(closing) {
                         after = format!("{ending}{base}");
                     }
                 } else if last == Some(':') && open <= 0 && (language == Indent::Python || label) {
                     indent += unit;
                 } else if language == Indent::Python
                     && open <= 0
-                    && rest.trim().is_empty()
+                    && after_spaces == line_end
                     && ["return", "pass", "break", "continue", "raise"].contains(&word)
                 {
                     // Nothing after these can run, so the block is over.
@@ -449,7 +460,7 @@ impl Document {
         if lines.windows(2).any(|pair| pair[0] == pair[1]) {
             return false;
         }
-        let Some(withins) = self.withins(lines[lines.len() - 1], language) else { return false };
+        let Some(withins) = self.withins(cursors[cursors.len() - 1].head, language) else { return false };
         let mut aligned = false;
         let mut edits = vec![];
         for (cursor, line) in cursors.iter().zip(lines) {
@@ -540,14 +551,16 @@ impl Document {
     pub fn delete_indent(&mut self, unit: &str) -> bool {
         let step = unit.len();
         let mut edits = vec![];
+        // Up to where it has looked. Many cursors can be in the same long line.
+        let mut seen = 0;
         for selection in self.selections() {
             let at = selection.head;
             let start = self.line_start(self.line_of(at));
-            let head = self.slice(start..at);
-            if !selection.is_empty() || head.is_empty() || !head.bytes().all(|c| c == b' ') || step < 2 {
+            if !selection.is_empty() || at == start || !self.slice(start.max(seen)..at).bytes().all(|c| c == b' ') || step < 2 {
                 return false;
             }
-            let keep = (head.len() - 1) / step * step;
+            seen = at;
+            let keep = (at - start - 1) / step * step;
             edits.push(Edit { range: start + keep..at, text: String::new() });
         }
         // Several cursors in one line's indentation are too odd to be clever about.
