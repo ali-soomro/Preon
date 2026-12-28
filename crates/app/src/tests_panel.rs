@@ -313,14 +313,22 @@ impl Workspace {
 
     /// The same file, even if you've since moved to another one.
     pub fn run_tests_again(&mut self, cx: &mut Context<Self>) {
-        let Some(file) = self.prepared(self.tests.file.clone(), cx) else { return };
-        self.tests.after_saving = Some(file);
-        if self.tabs.iter().any(|tab| tab.path.is_some() && tab.document.is_modified()) {
-            self.tests.after_saving = None;
-            self.message = "Save your changes first, or use the shortcut to do both".into();
+        // Before preparing too, because that can save the tests.
+        let unsaved = |this: &mut Self| {
+            let any = this.tabs.iter().any(|tab| tab.path.is_some() && tab.document.is_modified());
+            if any {
+                this.message = "Save your changes first, or use the shortcut to do both".into();
+            }
+            any
+        };
+        if unsaved(self) {
             return;
         }
-        self.run_if_saved(cx);
+        let Some(file) = self.prepared(self.tests.file.clone(), cx) else { return };
+        if !unsaved(self) {
+            self.tests.after_saving = Some(file);
+            self.run_if_saved(cx);
+        }
     }
 }
 

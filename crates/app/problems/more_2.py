@@ -253,7 +253,31 @@ many_nodes: round_trip(*range(1_000))
 many_nodes:
   vector<int> items = range(0, 1'000);
   round_trip(vector<optional<int>>(items.begin(), items.end()));
+text_is_enough:
+  // Another program makes the text, so nothing else that you keep is there.
+  int ends[2];
+  assert(pipe(ends) == 0);
+  if (fork() == 0) {
+      string text = serialize(tree({1, 2, null, 3}));
+      _exit(write(ends[1], text.data(), text.size()) < 0);
+  }
+  close(ends[1]);
+  string text;
+  for (char letter; read(ends[0], &letter, 1) == 1;) text += letter;
+  assert((level_order(deserialize(text)) == vector<optional<int>>{1, 2, null, 3}));
 """, wrong=["""
+unordered_map<string, TreeNode*> kept;
+
+string serialize(TreeNode* root) {
+    string text = to_string(kept.size());
+    kept[text] = root;
+    return text;
+}
+
+TreeNode* deserialize(string text) {
+    return kept[text];
+}
+""", """
 string serialize(TreeNode* root) {
     if (!root) return "#,";
     return to_string(root->val) + "," + serialize(root->left) + serialize(root->right);

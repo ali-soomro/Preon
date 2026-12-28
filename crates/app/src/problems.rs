@@ -2,7 +2,7 @@
 
 use crate::{files, keymap::{self, Command}, look::look, paint::*, settings_screen::data_folder, workspace::*};
 use editor_core::{Document, Edit, Motion, Position};
-use editor_runner::{Status, TestResult};
+use editor_runner::{Status, TestResult, is_standard_header};
 use editor_syntax::Grammar;
 use gpui::{Context, MouseButton, ScrollHandle, Window, div, prelude::*, px, rgb};
 use regex::Regex;
@@ -109,11 +109,53 @@ const OLD_SPACE: &str = "// Your tests below use this name for the helpers.\nnam
 /// Whether it includes a file that isn't one of C++'s own, such as `<vector>` or `<math.h>`.
 fn includes_own_file(code: &str) -> bool {
     static INCLUDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*#\s*(?:include|import)\b\s*(.*)").unwrap());
-    static STANDARD: LazyLock<Regex> = LazyLock::new(|| {
-        let old = "assert|complex|ctype|errno|fenv|float|inttypes|iso646|limits|locale|math|setjmp|signal|stdalign|stdarg|stdatomic|stdbool|stddef|stdint|stdio|stdlib|string|tgmath|threads|time|uchar|wchar|wctype";
-        Regex::new(&format!(r"^<(?:[a-z_0-9]+|bits/stdc\+\+\.h|(?:{old})\.h)>")).unwrap()
-    });
-    INCLUDE.captures_iter(code).any(|found| !STANDARD.is_match(&found[1]))
+    INCLUDE.captures_iter(code).any(|found| !is_standard_header(&found[1]))
+}
+
+/// Whether C++ code has something called `test` that a namespace with that name would clash with.
+/// What's inside a function, a class or another namespace doesn't.
+fn uses_test_globally(code: &str) -> bool {
+    static TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\btest\b").unwrap());
+    static MACRO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*#\s*define\s+test\b").unwrap());
+    // What's in the braces after these is still outside.
+    static OUTSIDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\bextern|\benum(?:\s+(?:struct|class)\b(?P<own>))?[^;{}()]*)\s*$").unwrap());
+    let code = without_text(code);
+    let (mut outside, mut hidden) = (String::new(), vec![]);
+    for c in code.chars() {
+        match c {
+            '{' | '(' | '[' => {
+                let seen = c == '{' && OUTSIDE.captures(&outside).is_some_and(|found| found.name("own").is_none());
+                hidden.push(!seen);
+                outside.push(c);
+            }
+            '}' | ')' | ']' => {
+                if hidden.pop().is_none() {
+                    // Perhaps there's an #if with a brace in each part.
+                    return TEST.is_match(&code);
+                }
+                outside.push(c);
+            }
+            _ if hidden.contains(&true) => {}
+            c => outside.push(c),
+        }
+    }
+    MACRO.is_match(&code) || TEST.is_match(if hidden.is_empty() { &outside } else { &code })
+}
+
+/// Files can come from Windows, where lines end with \r\n. This is where a place in the text without
+/// the \r is in the text itself.
+fn place_in(text: &str, at: usize) -> usize {
+    let mut place = 0;
+    for _ in 0..at {
+        place += if text.as_bytes()[place..].starts_with(b"\r\n") { 2 } else { 1 };
+    }
+    place
+}
+
+/// The same lines, with ends like those in the other text.
+fn with_ends_of(text: &str, lines: &str) -> String {
+    let windows = text.split_once('\n').is_some_and(|(first, _)| first.ends_with('\r'));
+    if windows { lines.replace('\n', "\r\n") } else { lines.to_string() }
 }
 
 /// C++ code without its comments, strings and characters.
@@ -273,7 +315,7 @@ impl Version {
     }
 
     fn is_written(&self) -> bool {
-        files::read_config(&self.path()).is_ok_and(|text| self.renewed(&text) != self.start)
+        files::read_config(&self.path()).is_ok_and(|text| self.renewed(&text.replace("\r\n", "\n")) != self.start)
     }
 
     /// What has to change to give a file that you've started the latest description, and to take
@@ -282,6 +324,7 @@ impl Version {
     /// Tests that stay in the file still run, next to the ones in their own file.
     fn renewal(&self, text: &str) -> Vec<Edit> {
         let known = |section: &str| self.earlier.contains(&fingerprint(section));
+        let (given, text) = (text, &text.replace("\r\n", "\n")[..]);
         let mut edits = vec![];
         let top = description(text);
         if known(&text[..top]) {
@@ -302,6 +345,10 @@ impl Version {
                 edits.push(Edit { range: answer.trim_end().len()..text.len(), text: "\n".into() });
             }
         }
+        for edit in &mut edits {
+            edit.range = place_in(given, edit.range.start)..place_in(given, edit.range.end);
+            edit.text = with_ends_of(given, &edit.text);
+        }
         edits
     }
 
@@ -316,21 +363,20 @@ impl Version {
     /// The tests file with the latest tests, and with yours below them.
     fn renewed_tests(&self, text: &str, answer: &str) -> String {
         let latest = self.tests.trim_end();
+        let plain = text.replace("\r\n", "\n");
         if text.trim().is_empty() {
             self.tests.to_string()
-        } else if let Some(end) = known_part(text, &self.earlier_tests, self.tests).filter(|_| !text.starts_with(latest)) {
-            let own = &text[end..];
+        } else if let Some(end) = known_part(&plain, &self.earlier_tests, self.tests).filter(|_| !plain.starts_with(latest)) {
+            let own = &text[place_in(text, end)..];
             static OLD_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\btest\s*::|\bnamespace\s+(?:\w+\s*=\s*)?(?:::\s*)?test\b").unwrap());
             // A macro or a file of yours may use it too. But then your answer can't have something
             // else with that name, or it wouldn't have worked before.
             static MACRO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*#\s*define\b(?:.*\\\r?\n)*.*\btest\b").unwrap());
-            static TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\btest\b").unwrap());
-            let (code, answer) = (without_text(own), without_text(answer));
-            let maybe = || (MACRO.is_match(&code) || includes_own_file(own)) && !TEST.is_match(&answer);
-            if text[..end].contains("namespace test {") && (OLD_NAME.is_match(&code) || maybe()) {
-                return format!("{latest}\n\n{OLD_SPACE}{own}");
-            }
-            format!("{latest}{own}")
+            let code = without_text(own);
+            let maybe = || (MACRO.is_match(&code) || includes_own_file(own)) && !uses_test_globally(answer);
+            let old_name = plain[..end].contains("namespace test {") && (OLD_NAME.is_match(&code) || maybe());
+            let start = if old_name { format!("{latest}\n\n{OLD_SPACE}") } else { latest.to_string() };
+            with_ends_of(text, &start) + own
         } else {
             text.to_string()
         }
@@ -521,7 +567,12 @@ impl Workspace {
             // Only a few warnings more if it fails.
             let _ = std::fs::create_dir_all(practice_folder()).and_then(|()| files::write(&clangd, None, std::iter::once(CLANGD)).map(drop));
         }
-        let prepared = if path.exists() {
+        let tests_path = version.tests_path();
+        let writing = self.tabs.iter().any(|tab| tab.document.is_modified() && tab.path.as_deref().is_some_and(|open| is_same(open, &tests_path)));
+        let prepared = if path.exists() && writing {
+            // Renewing the tests saves them, so that's left until you run them.
+            Ok(())
+        } else if path.exists() {
             self.renew_problem(version, cx)
         } else {
             // Never over an answer you've already started.
@@ -868,6 +919,7 @@ mod tests {
         let old = |answer: &str| format!("def add(a, b):\n    {answer}\n\n\n{old_tests}\n");
         assert_eq!(valued.renewed(&old("return a + b")), "def add(a, b):\n    return a + b\n");
         assert_eq!(valued.renewed(&old("return a + b * len(GOOD)")), old("return a + b * len(GOOD)"));
+        assert_eq!(valued.renewed(&old("return 'é'").replace('\n', "\r\n")), "def add(a, b):\r\n    return 'é'\r\n");
         let version = Version { earlier: vec![fingerprint("# Sum\n#\n# Add them.")], earlier_tests: vec![fingerprint(earlier_tests)], ..valued };
         // A description that you've changed stays too.
         let changed = mine(start).replace("Add them quickly.", "Mine.");
@@ -883,6 +935,12 @@ mod tests {
         for changed in [tests.replace("== 0", "== 9").replace("def test_b", "def  test_b"), format!("{earlier_tests}\n\n    print('more')\n")] {
             assert_eq!(version.renewed_tests(&changed, ""), changed);
         }
+        // Also with the line ends of Windows. Yours stay as they are.
+        let windows = |text: &str| text.replace('\n', "\r\n");
+        assert_eq!(version.renewed_tests(&windows(&format!("{earlier_tests}\n\n\n{own}\n")), ""), windows(&with_own));
+        assert_eq!(version.renewed_tests(&format!("{}\n\n\n{own}\r\n", windows(earlier_tests)), ""), format!("{}\n\n\n{own}\r\n", windows(tests.trim_end())));
+        assert_eq!(version.renewed_tests(&windows(&with_own), ""), windows(&with_own));
+        assert_eq!(version.renewed(&windows(&mine(start).replace(" quickly", ""))), windows(&mine(start)));
         // Your own C++ tests can still use the helpers by their old name, and aren't changed.
         let (old, tests) = ("namespace test {\nint two();\n}\n\nvoid test_a() {}", "namespace preon_test {\nint two();\n}\n\nvoid test_a() {}\n");
         let version = Version { language: Language::Cpp, file: "sum.cpp".into(), start: "", tests, earlier: vec![], earlier_tests: vec![fingerprint(old)] };
@@ -896,6 +954,16 @@ mod tests {
         for (own, uses) in [("#include \"mine.h\"", false), ("#define HELPERS test", false), ("using test::two;", true)] {
             let new = version.renewed_tests(&format!("{old}\n\n{own}\n"), "bool test(int n) { return n > 0; }");
             assert_eq!(new.contains(OLD_SPACE), uses, "{own}");
+        }
+        // Something with that name inside of something else is fine.
+        for answer in [
+            "int f(int test) { return test; }", "int f() { int test = 1; return test; }", "struct S { int test; void g() { test = 1; } };",
+            "namespace mine { int test = 1; }", "enum class Kind { test };", "// test\nint one;", "int x[] = {test};",
+        ] {
+            assert!(version.renewed_tests(&format!("{old}\n\n#include \"mine.h\"\n"), answer).contains(OLD_SPACE), "{answer}");
+        }
+        for answer in ["int test = 1;", "struct test {};", "extern \"C\" { int test(); }", "enum { test };", "enum Kind : int { one, test };", "  # define test 1", "void f() {\n#if A\n}\n#else\n}\n#endif\nint test;"] {
+            assert!(!version.renewed_tests(&format!("{old}\n\n#include \"mine.h\"\n"), answer).contains(OLD_SPACE), "{answer}");
         }
         // It isn't there if they don't, because an answer can have a function with that name.
         for own in ["void test_mine() { assert(two() == 2); }", "// Another test case", "/* test:: */ string s = \"test::\";", "// using namespace test;", "f(u8R\"a()\"test::\")a\");", "int test = 1;", "#include <iostream>\n#include <math.h>\n#include <bits/stdc++.h> // all", "#define TEST(x) void test_##x()"] {

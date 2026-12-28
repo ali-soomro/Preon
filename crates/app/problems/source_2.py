@@ -161,6 +161,11 @@ negative_and_long: round_trip(-10, 200, -3000)
 one_side: round_trip(1, 2, None, 3, None, 4)
 equal_values: round_trip(1, 1, 1, None, 1)
 zero_and_minus_one: round_trip(0, -1, 0)
+text_is_enough:
+  # As if another program reads the text: nothing else that you keep is there.
+  import runpy, serialize_and_deserialize_binary_tree as answer
+  other = runpy.run_path(answer.__file__)
+  assert level_order(other["deserialize"](serialize(tree(1, 2, None, 3)))) == [1, 2, None, 3]
 """, """
 def serialize(root):
     return f"{root.val},{serialize(root.left)},{serialize(root.right)}" if root else "#"
@@ -198,6 +203,15 @@ def serialize(root):
 
 def deserialize(text):
     return kept
+""", """
+kept = {}
+
+def serialize(root):
+    kept[str(id(root))] = root
+    return str(id(root))
+
+def deserialize(text):
+    return kept[text]
 """])
 
 P("trapping-rain-water", "water(heights)", """

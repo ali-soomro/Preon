@@ -1529,10 +1529,12 @@
   "16897696f7d31601"
  ],
  "tests/test_serialize_and_deserialize_binary_tree.cpp": [
-  "3ca76410d138b764"
+  "3ca76410d138b764",
+  "8a0d251921b9cdf1"
  ],
  "tests/test_serialize_and_deserialize_binary_tree.py": [
-  "360f09554bcc95c4"
+  "360f09554bcc95c4",
+  "e4e42a6d4e26e78b"
  ],
  "tests/test_set_matrix_zeroes.cpp": [
   "7985e8d96a819f62"

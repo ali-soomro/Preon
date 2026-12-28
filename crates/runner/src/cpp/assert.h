@@ -119,6 +119,9 @@ template <class T> constexpr bool holds(const T& condition) {
     else return static_cast<bool>(const_cast<T&>(condition));
 }
 
+// Without the const that `const T&` adds, for an operator that was written without it.
+template <class T> constexpr T& unlocked(const T& value) { return const_cast<T&>(value); }
+
 template <class L> struct Left {
     const L& value;
 
@@ -141,10 +144,16 @@ template <class L> struct Left {
         else EDITOR_TEST_PLAIN(op) \
     }
     // The result of <=> can only be compared with the literal 0. And an operator may have been
-    // written without const.
+    // written without const, for either side, or only for something that can be moved.
+#define EDITOR_TEST_TRY(op, mine, yours) \
+        if constexpr (!requires { value op other; } && requires { mine op yours; }) return keep(static_cast<bool>(mine op yours), other); else
 #define EDITOR_TEST_PLAIN(op) \
-        if constexpr (!requires { value op other; } && requires { const_cast<L&>(value) op other; }) return keep(static_cast<bool>(const_cast<L&>(value) op other), other); \
-        else if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<R>>) return keep(value op 0, other); \
+        EDITOR_TEST_TRY(op, const_cast<L&>(value), other) \
+        EDITOR_TEST_TRY(op, value, unlocked(other)) \
+        EDITOR_TEST_TRY(op, const_cast<L&>(value), unlocked(other)) \
+        EDITOR_TEST_TRY(op, value, std::move(unlocked(other))) \
+        EDITOR_TEST_TRY(op, const_cast<L&>(value), std::move(unlocked(other))) \
+        if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<R>>) return keep(value op 0, other); \
         else if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<L>>) return keep(0 op other, other); \
         else return keep(static_cast<bool>(value op other), other);
     EDITOR_TEST_COMPARE(==)
@@ -159,11 +168,14 @@ template <class L> struct Left {
 #undef EDITOR_TEST_COMPARE
 #undef EDITOR_TEST_BOTH
 #undef EDITOR_TEST_PLAIN
+#undef EDITOR_TEST_TRY
     // These bind less tightly than a comparison, so they see this instead of the value.
 #define EDITOR_TEST_BITS(op) \
     template <class R> requires(is_number<R>) constexpr decltype(auto) operator op(const R& other) && { \
         if constexpr (requires { value op other; }) return value op other; \
-        else return const_cast<L&>(value) op other; \
+        else if constexpr (requires { const_cast<L&>(value) op other; }) return const_cast<L&>(value) op other; \
+        else if constexpr (requires { value op unlocked(other); }) return value op unlocked(other); \
+        else return const_cast<L&>(value) op unlocked(other); \
     } \
     template <class R> requires(!is_number<R>) constexpr decltype(auto) operator op(R&& other) && { \
         if constexpr (requires { value op std::forward<R>(other); }) return value op std::forward<R>(other); \

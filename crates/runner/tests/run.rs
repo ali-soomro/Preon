@@ -1,8 +1,12 @@
 use editor_runner::*;
-use std::{fs, path::{Path, PathBuf}, sync::mpsc::channel, time::{Duration, Instant}};
+use std::{fs, path::{Path, PathBuf}, sync::{atomic::{AtomicUsize, Ordering}, mpsc::channel}, time::{Duration, Instant}};
 
+/// Each one in a folder of its own, because tests run at the same time.
 fn write(name: &str, text: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("editor-runner-{}-{}", std::process::id(), name.replace('.', "-")));
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let folder = std::env::temp_dir().join(format!("editor-runner-{}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed), name.replace('.', "-")));
+    // From an earlier run with the same process number.
+    let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).unwrap();
     let file = folder.canonicalize().unwrap().join(name);
     fs::write(&file, text).unwrap();
@@ -396,14 +400,14 @@ fn cpp_programs_are_run() {
     let (results, _) = run(&write("elif.cpp", "#if 0\n#elif defined(__clang__)\nvoid test_a() {}\n#else\nvoid test_b() {}\n#endif\n"));
     assert_eq!((results.len(), results[0].status, results[1].status), (2, Status::Passed, Status::Skipped), "{results:#?}");
     // Whatever the file is called, and also through a link.
-    let code = "void test_a() {\n#ifdef __clang__\n    __builtin_abort();\n#endif\n}\n";
+    let code = "#define TEST(name) void test_##name()\nTEST(a) { __builtin_abort(); }\n";
     let file = write("caf\u{e9} \u{1f600} (1).cpp", code);
     let link = file.with_file_name("link.cpp");
     let _ = std::fs::remove_file(&link);
     std::os::unix::fs::symlink(&file, &link).unwrap();
     for file in [file, link] {
         let (results, _) = run(&file);
-        assert_eq!((results.len(), results[0].status), (1, Status::Failed), "{results:#?}");
+        assert_eq!((results.len(), results[0].name.as_str(), results[0].status), (1, "test_a", Status::Failed), "{results:#?}");
     }
     // Both braces can be in macros.
     let (results, _) = run(&write("balanced.cpp", "#define BEGIN {\n#define END }\nnamespace checks BEGIN\nvoid test_a() { __builtin_abort(); }\nEND\n"));
@@ -476,6 +480,47 @@ fn cpp_programs_are_run() {
     // With a test, main isn't needed.
     let (results, note) = run(&write("both.cpp", &format!("#include <cstdio>\nvoid test_a() {{}}\ntemplate <class T> void testSize() {{}}\n{main}")));
     assert_eq!((results.len(), results[0].name.as_str(), note.as_str()), (1, "test_a", ""), "{results:#?}");
+}
+
+/// The compiler decides which tests there are, and it's asked about the file as it will be compiled.
+#[test]
+fn cpp_tests_are_what_the_compiler_sees() {
+    let status = |results: &[TestResult]| results.iter().map(|result| (result.name.clone(), result.status)).collect::<Vec<_>>();
+    let expect = |all: &[(&str, Status)]| all.iter().map(|(name, status)| (name.to_string(), *status)).collect::<Vec<_>>();
+    use Status::*;
+    // The system's own macros can make tests too.
+    #[cfg(target_os = "macos")]
+    for header in ["sys/cdefs.h", "cstdio"] {
+        let (results, _) = run(&write("system.cpp", &format!("#include <{header}>\nvoid test_a() {{}}\nvoid __CONCAT(test_, b)() {{ __builtin_abort(); }}\n")));
+        assert_eq!(status(&results), expect(&[("test_a", Passed), ("test_b", Failed)]), "{header}: {results:#?}");
+    }
+    for (name, code, expected) in [
+        // Two can have the same name, and then only one of them is run.
+        ("same", "#ifdef FAST\nvoid test_a() { __builtin_abort(); }\n#else\nvoid test_a() {}\n#endif\n", vec![("test_a", Passed), ("test_a", Skipped)]),
+        // The compiler leaves out comments, but it's still the same test.
+        ("comment", "#ifdef DEBUG\nnamespace a {\n#else\nnamespace b {\n#endif\nvoid test_a() { // Nothing yet.\n    int x = 1;\n}\n}\n", vec![("b::test_a", Passed)]),
+        // Whatever comes before the file is there too.
+        ("before", "#ifdef assert\nvoid test_a() { assert(false); }\n#endif\n#ifdef main\nvoid test_b() {}\n#endif\n", vec![("test_a", Failed), ("test_b", Passed)]),
+        ("line", "#line 100\n#if __cplusplus\nvoid test_a() {}\n#endif\n", vec![("test_a", Passed)]),
+        ("main", "#define TEST(name) void test_##name()\nint main() { return 1; }\nTEST(a) {}\n", vec![("test_a", Passed)]),
+    ] {
+        let (results, note) = run(&write(&format!("{name}.cpp"), code));
+        assert_eq!((status(&results), note.as_str()), (expect(&expected), ""), "{name}: {results:#?}");
+    }
+    // A test file whose tests are all left out doesn't take over from a program.
+    for (code, made, expected) in [
+        ("int main() { return 0; }\n", "", ("answer.cpp", Passed)),
+        ("int main() { return 0; }\n", "#define CHECKS\n", ("test_a", Passed)),
+        // But without one, they're mentioned.
+        ("int one() { return 1; }\n", "", ("test_a", Skipped)),
+        // The same if the file has tests of its own.
+        ("#ifdef CHECKS\nvoid test_own() {}\n#endif\n", "", ("test_own", Skipped)),
+    ] {
+        let answer = write("answer.cpp", code);
+        fs::write(answer.with_file_name("test_answer.cpp"), format!("{made}#include \"answer.cpp\"\n#ifdef CHECKS\nvoid test_a() {{}}\n#endif\n")).unwrap();
+        let (results, _) = run(&answer);
+        assert_eq!(status(&results), expect(&[expected]), "{code}{made}: {results:#?}");
+    }
 }
 
 /// Tests in a folder of their own, for a file next to that folder.
@@ -713,6 +758,9 @@ void test_bits_differ() { Flags flags{1, 0}; assert(flags.a == flags.b); }
 void test_word() { const char* a = "a"; assert(a == string("b")); }
 struct Loose { int x; bool operator<(const Loose& other) { return x < other.x; } bool operator!=(Loose& other) { return x != other.x; } bool operator==(int other) { return x == other; } bool operator&(Loose& other) { return x & other.x; } bool operator|(int other) { return x | other; } };
 void test_not_const() { Once once; assert(once); assert(once, "text"); Loose a{1}, b{2}; assert(a < b); assert(a != b); assert(a == 1); assert(Loose{1} < b); Loose c{3}; assert(a & c); assert(a | 0); assert(a | 0, "text"); }
+struct Picky { bool operator==(int& other) { return other == 1; } bool operator<(int& other) const { return other > 0; } bool operator!=(int&& other) { return other != 1; } bool operator>(string&& other) { return other.empty(); } int operator&(int& other) { return other; } };
+void test_picky() { Picky box; int n = 1; assert(box == n); assert(box < n); assert(box != 2); assert(box > string()); assert(box & n); assert(n == 1); }
+void test_picky_differs() { Picky box; int n = 2; assert(box == n); }
 void test_not_const_differs() { Loose a{1}; assert(a == 2); }
 "#));
     assert_eq!(note, "", "{results:#?}");
@@ -720,6 +768,8 @@ void test_not_const_differs() { Loose a{1}; assert(a == 2); }
     assert_eq!(get(&results, "test_message").sides, Some(("0".into(), "3".into())));
     assert_eq!((get(&results, "test_fine").status, get(&results, "test_bits").status), (Status::Passed, Status::Passed));
     assert_eq!(get(&results, "test_not_const").status, Status::Passed);
+    assert_eq!(get(&results, "test_picky").status, Status::Passed);
+    assert_eq!(get(&results, "test_picky_differs").sides, Some(("(can't be shown)".into(), "2".into())));
     assert_eq!(get(&results, "test_not_const_differs").sides, Some(("(can't be shown)".into(), "2".into())));
     assert_eq!(get(&results, "test_bits_differ").sides, Some(("1".into(), "0".into())));
     assert_eq!(get(&results, "test_doubles").sides, Some(("0.30000000000000004".into(), "0.3".into())));

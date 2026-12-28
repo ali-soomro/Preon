@@ -1386,7 +1386,26 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
     wait("the tests", &w, cx, |w| !w.tests_running());
     assert_eq!((w.read_with(cx, |w, _| w.test_summary().ends_with(" passed")), fs::read_to_string(&tests).unwrap()), (true, now_tests.clone()));
-    // Unless you were still writing: then saving asks first, as always. Also if the folder is gone.
+    // But that doesn't save what you're still writing, even if it's nothing.
+    cx.simulate_keystrokes("cmd-a backspace");
+    w.update_in(cx, |w, _, cx| w.run_tests_again(cx));
+    cx.run_until_parked();
+    assert_eq!((fs::read_to_string(&tests).unwrap(), text(&w, cx), w.read_with(cx, |w, _| (w.is_modified(), w.tests_running()))), (now_tests.clone(), String::new(), (true, false)));
+    assert!(w.read_with(cx, |w, _| w.message().starts_with("Save your changes first")));
+    // Nor does opening the problem.
+    cx.simulate_keystrokes("cmd-l");
+    cx.simulate_input("invert");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!((fs::read_to_string(&tests).unwrap(), text(&w, cx)), (now_tests.clone(), now.clone()));
+    cx.simulate_keystrokes("cmd-l cmd-w");
+    w.update_in(cx, |w, window, cx| w.open(tests.clone(), window, cx));
+    cx.run_until_parked();
+    assert_eq!(text(&w, cx), "");
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(text(&w, cx), now_tests);
+    // If they're deleted while you were still writing, saving asks first, as always. Also if the folder is gone.
     cx.simulate_keystrokes("cmd-down");
     cx.simulate_input("def test_mine(): pass\n");
     fs::remove_dir_all(tests.parent().unwrap()).unwrap();

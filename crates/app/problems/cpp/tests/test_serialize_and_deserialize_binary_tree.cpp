@@ -4,6 +4,7 @@
 #include "../serialize_and_deserialize_binary_tree.cpp"
 #include <cassert>
 #include <optional>
+#include <unistd.h>
 
 // A gap in a tree.
 #define null nullopt
@@ -79,6 +80,20 @@ void test_equal_values() {
 
 void test_zero_and_minus_one() {
     preon_test::round_trip({0, -1, 0});
+}
+
+void test_text_is_enough() {
+    // Another program makes the text, so nothing else that you keep is there.
+    int ends[2];
+    assert(pipe(ends) == 0);
+    if (fork() == 0) {
+        string text = serialize(preon_test::tree({1, 2, null, 3}));
+        _exit(write(ends[1], text.data(), text.size()) < 0);
+    }
+    close(ends[1]);
+    string text;
+    for (char letter; read(ends[0], &letter, 1) == 1;) text += letter;
+    assert((preon_test::level_order(deserialize(text)) == vector<optional<int>>{1, 2, null, 3}));
 }
 
 void test_biggest_and_smallest_numbers() {

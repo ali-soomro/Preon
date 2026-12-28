@@ -64,6 +64,13 @@ def test_zero_and_minus_one():
     round_trip(0, -1, 0)
 
 
+def test_text_is_enough():
+    # As if another program reads the text: nothing else that you keep is there.
+    import runpy, serialize_and_deserialize_binary_tree as answer
+    other = runpy.run_path(answer.__file__)
+    assert level_order(other["deserialize"](serialize(tree(1, 2, None, 3)))) == [1, 2, None, 3]
+
+
 def test_biggest_and_smallest_numbers():
     round_trip(0, 2_147_483_647, -2_147_483_648)
 
