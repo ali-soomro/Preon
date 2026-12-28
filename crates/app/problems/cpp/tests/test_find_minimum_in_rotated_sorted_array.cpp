@@ -4,7 +4,7 @@
 #include "../find_minimum_in_rotated_sorted_array.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -18,7 +18,7 @@ template <class T> T joined(T first, const T& second) {
     return first;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {3, 4, 5, 1, 2};
@@ -56,7 +56,7 @@ void test_smallest_comes_second() {
 }
 
 void test_few_looks() {
-    vector<int> numbers = test::joined(test::range(600'000, 1'000'000), test::range(0, 600'000));
+    vector<int> numbers = preon_test::joined(preon_test::range(600'000, 1'000'000), preon_test::range(0, 600'000));
     for (int i = 0; i < 100'000; i++) {
         numbers[400'000] = -i;
         assert(smallest(numbers) == -i);
@@ -211,4 +211,21 @@ void test_random_24() {
 void test_random_25() {
     vector<int> numbers = {39, 38};
     assert(smallest(numbers) == 38);
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*preon_tests[])() = {test_example, test_moved_further, test_nothing_moved, test_one_number,
+                               test_two_numbers, test_smallest_comes_last, test_smallest_comes_second,
+                               test_two_in_order, test_three_numbers, test_smallest_in_the_middle,
+                               test_negative_numbers, test_biggest_and_smallest_numbers, test_random_1,
+                               test_random_2, test_random_3, test_random_4, test_random_5,
+                               test_random_6, test_random_7, test_random_8, test_random_9,
+                               test_random_10, test_random_11, test_random_12, test_random_13,
+                               test_random_14, test_random_15, test_random_16, test_random_17,
+                               test_random_18, test_random_19, test_random_20, test_random_21,
+                               test_random_22, test_random_23, test_random_24, test_random_25};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

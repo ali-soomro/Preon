@@ -3,37 +3,104 @@ from build import P
 
 COUNTED = '''
 class Counted(list):
-    # A list that counts how often you look at its numbers.
-    looks = 0
+    # A list that counts how often you look at its numbers. Comparing them inside of it counts
+    # too, which is how sort, index and heapify do it.
+    def __init__(self, numbers):
+        class Number(int):
+            def __lt__(number, other):
+                self.looks += 1
+                return int.__lt__(number, other)
+
+            def __eq__(number, other):
+                self.looks += 1
+                return int.__eq__(number, other)
+
+            __hash__ = int.__hash__
+
+        self.looks = 0
+        list.__init__(self, map(Number, numbers))
 
     def __getitem__(self, i):
-        self.looks += len(range(*i.indices(len(self)))) if isinstance(i, slice) else 1
-        return list.__getitem__(self, i)
+        found = list.__getitem__(self, i)
+        self.looks += len(found) if isinstance(i, slice) else 1
+        return list(map(self.bare, found)) if isinstance(i, slice) else self.bare(found)
+
+    def bare(self, item):
+        # You can put anything else in, such as infinity.
+        return int(item) if isinstance(item, int) else item
 
     def __iter__(self):
         return (self[i] for i in range(len(self)))
 
-    def __contains__(self, number):
-        return any(number == other for other in self)
-
-    def index(self, number, *between):
-        self.looks += len(self)
-        return list.index(self, number, *between)
+    def __reversed__(self):
+        return iter(self[::-1])
 
     def __add__(self, other):
-        return list(iter(self)) + list(iter(other))
+        return self[:] + list(other)
 
     def __radd__(self, other):
-        return list(iter(other)) + list(iter(self))
+        return list(other) + self[:]
 
-    def __reversed__(self):
-        return iter(list(iter(self))[::-1])
+    def __mul__(self, times):
+        return self[:] * times
+
+    __rmul__ = __mul__
 
     def copy(self):
-        return list(iter(self))
+        return self[:]
 
-    def count(self, number):
-        return list(iter(self)).count(number)
+    def after(self, i):
+        # What comes after it has to move.
+        return len(range(len(self))[i:]) if i >= 0 else min(-i, len(self))
+
+    def pop(self, i=-1):
+        self.looks += self.after(i)
+        return self.bare(list.pop(self, i))
+
+    def __delitem__(self, i):
+        # Cutting off the end moves nothing.
+        start, stop, step = i.indices(len(self)) if isinstance(i, slice) else (0, 0, 0)
+        self.looks += self.after(i) if not step else len(self) - max(start, stop) if step == 1 else len(self)
+        list.__delitem__(self, i)
+
+    def __setitem__(self, i, items):
+        if isinstance(i, slice):
+            items = list(items)
+            start, stop, step = i.indices(len(self))
+            self.looks += len(items) + (len(self) - max(start, stop) if len(items) != len(range(start, stop, step)) else 0)
+        list.__setitem__(self, i, items)
+
+    def remove(self, item):
+        del self[self.index(item)]
+
+    def append(self, item):
+        self.looks += 1
+        list.append(self, item)
+
+    def extend(self, items):
+        items = list(items)
+        self.looks += len(items)
+        list.extend(self, items)
+
+    def __iadd__(self, items):
+        self.extend(items)
+        return self
+
+    def __imul__(self, times):
+        self[:] = self * times
+        return self
+
+    def insert(self, i, item):
+        self.looks += 1 + self.after(i)
+        list.insert(self, i, item)
+
+    def reverse(self):
+        self.looks += len(self)
+        list.reverse(self)
+
+    def sort(self, **how):
+        self.looks += len(self)
+        list.sort(self, **how)
 '''
 
 P("combinations", "combinations(n, k)", """
@@ -252,7 +319,9 @@ return low
 for i in range(len(numbers)):
     if numbers[i] >= target: return i
 return len(numbers)
-""", helpers=COUNTED, wrong=["low, high = 0, len(numbers) - 1\nwhile low < high:\n    middle = (low + high) // 2\n    if numbers[middle] < target: low = middle + 1\n    else: high = middle\nreturn low"])
+""", helpers=COUNTED, wrong=["from bisect import bisect_left\nextra = (1 << len(numbers).bit_length()) - len(numbers)\nnumbers.extend([float('inf')] * extra)\nfound = bisect_left(numbers, target)\ndel numbers[-extra:]\nreturn found",
+            "offset = 0\nwhile numbers:\n    middle = len(numbers) // 2\n    if numbers[middle] < target: offset += middle + 1; numbers[:middle + 1] = []\n    else: numbers[middle:] = []\nreturn offset",
+            "low, high = 0, len(numbers) - 1\nwhile low < high:\n    middle = (low + high) // 2\n    if numbers[middle] < target: low = middle + 1\n    else: high = middle\nreturn low"])
 
 P("search-a-2d-matrix", "contains(grid, target)", """
 Every row of the grid is in order, and each row starts with a bigger number than the one before ends with. Return True if the target is in the grid. Don't look at every number. Taking a slice counts as looking at everything in it.
@@ -265,10 +334,11 @@ the_last: contains([[1, 3], [10, 11]], 11) == True
 too_big: contains([[1, 3], [10, 11]], 12) == False
 one_number: contains([[1]], 1) == True
 few_looks:
-  grid = [Counted(range(row * 500, row * 500 + 500)) for row in range(500)]
-  assert contains(grid, 249_998) == True
-  looks = sum(row.looks for row in grid)
-  assert looks <= 20_000, f"you looked at {looks} numbers"
+  for target, there in [(249_998, True), (1, True), (-1, False)]:
+      rows = [Counted(range(row * 500, row * 500 + 500)) for row in range(500)]
+      assert contains(list(rows), target) == there
+      looks = sum(row.looks for row in rows)
+      assert looks <= 20_000, f"you looked at {looks} numbers"
 last_of_a_wide_grid: contains([[1, 3, 5, 7], [10, 11, 16, 20], [23, 30, 34, 60]], 60) == True
 """, """
 width = len(grid[0]); low, high = 0, len(grid) * width - 1
@@ -283,7 +353,9 @@ for row in grid:
     for n in row:
         if n == target: return True
 return False
-""", helpers=COUNTED, wrong=["width = len(grid[0]); low, high = 0, len(grid) * width - 1\nwhile low < high:\n    middle = (low + high) // 2; n = grid[middle // width][middle % width]\n    if n == target: return True\n    if n < target: low = middle + 1\n    else: high = middle - 1\nreturn False"])
+""", helpers=COUNTED, wrong=['while grid:\n    if target in grid.pop(): return True\nreturn False',
+            'while grid:\n    row = grid.pop(0)\n    if target in row: return True\nreturn False',
+            "width = len(grid[0]); low, high = 0, len(grid) * width - 1\nwhile low < high:\n    middle = (low + high) // 2; n = grid[middle // width][middle % width]\n    if n == target: return True\n    if n < target: low = middle + 1\n    else: high = middle - 1\nreturn False"])
 
 P("find-peak-element", "find_peak(numbers)", """
 A peak is a number that's bigger than those next to it. The first and last number only need to be bigger than their one neighbour. Neighbours are never equal. Return the position of a peak. If there are several, any one is fine. Don't look at every number. Taking a slice counts as looking at everything in it.
@@ -335,6 +407,13 @@ few_looks:
   first, last = positions(numbers, 7)
   assert (first, last) == (1, 99_998)
   assert numbers.looks <= 200, f"you looked at the list {numbers.looks} times"
+few_looks_near_the_end:
+  numbers = Counted(range(100_000))
+  first, last = positions(numbers, 99_998)
+  assert (first, last) == (99_998, 99_998)
+  first, last = positions(numbers, 200_000)
+  assert (first, last) == (-1, -1)
+  assert numbers.looks <= 400, f"you looked at the list {numbers.looks} times"
 """, """
 def first(value):
     low, high = 0, len(numbers)
@@ -348,7 +427,10 @@ return [a, b - 1] if a < b else [-1, -1]
 """, slow="""
 found = [i for i in range(len(numbers)) if numbers[i] == target]
 return [found[0], found[-1]] if found else [-1, -1]
-""", helpers=COUNTED, wrong=["def first(value):\n    low, high = 0, len(numbers)\n    while low < high:\n        middle = (low + high) // 2\n        if numbers[middle] < value: low = middle + 1\n        else: high = middle\n    return low\nreturn [first(target), first(target + 1) - 1]"])
+""", helpers=COUNTED, wrong=["from bisect import bisect_left, bisect_right\nn = len(numbers)\nnumbers.extend(numbers)\na, b = bisect_left(numbers, target, 0, n), bisect_right(numbers, target, n, 2 * n) - n\nreturn [a, b - 1] if a < b else [-1, -1]",
+            "from bisect import bisect_left, bisect_right\nn = len(numbers)\nnumbers += numbers\na, b = bisect_left(numbers, target, 0, n), bisect_right(numbers, target, n, 2 * n) - n\nreturn [a, b - 1] if a < b else [-1, -1]",
+            "from bisect import bisect_right\ntry: first = numbers.index(target)\nexcept ValueError: return [-1, -1]\nreturn [first, bisect_right(numbers, target) - 1]",
+            "def first(value):\n    low, high = 0, len(numbers)\n    while low < high:\n        middle = (low + high) // 2\n        if numbers[middle] < value: low = middle + 1\n        else: high = middle\n    return low\nreturn [first(target), first(target + 1) - 1]"])
 
 P("find-minimum-in-rotated-sorted-array", "smallest(numbers)", """
 A list of different numbers was in order, and then some of them were moved from the start to the end, or none. Return the smallest number. Halve what's left to search each time, instead of looking at every number. Taking a slice counts as looking at everything in it.
@@ -374,7 +456,11 @@ while low < high:
 return numbers[low]
 """, slow="""
 return min(numbers)
-""", helpers=COUNTED, wrong=["low, high = 0, len(numbers) - 1\nwhile low < high:\n    middle = (low + high) // 2\n    if numbers[middle] >= numbers[low]: low = middle + 1\n    else: high = middle\nreturn numbers[low]"])
+""", helpers=COUNTED, wrong=["first = numbers[0]\nnumbers.remove(first)\nif not numbers: return first\nlow, high = 0, len(numbers) - 1\nwhile low < high:\n    middle = (low + high) // 2\n    if numbers[middle] > numbers[high]: low = middle + 1\n    else: high = middle\nreturn min(first, numbers[low])",
+            "first = numbers.pop(0)\nif not numbers: return first\nlow, high = 0, len(numbers) - 1\nwhile low < high:\n    middle = (low + high) // 2\n    if numbers[middle] > numbers[high]: low = middle + 1\n    else: high = middle\nreturn min(first, numbers[low])",
+            "low, high = 0, len(numbers) - 1\nwhile low < high:\n    middle = (low + high) // 2\n    if numbers[middle] >= numbers[low]: low = middle + 1\n    else: high = middle\nreturn numbers[low]",
+            "numbers.sort()\nreturn numbers[0]", "numbers.sort(key=lambda n: -n)\nreturn numbers[-1]", "from heapq import heapify\nheapify(numbers)\nreturn numbers[0]",
+            "return min([numbers.pop() for _ in range(len(numbers))])", "return min(numbers * 1)"])
 
 P("median-of-two-sorted-arrays", "median(first, second)", """
 Both lists are in order, and one of them can be empty. Return the median of all the numbers together: the one in the middle, or the average of the two in the middle. Don't look at every number. Taking a slice counts as looking at everything in it.

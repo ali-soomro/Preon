@@ -302,7 +302,7 @@ def load(file):
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             bodies[file, first_line(node)] = [file, first_line(node.body[0]), node.end_lineno]
-    exec(compile(ShowBothSides().visit(tree), file, "exec", dont_inherit=True), module.__dict__)
+    exec(compile(ShowBothSides().visit(tree), file, "exec", dont_inherit=True, optimize=0), module.__dict__)
     return module
 
 

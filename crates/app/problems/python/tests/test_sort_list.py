@@ -166,3 +166,17 @@ def test_random_24():
 
 def test_random_25():
     assert values(sort_list(linked(-9, 12, 4, -11, -11, -2, 9, 1, 14, 9))) == [-11, -11, -9, -2, 1, 4, 9, 9, 12, 14]
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_negative_numbers, test_equal_numbers, test_one_node,
+             test_already_in_order, test_two_nodes, test_falling, test_smallest_comes_last,
+             test_all_equal, test_biggest_and_smallest_numbers, test_random_1, test_random_2,
+             test_random_3, test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+             test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+             test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+             test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+             test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

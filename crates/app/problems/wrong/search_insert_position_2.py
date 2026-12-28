@@ -11,4 +11,10 @@
 # Press Cmd+B to run the tests, which are in tests/test_search_insert_position.py.
 
 
-def insert_position(n,t): return sorted(n+[t]).index(t)
+def insert_position(numbers, target):
+    offset = 0
+    while numbers:
+        middle = len(numbers) // 2
+        if numbers[middle] < target: offset += middle + 1; numbers[:middle + 1] = []
+        else: numbers[middle:] = []
+    return offset

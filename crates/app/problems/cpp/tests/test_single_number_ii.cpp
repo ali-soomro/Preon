@@ -4,7 +4,7 @@
 #include "../single_number_ii.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -25,7 +25,7 @@ template <class T> T repeated(const T& items, int times) {
     return all;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {2, 2, 3, 2};
@@ -58,7 +58,7 @@ void test_zero() {
 }
 
 void test_long_list() {
-    vector<int> numbers = test::joined(test::repeated(test::range(1, 200'001), 3), {777'777});
+    vector<int> numbers = preon_test::joined(preon_test::repeated(preon_test::range(1, 200'001), 3), {777'777});
     assert(find_single(numbers) == 777'777);
 }
 
@@ -210,4 +210,21 @@ void test_random_24() {
 void test_random_25() {
     vector<int> numbers = {-27, 30, 3, -27, -27, 11, 30, 3, 11, 11, 3, 30, -28};
     assert(find_single(numbers) == -28);
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*preon_tests[])() = {test_example, test_at_the_end, test_negative_numbers,
+                               test_negative_answer, test_one_number, test_zero, test_at_the_start,
+                               test_only_the_sign_differs, test_smallest_possible_number,
+                               test_biggest_possible_number, test_one_after_the_other, test_random_1,
+                               test_random_2, test_random_3, test_random_4, test_random_5,
+                               test_random_6, test_random_7, test_random_8, test_random_9,
+                               test_random_10, test_random_11, test_random_12, test_random_13,
+                               test_random_14, test_random_15, test_random_16, test_random_17,
+                               test_random_18, test_random_19, test_random_20, test_random_21,
+                               test_random_22, test_random_23, test_random_24, test_random_25};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

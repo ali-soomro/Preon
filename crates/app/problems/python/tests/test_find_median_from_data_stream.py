@@ -264,3 +264,26 @@ def test_random_12():
     assert finder.find_median() == 4.5
     finder.add(36)
     assert finder.find_median() == 6
+
+
+def test_two_of_them_share_nothing():
+    finder = MedianFinder()
+    finder.add(1)
+    assert finder.find_median() == 1
+    finder.add(9)
+    other_finder = MedianFinder()
+    other_finder.add(22)
+    assert other_finder.find_median() == 22
+    other_finder.add(4)
+    assert other_finder.find_median() == 13.0
+    other_finder.add(25)
+    assert other_finder.find_median() == 22
+    other_finder.add(18)
+    assert other_finder.find_median() == 20.0
+    other_finder.add(-2)
+    assert other_finder.find_median() == 18
+    assert finder.find_median() == 5.0
+    finder.add(-20)
+    assert finder.find_median() == 1
+    finder.add(8)
+    assert finder.find_median() == 4.5

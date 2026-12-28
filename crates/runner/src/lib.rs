@@ -682,7 +682,8 @@ impl Job {
         fs::write(&script, include_str!("run_tests.py"))?;
         let (mut running, mut loose, mut count, mut finished) = (None::<(String, Option<Origin>)>, String::new(), 0, false);
         let mut command = self.command(python);
-        command.arg("-u").arg(&script).arg(&self.file).arg(&marker).args(&self.other);
+        // That variable would leave out assertions.
+        command.env_remove("PYTHONOPTIMIZE").arg("-u").arg(&script).arg(&self.file).arg(&marker).args(&self.other);
         (self.send)(Event::Progress("Loading".into()));
         let ended = self.watch(&mut command, Some(self.tools.limit), |line, _| {
             let Some(event) = event(&line, &marker) else {
@@ -931,6 +932,8 @@ impl Job {
             .arg(if extension == "cpp" { "-std=c++20" } else { "-std=c17" })
             .args(["-g", "-O1", "-w", "-fno-omit-frame-pointer", "-fno-color-diagnostics"])
             .args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"])
+            // For assert.h. It's an option, because the project's options can include that first.
+            .args(tests.then_some("-DEDITOR_TEST_RUN"))
             .args(self.project_flags())
             .arg("-I")
             .arg(&scratch.0)

@@ -4,7 +4,7 @@
 #include "../generate_parentheses.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 template <class T> T sorted(T items) {
     sort(items.begin(), items.end());
@@ -12,7 +12,7 @@ template <class T> T sorted(T items) {
 }
 
 void check(int n, int how_many) {
-    auto found = test::sorted(brackets(n));
+    auto found = preon_test::sorted(brackets(n));
     assert(found.size() == how_many);
     assert(unique(found.begin(), found.end()) == found.end() && "some texts are there twice");
     for (auto& text : found) {
@@ -26,18 +26,18 @@ void check(int n, int how_many) {
     }
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
-    assert(test::sorted(brackets(3)) == vector<string>{"((()))", "(()())", "(())()", "()(())", "()()()"});
+    assert(preon_test::sorted(brackets(3)) == vector<string>{"((()))", "(()())", "(())()", "()(())", "()()()"});
 }
 
 void test_one() {
-    assert(test::sorted(brackets(1)) == vector<string>{"()"});
+    assert(preon_test::sorted(brackets(1)) == vector<string>{"()"});
 }
 
 void test_two() {
-    assert(test::sorted(brackets(2)) == vector<string>{"(())", "()()"});
+    assert(preon_test::sorted(brackets(2)) == vector<string>{"(())", "()()"});
 }
 
 void test_four() {
@@ -47,27 +47,36 @@ void test_four() {
 }
 
 void test_eight() {
-    auto found = test::sorted(brackets(8));
+    auto found = preon_test::sorted(brackets(8));
     assert(found.size() == 1'430);
     assert(unique(found.begin(), found.end()) == found.end());
 }
 
 void test_all_four() {
-    assert(test::sorted(brackets(4)) == vector<string>{"(((())))", "((()()))", "((())())", "((()))()", "(()(()))", "(()()())", "(()())()", "(())(())", "(())()()", "()((()))", "()(()())", "()(())()", "()()(())", "()()()()"});
+    assert(preon_test::sorted(brackets(4)) == vector<string>{"(((())))", "((()()))", "((())())", "((()))()", "(()(()))", "(()()())", "(()())()", "(())(())", "(())()()", "()((()))", "()(()())", "()(())()", "()()(())", "()()()()"});
 }
 
 void test_five() {
-    test::check(5, 42);
+    preon_test::check(5, 42);
 }
 
 void test_six() {
-    test::check(6, 132);
+    preon_test::check(6, 132);
 }
 
 void test_seven() {
-    test::check(7, 429);
+    preon_test::check(7, 429);
 }
 
 void test_nine() {
-    test::check(9, 4862);
+    preon_test::check(9, 4862);
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*preon_tests[])() = {test_example, test_one, test_two, test_all_four, test_five, test_six,
+                               test_seven, test_nine};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

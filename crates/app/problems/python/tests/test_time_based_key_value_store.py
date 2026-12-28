@@ -265,3 +265,29 @@ def test_random_12():
     store.set('a', 'blue', 16)
     assert store.get('a', 7) == ''
     assert store.get('b', 3) == ''
+
+
+def test_two_of_them_share_nothing():
+    store = TimeMap()
+    store.set('a', 'blue', 3)
+    store.set('b', 'grey', 4)
+    store.set('b', 'red', 7)
+    assert store.get('b', 9) == 'red'
+    assert store.get('a', 3) == 'blue'
+    store.set('a', 'pink', 9)
+    other_store = TimeMap()
+    other_store.set('b', 'pink', 1)
+    other_store.set('a', 'red', 3)
+    other_store.set('a', 'grey', 5)
+    other_store.set('b', 'red', 8)
+    assert other_store.get('a', 8) == 'grey'
+    other_store.set('a', 'green', 11)
+    assert other_store.get('a', 11) == 'green'
+    assert other_store.get('a', 6) == 'grey'
+    assert store.get('a', 2) == ''
+    store.set('a', 'red', 13)
+    assert store.get('a', 0) == ''
+    assert store.get('a', 5) == 'blue'
+    store.set('a', 'grey', 14)
+    store.set('b', 'blue', 16)
+    assert store.get('b', 3) == ''

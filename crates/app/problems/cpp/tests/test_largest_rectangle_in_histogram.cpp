@@ -4,7 +4,7 @@
 #include "../largest_rectangle_in_histogram.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -18,7 +18,7 @@ template <class T> T joined(T first, const T& second) {
     return first;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> heights = {2, 1, 5, 6, 2, 3};
@@ -51,7 +51,7 @@ void test_rising() {
 }
 
 void test_long_row() {
-    vector<int> heights = test::joined(test::range(1, 1'000), vector<int>(300'000, 1'000));
+    vector<int> heights = preon_test::joined(preon_test::range(1, 1'000), vector<int>(300'000, 1'000));
     assert(largest(heights) == 300'000'000);
 }
 
@@ -213,4 +213,21 @@ void test_random_24() {
 void test_random_25() {
     vector<int> heights = {11, 11, 7, 8, 2, 7, 2, 8, 1, 4, 6};
     assert(largest(heights) == 28);
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*preon_tests[])() = {test_example, test_two_bars, test_low_but_wide, test_one_bar,
+                               test_with_a_gap, test_rising, test_low_in_the_middle, test_falling,
+                               test_all_equal, test_a_hill, test_a_dip_in_the_middle,
+                               test_wide_across_a_dip, test_only_flat_ground, test_random_1,
+                               test_random_2, test_random_3, test_random_4, test_random_5,
+                               test_random_6, test_random_7, test_random_8, test_random_9,
+                               test_random_10, test_random_11, test_random_12, test_random_13,
+                               test_random_14, test_random_15, test_random_16, test_random_17,
+                               test_random_18, test_random_19, test_random_20, test_random_21,
+                               test_random_22, test_random_23, test_random_24, test_random_25};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

@@ -158,3 +158,18 @@ def test_random_24():
 
 def test_random_25():
     assert shortest_time('CAACCCAAB', 3) == 14
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_no_waiting, test_no_gaps_needed, test_only_one_kind, test_one_task,
+             test_one_most_common, test_the_order_given_isnt_best, test_all_different,
+             test_waiting_only_between, test_just_enough_others, test_one_gap_too_many,
+             test_three_most_common, test_many_kinds, test_long_wait, test_random_1, test_random_2,
+             test_random_3, test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+             test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+             test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+             test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+             test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

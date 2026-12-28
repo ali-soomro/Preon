@@ -62,10 +62,15 @@ def check_copy(values, links):
     for i, (node, link) in enumerate(zip(copies, links)):
         expected = None if link is None else copies[link]
         assert node.random is expected, f"random is wrong in the copy at position {i}"
-    for node, after, link in zip(nodes, nodes[1:] + [None], links):
-        assert node.next is after and node.random is (None if link is None else nodes[link]), "the original was changed"
+    for node, value, after, link in zip(nodes, values, nodes[1:] + [None], links):
+        assert node.val == value and node.next is after and node.random is (None if link is None else nodes[link]), "the original was changed"
+    again = copy_list(nodes[0])
+    for _ in nodes:
+        assert again not in copies and again.random not in copies, "a second copy of the same list has nodes of the first one"
+        again = again.next
 """, wrong=["copies, node = {None: None}, head\nwhile node: copies[node] = Node(node.val); node = node.next\nfor node, copy in copies.items():\n    if node: copy.next, copy.random = copies[node.next], node.random\nreturn copies[head]",
-            "copies, node = {}, head\nwhile node: copies[node.val] = Node(node.val); node = node.next\nnode = head\nwhile node:\n    copies[node.val].next = copies[node.next.val] if node.next else None\n    copies[node.val].random = copies[node.random.val] if node.random else None\n    node = node.next\nreturn copies[head.val]"])
+            "copies, node = {}, head\nwhile node: copies[node.val] = Node(node.val); node = node.next\nnode = head\nwhile node:\n    copies[node.val].next = copies[node.next.val] if node.next else None\n    copies[node.val].random = copies[node.random.val] if node.random else None\n    node = node.next\nreturn copies[head.val]",
+            "copies, node = [], head\nwhile node:\n    copies.append(Node(node.val)); node.val = len(copies) - 1; node = node.next\nnode = head\nfor copy, after in zip(copies, copies[1:] + [None]):\n    copy.next, copy.random = after, node.random and copies[node.random.val]; node = node.next\nreturn copies[0]"])
 
 P("reverse-linked-list-ii", "reverse_part(head, left, right)", """
 Turn around only the part of the list from position left to position right, both included. Here positions count from 1. Return the first node of the list.
@@ -314,6 +319,9 @@ only_left: after(tree(1, 2, None, 3)) == [1, 2, 3]
 three_nodes: after(tree(1, 2, 3)) == [1, 2, 3]
 left_and_then_right: after(tree(1, 2, None, None, 3)) == [1, 2, 3]
 left_goes_deep: after(tree(1, 2, 6, 3, 5, None, None, None, 4)) == [1, 2, 3, 4, 5, 6]
+nothing_to_flatten:
+  assert after(None) == []
+  assert after(tree(1, 2)) == [1, 2]
 """, """
 node = root
 while node:
@@ -324,16 +332,30 @@ while node:
     node = node.right
 """, uses="tree", helpers="""
 def after(root):
+    nodes, waiting = [], [root]
+    while waiting:
+        node = waiting.pop()
+        if node:
+            nodes.append(node)
+            waiting += [node.right, node.left]
+    before = [node.val for node in nodes]
     flatten(root)
     found, node = [], root
     while node:
+        assert any(node is other for other in nodes), "part of the chain is a new node, not one of the tree's"
         assert node.left is None, f"node {node.val} still has something on its left"
         found.append(node.val)
         assert len(found) <= 100, "the chain goes round in a loop"
         node = node.right
+    node = root
+    for other in nodes if found == before else []:
+        assert node is other, "the values are right, but they've moved to other nodes"
+        node = node.right
     return found
-""", wrong=["if root:\n    now = [root]\n    for n in now: now += [c for c in (n.left, n.right) if c]\n    for a, b in zip(now, now[1:] + [None]): a.left, a.right = None, b",
-            "node = root\nwhile node:\n    if node.left:\n        node.left.right, node.right, node.left = node.right, node.left, None\n    node = node.right"])
+""", wrong=["found, now = [], [root] if root else []\ndef go(node):\n    if node: found.append(node.val); go(node.left); go(node.right)\ngo(root)\nfor n in now: now += [c for c in (n.left, n.right) if c]\nfor a, b, value in zip(now, now[1:] + [None], found): a.left, a.right, a.val = None, b, value",
+            "if root:\n    now = [root]\n    for n in now: now += [c for c in (n.left, n.right) if c]\n    for a, b in zip(now, now[1:] + [None]): a.left, a.right = None, b",
+            "node = root\nwhile node:\n    if node.left:\n        node.left.right, node.right, node.left = node.right, node.left, None\n    node = node.right",
+            "found = []\ndef go(node):\n    if node: found.append(node.val); go(node.left); go(node.right)\ngo(root)\nif root: root.left = root.right = None\nfor value in found[1:]: root.right = TreeNode(value); root = root.right"])
 
 P("path-sum", "has_path(root, target)", """
 Return True if there's a way from the root down to a leaf whose values add up to the target. A leaf is a node with nothing below it. An empty tree has no ways at all.
@@ -746,6 +768,12 @@ many_words:
   for word in words[10_000:]:
       assert book.search(word) == False
       assert book.search(word[:4] + ".") == False
+asking_two_books_the_same:
+  book = WordBook()
+  other = WordBook()
+  book.add("zoo")
+  assert book.search("z..") == True
+  assert other.search("z..") == False
 """, """
 class WordBook:
     def __init__(self): self.root = {}

@@ -15,9 +15,9 @@ class TreeNode:
         self.right = right
 
 
-def flatten(r):
-    while r:
-        if r.left:
-            if not r.left.right: r.left.right=r.right
-            r.right=r.left; r.left=None
-        r=r.right
+def flatten(root):
+    node = root
+    while node:
+        if node.left:
+            node.left.right, node.right, node.left = node.right, node.left, None
+        node = node.right

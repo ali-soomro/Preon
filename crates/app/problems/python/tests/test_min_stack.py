@@ -44,6 +44,18 @@ def test_smallest_stays():
     assert stack.get_min() == 1
 
 
+def test_each_has_its_own_smallest():
+    stack = MinStack()
+    second = MinStack()
+    stack.push(3)
+    second.push(1)
+    assert [stack.get_min(), stack.top()] == [3, 3]
+    second.push(7)
+    stack.push(5)
+    assert [second.get_min(), second.top()] == [1, 7]
+    assert [stack.get_min(), stack.top()] == [3, 5]
+
+
 def test_emptied_and_used_again():
     stack = MinStack()
     stack.push(1)
@@ -255,3 +267,36 @@ def test_random_12():
     assert stack.top() == 2
     stack.push(-2)
     stack.push(0)
+
+
+def test_two_of_them_share_nothing():
+    stack = MinStack()
+    stack.push(-6)
+    assert stack.top() == -6
+    stack.push(3)
+    assert stack.get_min() == -6
+    stack.push(-5)
+    assert stack.top() == -5
+    stack.pop()
+    stack.pop()
+    other_stack = MinStack()
+    other_stack.push(-7)
+    assert other_stack.get_min() == -7
+    other_stack.push(-2)
+    assert other_stack.top() == -2
+    assert other_stack.get_min() == -7
+    other_stack.push(-4)
+    other_stack.push(1)
+    assert other_stack.get_min() == -7
+    other_stack.push(6)
+    other_stack.push(4)
+    other_stack.push(3)
+    assert other_stack.get_min() == -7
+    assert other_stack.top() == 3
+    assert other_stack.get_min() == -7
+    assert stack.get_min() == -6
+    stack.push(-8)
+    assert stack.top() == -8
+    stack.push(1)
+    stack.pop()
+    assert stack.get_min() == -8

@@ -148,3 +148,14 @@ def test_random_24():
 
 def test_random_25():
     assert plain(sorted(merge_accounts([['Ann', 'a3@x'], ['Bob', 'b2@x', 'b6@x', 'b7@x'], ['Bob', 'b4@x']]))) == [['Ann', 'a3@x'], ['Bob', 'b2@x', 'b6@x', 'b7@x'], ['Bob', 'b4@x']]
+
+
+def test_every_call_starts_fresh():
+    tests = [test_nothing_shared, test_by_way_of_another, test_same_address_twice,
+             test_one_joins_several, test_one_account, test_exactly_the_same, test_same_name_two_people,
+             test_a_chain, test_name_looks_like_an_address, test_random_4, test_random_6, test_random_7,
+             test_random_8, test_random_9, test_random_18, test_random_20, test_random_21,
+             test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

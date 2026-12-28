@@ -16,8 +16,7 @@ class TreeNode:
 
 
 def flatten(root):
-    node = root
-    while node:
-        if node.left:
-            node.left.right, node.right, node.left = node.right, node.left, None
-        node = node.right
+    if root:
+        now = [root]
+        for n in now: now += [c for c in (n.left, n.right) if c]
+        for a, b in zip(now, now[1:] + [None]): a.left, a.right = None, b

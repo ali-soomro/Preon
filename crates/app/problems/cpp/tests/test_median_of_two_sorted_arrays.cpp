@@ -4,7 +4,7 @@
 #include "../median_of_two_sorted_arrays.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -13,7 +13,7 @@ vector<int> range(int start, int end, int step = 1) {
     return items;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> first = {1, 3};
@@ -64,7 +64,7 @@ void test_negative_numbers() {
 }
 
 void test_few_looks() {
-    vector<int> first = test::range(0, 1'000'000, 2), second = test::range(1, 1'000'000, 2);
+    vector<int> first = preon_test::range(0, 1'000'000, 2), second = preon_test::range(1, 1'000'000, 2);
     for (int i = 0; i < 100'000; i++) {
         first[0] = -i;
         assert(median(first, second) == 499'999.5);
@@ -261,4 +261,23 @@ void test_random_25() {
     vector<int> first = {19};
     vector<int> second = {3, 24};
     assert(median(first, second) == 19.0);
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*preon_tests[])() = {test_example, test_between_two, test_one_is_empty,
+                               test_the_other_is_empty, test_all_equal, test_very_different_lengths,
+                               test_far_apart, test_negative_numbers, test_first_is_much_longer,
+                               test_one_each, test_all_of_the_second_is_smaller, test_inside_the_other,
+                               test_negative_average, test_around_zero, test_very_big_numbers,
+                               test_random_1, test_random_2, test_random_3, test_random_4,
+                               test_random_5, test_random_6, test_random_7, test_random_8,
+                               test_random_9, test_random_10, test_random_11, test_random_12,
+                               test_random_13, test_random_14, test_random_15, test_random_16,
+                               test_random_17, test_random_18, test_random_19, test_random_20,
+                               test_random_21, test_random_22, test_random_23, test_random_24,
+                               test_random_25};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

@@ -5000,3 +5000,127 @@ def merge_all(lists):
         if not lists[i]: lists.pop(i)
     t.next = None
     return d.next
+
+### median_of_two_sorted_arrays B infinity at the end of both lists, and bisect
+def median(first, second):
+    if len(first) > len(second): first, second = second, first
+    count = len(first) + len(second)
+    first.append(float("inf")); second.append(float("inf"))
+    half = (count + 1) // 2
+    low, high = 0, min(half, len(first) - 1)
+    while low < high:
+        i = (low + high) // 2
+        if first[i] < second[half - i - 1]: low = i + 1
+        else: high = i
+    i, j = low, half - low
+    left = max([first[i - 1]] * (i > 0) + [second[j - 1]] * (j > 0))
+    return left if count % 2 else (left + min(first[i], second[j])) / 2
+
+### find_minimum_in_rotated_sorted_array B takes numbers off the end while they belong to the smaller part
+def smallest(numbers):
+    low, high = 0, len(numbers) - 1
+    while low < high:
+        middle = (low + high) // 2
+        if numbers[middle] > numbers[-1]: low = middle + 1
+        else:
+            high = middle
+            del numbers[middle + 1:]
+    return numbers.pop()
+
+### search_insert_position B bisect
+def insert_position(numbers, target):
+    from bisect import bisect_left
+    return bisect_left(numbers, target)
+
+### implement_queue_using_stacks W two of them share something
+class MyQueue:
+    size = 0
+    def __init__(self): self.inbox, self.outbox = [], []; MyQueue.size = 0
+    def push(self, x): self.inbox.append(x); MyQueue.size += 1
+    def peek(self):
+        if not self.outbox:
+            while self.inbox: self.outbox.append(self.inbox.pop())
+        return self.outbox[-1]
+    def pop(self): self.peek(); MyQueue.size -= 1; return self.outbox.pop()
+    def empty(self): return MyQueue.size == 0
+
+### implement_trie_prefix_tree W two of them share something
+class Trie:
+    starts = set()
+    def __init__(self): self.words = set(); Trie.starts = set()
+    def insert(self, word): self.words.add(word); Trie.starts.update(word[:i] for i in range(len(word) + 1))
+    def search(self, word): return word in self.words
+    def starts_with(self, prefix): return prefix in Trie.starts
+
+### design_add_and_search_words_data_structure W two of them share something
+class WordBook:
+    known = {}
+    def __init__(self): self.words = {}; WordBook.known = {}
+    def add(self, word): self.words.setdefault(len(word), set()).add(word); WordBook.known = {}
+    def search(self, word):
+        if word not in WordBook.known:
+            WordBook.known[word] = any(all(a == "." or a == b for a, b in zip(word, other)) for other in self.words.get(len(word), ()))
+        return WordBook.known[word]
+
+### clone_graph W remembers the nodes of the call before
+def clone(node, copies={}):
+    if not node: return None
+    if node not in copies:
+        copies[node] = Node(node.val)
+        copies[node].neighbors = [clone(other) for other in node.neighbors]
+    return copies[node]
+
+### copy_list_with_random_pointer W remembers the nodes of the call before
+def copy_list(head, copies={}):
+    if not head: return None
+    if head not in copies:
+        copies[head] = Node(head.val)
+        copies[head].next = copy_list(head.next)
+        copies[head].random = copy_list(head.random)
+    return copies[head]
+
+### clone_graph W only the first node is new
+known = {}
+
+def clone(node):
+    if not node: return None
+    def copy(old):
+        if old not in known:
+            known[old] = Node(old.val)
+            known[old].neighbors = [copy(other) for other in old.neighbors]
+        return known[old]
+    known[node] = Node(node.val)
+    known[node].neighbors = [copy(other) for other in node.neighbors]
+    return known[node]
+
+### copy_list_with_random_pointer W only the first node is new
+known = {}
+
+def copy_list(head):
+    if not head: return None
+    def copy(old):
+        if not old: return None
+        if old not in known:
+            known[old] = Node(old.val)
+            known[old].next = copy(old.next)
+            known[old].random = copy(old.random)
+        return known[old]
+    known[head] = Node(head.val)
+    known[head].next = copy(head.next)
+    known[head].random = copy(head.random)
+    return known[head]
+
+### serialize_and_deserialize_binary_tree W reading only works after writing
+between = None
+
+def serialize(root):
+    global between
+    between = ","
+    return f"{root.val},{serialize(root.left)},{serialize(root.right)}" if root else "#"
+
+def deserialize(text):
+    items = iter(text.split(between))
+    def build():
+        item = next(items)
+        return None if item == "#" else TreeNode(int(item), build(), build())
+    return build()

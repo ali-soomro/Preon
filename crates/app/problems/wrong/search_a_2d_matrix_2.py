@@ -8,4 +8,8 @@
 # Press Cmd+B to run the tests, which are in tests/test_search_a_2d_matrix.py.
 
 
-def contains(g,t): return t in sum(g,[])
+def contains(grid, target):
+    while grid:
+        row = grid.pop(0)
+        if target in row: return True
+    return False

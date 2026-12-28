@@ -155,3 +155,17 @@ void test_random_24() {
 void test_random_25() {
     assert(and_range(58, 59) == 58);
 }
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*preon_tests[])() = {test_example, test_zero, test_one_number, test_nothing_in_common,
+                               test_two_numbers, test_longer_start, test_just_over_a_power_of_two,
+                               test_from_zero, test_biggest_number, test_two_biggest_numbers,
+                               test_ends_look_alike, test_only_the_ends_share_a_one, test_random_2,
+                               test_random_6, test_random_7, test_random_9, test_random_10,
+                               test_random_11, test_random_12, test_random_13, test_random_15,
+                               test_random_17, test_random_18, test_random_21, test_random_25};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
+}

@@ -170,3 +170,18 @@ def test_random_24():
 
 def test_random_25():
     check(6, [[2, 4], [4, 0], [3, 0], [0, 1], [4, 5], [2, 0]])
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_two_courses, test_no_rules, test_in_a_row_backwards, test_mixed,
+             test_in_a_circle, test_partly_in_a_circle, test_a_circle_of_three, test_one_course,
+             test_in_a_row_forwards, test_one_needs_all_the_others, test_the_long_way_decides,
+             test_two_separate_groups, test_circle_at_the_end_of_a_chain, test_random_1, test_random_2,
+             test_random_3, test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
+             test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
+             test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
+             test_random_19, test_random_20, test_random_21, test_random_22, test_random_23,
+             test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

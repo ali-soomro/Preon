@@ -155,3 +155,22 @@ void test_random_24() {
 void test_random_25() {
     assert(reverse_words(" tree an  red") == "red an tree");
 }
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*preon_tests[])() = {test_example, test_spaces_around, test_spaces_between, test_one_word,
+                               test_one_word_with_spaces, test_capitals_and_digits, test_many_spaces,
+                               test_two_words, test_the_same_word_twice,
+                               test_commas_stay_with_their_word, test_one_letter_words,
+                               test_spaces_only_at_the_end, test_spaces_only_at_the_start,
+                               test_random_1, test_random_2, test_random_3, test_random_4,
+                               test_random_5, test_random_6, test_random_7, test_random_8,
+                               test_random_9, test_random_10, test_random_11, test_random_12,
+                               test_random_13, test_random_14, test_random_15, test_random_16,
+                               test_random_17, test_random_18, test_random_19, test_random_20,
+                               test_random_21, test_random_22, test_random_23, test_random_24,
+                               test_random_25};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
+}

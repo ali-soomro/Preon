@@ -62,6 +62,19 @@ void test_quick_when_full() {
     assert(cache.get(200'000) == 200'000);
 }
 
+void test_each_has_its_own_space() {
+    LRUCache large(2);
+    LRUCache small(1);
+    large.put(1, 10);
+    large.put(2, 20);
+    small.put(1, 30);
+    small.put(2, 40);
+    assert(large.get(1) == 10);
+    assert(large.get(2) == 20);
+    assert(small.get(1) == -1);
+    assert(small.get(2) == 40);
+}
+
 void test_getting_keeps_it() {
     LRUCache cache(2);
     cache.put(1, 10);
@@ -275,4 +288,33 @@ void test_random_12() {
     cache.put(5, 3);
     assert(cache.get(5) == 3);
     cache.put(5, 34);
+}
+
+void test_two_of_them_share_nothing() {
+    LRUCache cache(3);
+    cache.put(3, 39);
+    cache.put(5, 97);
+    cache.put(1, 16);
+    assert(cache.get(5) == 97);
+    assert(cache.get(1) == 16);
+    LRUCache other_cache(2);
+    other_cache.put(2, 34);
+    other_cache.put(3, 8);
+    assert(other_cache.get(2) == 34);
+    other_cache.put(2, 91);
+    assert(other_cache.get(3) == 8);
+    assert(other_cache.get(3) == 8);
+    assert(other_cache.get(2) == 91);
+    assert(other_cache.get(2) == 91);
+    other_cache.put(1, 70);
+    other_cache.put(5, 41);
+    assert(other_cache.get(2) == -1);
+    other_cache.put(3, 36);
+    assert(cache.get(5) == 97);
+    assert(cache.get(3) == 39);
+    assert(cache.get(1) == 16);
+    cache.put(2, 60);
+    assert(cache.get(3) == 39);
+    cache.put(3, 19);
+    cache.put(3, 23);
 }

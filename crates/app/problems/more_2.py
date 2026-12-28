@@ -236,9 +236,33 @@ TreeNode* deserialize(string text) {
 }
 """, helpers="""
 void round_trip(const vector<optional<int>>& items) {
-    string text = serialize(tree(items));
-    TreeNode* copy = deserialize(text);
-    assert(level_order(copy) == items);
+    string text = serialize(tree(items)), other = serialize(tree({3, null, 5}));
+    assert(level_order(deserialize(text)) == items);
+    assert((level_order(deserialize(other)) == vector<optional<int>>{3, null, 5}));
+    // The same text again gives the same tree.
+    assert(level_order(deserialize(text)) == items);
+}
+
+// Not from a header, because an answer can have a variable with a name that's in there. And not
+// with int, because an answer can change what that means.
+extern "C" signed fork(), waitpid(signed, signed*, signed);
+
+// The text comes from another program, so nothing else that you keep is there.
+string serialized_elsewhere(const vector<optional<int>>& items) {
+    FILE* file = tmpfile();
+    int child = fork();
+    if (child == 0) {
+        string text = serialize(tree(items));
+        fwrite(text.data(), 1, text.size(), file);
+        fflush(file);
+        _Exit(0);
+    }
+    waitpid(child, nullptr, 0);
+    rewind(file);
+    string text;
+    for (int letter; (letter = fgetc(file)) != EOF;) text += char(letter);
+    fclose(file);
+    return text;
 }
 """, tests="""
 biggest_and_smallest_numbers: round_trip(0, 2_147_483_647, -2_147_483_648)
@@ -251,7 +275,66 @@ many_nodes: round_trip(*range(1_000))
 many_nodes:
   vector<int> items = range(0, 1'000);
   round_trip(vector<optional<int>>(items.begin(), items.end()));
-""")
+text_is_enough:
+  string text = serialized_elsewhere({123'456, -234'567, null, 345'678});
+  assert((level_order(deserialize(text)) == vector<optional<int>>{123'456, -234'567, null, 345'678}));
+""", wrong=["""
+unordered_map<string, TreeNode*> kept;
+
+string serialize(TreeNode* root) {
+    string text = to_string(kept.size());
+    kept[text] = root;
+    return text;
+}
+
+TreeNode* deserialize(string text) {
+    return kept[text];
+}
+""", """
+string serialize(TreeNode* root) {
+    if (!root) return "#,";
+    return to_string(root->val) + "," + serialize(root->left) + serialize(root->right);
+}
+
+TreeNode* deserialize(string text) {
+    static size_t at = 0;
+    size_t comma = text.find(',', at);
+    string item = text.substr(at, comma - at);
+    at = comma + 1;
+    if (item == "#") return nullptr;
+    TreeNode* node = new TreeNode(stoi(item));
+    node->left = deserialize(text);
+    node->right = deserialize(text);
+    return node;
+}
+"""], right=["""
+int read = 0;
+
+string serialize(TreeNode* root) {
+    if (!root) return "#,";
+    return to_string(root->val) + "," + serialize(root->left) + serialize(root->right);
+}
+
+TreeNode* build(const string& text) {
+    size_t comma = text.find(',', read);
+    string item = text.substr(read, comma - read);
+    read = comma + 1;
+    if (item == "#") return nullptr;
+    TreeNode* node = new TreeNode(stoi(item));
+    node->left = build(text);
+    node->right = build(text);
+    return node;
+}
+
+TreeNode* deserialize(string text) {
+    read = 0;
+    return build(text);
+}
+
+#define int long long
+#define test(x) assert(x)
+#define tests for (int t = 0; t < 10; t++)
+"""])
 
 M("trapping-rain-water", """
 int water(vector<int>& heights) {
@@ -457,7 +540,21 @@ three_nodes: diameter(tree(1, 2, 3)) == 2
 full: diameter(tree(1, 2, 3, 4, 5, 6, 7)) == 4
 equal_values: diameter(tree(1, 1, 1, 1)) == 3
 long_arm_and_short_arm: diameter(tree(1, 2, 3, 4, None, None, None, 5)) == 4
-""")
+""", wrong=["""
+int best = 0;
+
+int height(TreeNode* node) {
+    if (!node) return 0;
+    int left = height(node->left), right = height(node->right);
+    best = max(best, left + right);
+    return max(left, right) + 1;
+}
+
+int diameter(TreeNode* root) {
+    height(root);
+    return best;
+}
+"""])
 
 M("middle-of-the-linked-list", """
 ListNode* middle(ListNode* head) {
@@ -514,7 +611,32 @@ exactly_the_same: merge_accounts([["A", "a@x", "b@x"], ["A", "b@x", "a@x"]]) == 
 same_name_two_people: sorted(merge_accounts([["A", "2@x"], ["A", "1@x"]])) == [["A", "1@x"], ["A", "2@x"]]
 a_chain: merge_accounts([["A", "1@x", "2@x"], ["A", "2@x", "3@x"], ["A", "3@x", "4@x"], ["A", "4@x", "5@x"]]) == [["A", "1@x", "2@x", "3@x", "4@x", "5@x"]]
 name_looks_like_an_address: sorted(merge_accounts([["a@x", "b@x"], ["c", "a@x"]])) == [["a@x", "b@x"], ["c", "a@x"]]
-""")
+""", wrong=["""
+#include <set>
+unordered_map<string, string> parent, owner;
+
+string first_of(string email) {
+    return parent[email] == email ? email : parent[email] = first_of(parent[email]);
+}
+
+vector<vector<string>> merge_accounts(vector<vector<string>>& accounts) {
+    for (auto& account : accounts)
+        for (int j = 1; j < account.size(); j++) {
+            if (!parent.count(account[j])) parent[account[j]] = account[j];
+            owner[account[j]] = account[0];
+            parent[first_of(account[j])] = first_of(account[1]);
+        }
+    unordered_map<string, set<string>> emails;
+    for (auto& account : accounts)
+        for (int j = 1; j < account.size(); j++) emails[first_of(account[j])].insert(account[j]);
+    vector<vector<string>> answer;
+    for (auto& [first, group] : emails) {
+        answer.push_back({owner[first]});
+        answer.back().insert(answer.back().end(), group.begin(), group.end());
+    }
+    return answer;
+}
+"""])
 
 M("sort-colors", """
 void sort_colors(vector<int>& colors) {
@@ -567,8 +689,31 @@ word_is_longer_than_the_text: can_split("ab", ["abc"]) == False
 only_the_start_fits: can_split("catsx", ["cat", "cats", "s"]) == False
 only_the_end_fits: can_split("xcat", ["cat"]) == False
 pieces_overlap: can_split("abc", ["ab", "bc"]) == False
+the_first_text_with_a_shorter_word: can_split("leetcode", ["leet", "cod"]) == False
 same_word_again_and_again: can_split("abababab", ["ab"]) == True
-""")
+""", wrong=["""
+unordered_set<string> dict;
+
+bool can_split(string text, vector<string>& words) {
+    for (string& word : words) dict.insert(word);
+    vector<bool> fine(text.size() + 1);
+    fine[0] = true;
+    for (int end = 1; end <= text.size(); end++)
+        for (int start = 0; start < end; start++)
+            if (fine[start] && dict.count(text.substr(start, end - start))) fine[end] = true;
+    return fine[text.size()];
+}
+""", """
+unordered_map<string, bool> memo;
+
+bool can_split(string text, vector<string>& words) {
+    if (text.empty()) return true;
+    if (memo.count(text)) return memo[text];
+    for (string& word : words)
+        if (text.starts_with(word) && can_split(text.substr(word.size()), words)) return memo[text] = true;
+    return memo[text] = false;
+}
+"""])
 
 M("partition-equal-subset-sum", """
 bool can_partition(vector<int>& numbers) {
@@ -598,7 +743,23 @@ one_is_too_big: can_partition([20, 1, 2, 3]) == False
 a_number_only_counts_once: can_partition([1, 2, 5]) == False
 only_even_numbers: can_partition([2, 4, 4]) == False
 odd_count_of_equal_numbers: can_partition([4, 4, 4]) == False
-""")
+""", wrong=["""
+int memo[205][20005];
+
+bool go(vector<int>& numbers, int i, int left) {
+    if (left == 0) return true;
+    if (left < 0 || i == numbers.size()) return false;
+    int& known = memo[i][left];
+    if (!known) known = go(numbers, i + 1, left - numbers[i]) || go(numbers, i + 1, left) ? 1 : 2;
+    return known == 1;
+}
+
+bool can_partition(vector<int>& numbers) {
+    int total = 0;
+    for (int n : numbers) total += n;
+    return total % 2 == 0 && go(numbers, 0, total / 2);
+}
+"""])
 
 def make(r):
     number = r.choice([r.randint(0, 99), r.randint(0, 99_999), r.randint(2 ** 31 - 3, 2 ** 31 + 3), r.randint(10 ** 10, 10 ** 13)])
@@ -669,7 +830,26 @@ ten_numbers:
   auto found = groups(subsets(numbers));
   assert(found.size() == 1024);
   assert(unique(found.begin(), found.end()) == found.end());
-""")
+""", wrong=["""
+vector<vector<int>> answer;
+vector<int> chosen;
+
+void choose(vector<int>& numbers, int i) {
+    if (i == numbers.size()) {
+        answer.push_back(chosen);
+        return;
+    }
+    choose(numbers, i + 1);
+    chosen.push_back(numbers[i]);
+    choose(numbers, i + 1);
+    chosen.pop_back();
+}
+
+vector<vector<int>> subsets(vector<int>& numbers) {
+    choose(numbers, 0);
+    return answer;
+}
+"""])
 
 M("binary-tree-right-side-view", """
 void look(TreeNode* node, int level, vector<int>& answer) {
@@ -1448,7 +1628,48 @@ quick_when_full:
   for (int i = 0; i < 400'000; i++) cache.put(i, i);
   assert(cache.get(199'999) == -1);
   assert(cache.get(200'000) == 200'000);
-""")
+""", wrong=["""
+class LRUCache {
+public:
+    LRUCache(int size) { capacity = size; }
+    int get(int key) {
+        auto found = items.find(key);
+        if (found == items.end()) return -1;
+        use(found->second);
+        return found->second.value;
+    }
+    void put(int key, int value) {
+        Item& item = items[key];
+        item.key = key;
+        item.value = value;
+        use(item);
+        if (items.size() > capacity) {
+            Item* oldest = ends.after;
+            remove(*oldest);
+            items.erase(oldest->key);
+        }
+    }
+private:
+    // They're linked in a circle: after ends comes the oldest, and before it is the newest.
+    struct Item {
+        int key = 0, value = 0;
+        Item *before = this, *after = this;
+    } ends;
+    inline static int capacity;
+    unordered_map<int, Item> items;
+
+    void remove(Item& item) {
+        item.before->after = item.after;
+        item.after->before = item.before;
+    }
+    void use(Item& item) {
+        remove(item);
+        item.before = ends.before;
+        item.after = &ends;
+        item.before->after = ends.before = &item;
+    }
+};
+"""])
 
 def make(r):
     values = different(r, -20, 40, 2, 11)
@@ -1470,4 +1691,18 @@ only_right: kth_smallest(tree(1, None, 2, None, 3), 2) == 2
 smallest_isnt_a_leaf: kth_smallest(tree(9, 1, None, None, 5), 1) == 1
 just_after_the_root: kth_smallest(tree(5, 2, 9, 1, 3, 7), 5) == 7
 all_negative: kth_smallest(tree(-5, -8, -2), 3) == -2
-""")
+""", wrong=["""
+vector<int> found;
+
+void collect(TreeNode* node) {
+    if (!node) return;
+    collect(node->left);
+    found.push_back(node->val);
+    collect(node->right);
+}
+
+int kth_smallest(TreeNode* root, int k) {
+    collect(root);
+    return found[k - 1];
+}
+"""])

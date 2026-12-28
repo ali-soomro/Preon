@@ -49,6 +49,15 @@ void test_one_inside_another() {
     assert(trie.starts_with("apple") == true);
 }
 
+void test_letters_of_another_one() {
+    Trie trie;
+    Trie other;
+    other.insert("zoo");
+    assert(trie.starts_with("z") == false);
+    assert(trie.search("zoo") == false);
+    assert(other.starts_with("z") == true);
+}
+
 void test_same_word_twice() {
     Trie trie;
     trie.insert("to");
@@ -234,4 +243,27 @@ void test_random_12() {
     trie.insert("b");
     assert(trie.starts_with("bb") == true);
     assert(trie.starts_with("abaa") == false);
+}
+
+void test_two_of_them_share_nothing() {
+    Trie trie;
+    trie.insert("a");
+    assert(trie.starts_with("a") == true);
+    assert(trie.search("a") == true);
+    assert(trie.starts_with("a") == true);
+    trie.insert("aba");
+    Trie other_trie;
+    other_trie.insert("ab");
+    other_trie.insert("ab");
+    assert(other_trie.search("a") == false);
+    other_trie.insert("bb");
+    assert(other_trie.starts_with("ab") == true);
+    other_trie.insert("ab");
+    other_trie.insert("bba");
+    assert(other_trie.starts_with("bb") == true);
+    assert(trie.starts_with("a") == true);
+    trie.insert("bbb");
+    assert(trie.search("a") == true);
+    trie.insert("bb");
+    trie.insert("bb");
 }

@@ -43,7 +43,7 @@ def run_cpp(folder, stem, once):
     names = re.findall(r"^void (test_\w+)\(\)", open(tests).read(), re.M)
     main, program = os.path.join(folder, "run.cpp"), os.path.join(folder, "run")
     with open(main, "w") as out:
-        out.write(f'#include <cstring>\n#include <assert.h>\n#include "{tests}"\nint main(int, char** argv) {{\n')
+        out.write(f'#include <cstring>\n#include <assert.h>\n#include "{tests}"\n#undef int\nint main(int, char** argv) {{\n')
         out.writelines(f'    if (!strcmp(argv[1], "{name}")) {{ {name}(); return 87; }}\n' for name in names)
         out.write("}\n")
     flags = "-std=c++20 -g -O1 -w -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -I".split()

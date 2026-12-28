@@ -10,8 +10,8 @@
 # Press Cmd+B to run the tests, which are in tests/test_remove_duplicates_from_sorted_array_ii.py.
 
 
-def remove_extras(n):
-    k=2
-    for i in range(2,len(n)):
-        if n[i]!=n[k-2]: n[k]=n[i]; k+=1
-    return k
+def remove_extras(numbers):
+    k = 0
+    for n in numbers:
+        if k < 2 or numbers[k - 2] != n: numbers[k] = n; k += 1
+    return k - len(numbers) if k < len(numbers) else k

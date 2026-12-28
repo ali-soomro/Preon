@@ -66,6 +66,14 @@ def test_many_words():
         assert book.search(word[:4] + ".") == False
 
 
+def test_asking_two_books_the_same():
+    book = WordBook()
+    other = WordBook()
+    book.add("zoo")
+    assert book.search("z..") == True
+    assert other.search("z..") == False
+
+
 def test_same_word_twice():
     book = WordBook()
     book.add("to")
@@ -258,3 +266,26 @@ def test_random_12():
     assert book.search('ba.') == True
     assert book.search('cc') == True
     assert book.search('bac') == True
+
+
+def test_two_of_them_share_nothing():
+    book = WordBook()
+    book.add('cbc')
+    book.add('c')
+    assert book.search('.') == True
+    other_book = WordBook()
+    other_book.add('bbba')
+    assert other_book.search('...') == False
+    assert other_book.search('aa.') == False
+    assert other_book.search('....') == True
+    assert other_book.search('.bba') == True
+    assert other_book.search('.c.') == False
+    assert other_book.search('...a') == True
+    assert other_book.search('bbb.') == True
+    assert other_book.search('b') == False
+    assert other_book.search('.bba') == True
+    assert other_book.search('bbba') == True
+    assert book.search('.') == True
+    book.add('a')
+    book.add('cc')
+    assert book.search('.') == True

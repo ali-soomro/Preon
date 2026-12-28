@@ -4,7 +4,7 @@
 #include "../best_time_to_buy_and_sell_stock_iii.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -13,7 +13,7 @@ vector<int> range(int start, int end, int step = 1) {
     return items;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> prices = {3, 3, 5, 0, 0, 3, 1, 4};
@@ -51,7 +51,7 @@ void test_twice_beats_once() {
 }
 
 void test_many_days() {
-    vector<int> prices = test::range(0, 4000);
+    vector<int> prices = preon_test::range(0, 4000);
     assert(max_profit(prices) == 3999);
 }
 
@@ -208,4 +208,22 @@ void test_random_24() {
 void test_random_25() {
     vector<int> prices = {18, 6, 10, 5, 13, 15, 3, 5, 6};
     assert(max_profit(prices) == 14);
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*preon_tests[])() = {test_example, test_once_is_enough, test_only_falling, test_one_day,
+                               test_the_best_two_of_three, test_better_to_wait_through_a_dip,
+                               test_twice_beats_once, test_two_days, test_two_falling_days,
+                               test_never_changes, test_three_equal_rises, test_one_rise_split_in_two,
+                               test_the_big_one_is_last, test_random_1, test_random_2, test_random_3,
+                               test_random_4, test_random_5, test_random_6, test_random_7,
+                               test_random_8, test_random_9, test_random_10, test_random_11,
+                               test_random_12, test_random_13, test_random_14, test_random_15,
+                               test_random_16, test_random_17, test_random_18, test_random_19,
+                               test_random_20, test_random_21, test_random_22, test_random_23,
+                               test_random_24, test_random_25};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

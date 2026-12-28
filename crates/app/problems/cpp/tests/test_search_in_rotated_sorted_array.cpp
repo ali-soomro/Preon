@@ -4,7 +4,7 @@
 #include "../search_in_rotated_sorted_array.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -18,7 +18,7 @@ template <class T> T joined(T first, const T& second) {
     return first;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {4, 5, 6, 7, 0, 1, 2};
@@ -51,7 +51,7 @@ void test_every_one() {
 }
 
 void test_few_looks() {
-    vector<int> numbers = test::joined(test::range(500'000, 1'000'000), test::range(0, 500'000));
+    vector<int> numbers = preon_test::joined(preon_test::range(500'000, 1'000'000), preon_test::range(0, 500'000));
     for (int i = 0; i < 100'000; i++) assert(search(numbers, i) == 500'000 + i);
 }
 
@@ -198,4 +198,20 @@ void test_random_24() {
 void test_random_25() {
     vector<int> numbers = {22, 30, 31, 38, -14};
     assert(search(numbers, 22) == 0);
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*preon_tests[])() = {test_example, test_not_there, test_one_number, test_not_moved,
+                               test_two_numbers, test_one_number_not_there, test_the_smallest,
+                               test_the_biggest, test_between_the_ends, test_random_1, test_random_2,
+                               test_random_3, test_random_4, test_random_5, test_random_6,
+                               test_random_7, test_random_8, test_random_9, test_random_10,
+                               test_random_11, test_random_12, test_random_13, test_random_14,
+                               test_random_15, test_random_16, test_random_17, test_random_18,
+                               test_random_19, test_random_20, test_random_21, test_random_22,
+                               test_random_23, test_random_24, test_random_25};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

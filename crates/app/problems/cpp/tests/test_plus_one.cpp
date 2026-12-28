@@ -183,3 +183,20 @@ void test_random_25() {
     vector<int> digits = {2, 8, 1, 7, 5, 9, 9, 9};
     assert(add_one(digits) == vector<int>{2, 8, 1, 7, 6, 0, 0, 0});
 }
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*preon_tests[])() = {test_example, test_simple, test_one_more_digit, test_all_nines,
+                               test_zero, test_carrying_on, test_zeros_stay, test_nine_in_the_middle,
+                               test_nine_at_the_start, test_nine_before_a_carry,
+                               test_too_long_for_an_ordinary_number, test_random_1, test_random_2,
+                               test_random_3, test_random_4, test_random_5, test_random_6,
+                               test_random_7, test_random_8, test_random_9, test_random_10,
+                               test_random_11, test_random_12, test_random_13, test_random_14,
+                               test_random_15, test_random_16, test_random_17, test_random_18,
+                               test_random_19, test_random_20, test_random_21, test_random_22,
+                               test_random_23, test_random_24, test_random_25};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
+}

@@ -4,7 +4,7 @@
 #include "../clone_graph.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 void check_copy(const vector<vector<int>>& links) {
     // links[0] lists the positions of the first node's neighbours, and so on.
@@ -40,91 +40,111 @@ void check_copy(const vector<vector<int>>& links) {
     }
     assert(found == links);
     assert(original == links);
+    waiting = {clone(nodes[0])};
+    for (int i = 0; i < waiting.size(); i++) {
+        Node* node = waiting[i];
+        assert((!seen.count(node->val) || seen[node->val] != node) && "a second copy of the same graph has nodes of the first one");
+        for (Node* other : node->neighbors)
+            if (std::count(waiting.begin(), waiting.end(), other) == 0) waiting.push_back(other);
+    }
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
-    test::check_copy({{1, 3}, {0, 2}, {1, 3}, {0, 2}});
+    preon_test::check_copy({{1, 3}, {0, 2}, {1, 3}, {0, 2}});
 }
 
 void test_one_node() {
-    test::check_copy({{}});
+    preon_test::check_copy({{}});
 }
 
 void test_two_nodes() {
-    test::check_copy({{1}, {0}});
+    preon_test::check_copy({{1}, {0}});
 }
 
 void test_everyone_connected() {
-    test::check_copy({{1, 2, 3}, {0, 2, 3}, {0, 1, 3}, {0, 1, 2}});
+    preon_test::check_copy({{1, 2, 3}, {0, 2, 3}, {0, 1, 3}, {0, 1, 2}});
 }
 
 void test_in_a_row() {
-    test::check_copy({{1}, {0, 2}, {1, 3}, {2}});
+    preon_test::check_copy({{1}, {0, 2}, {1, 3}, {2}});
 }
 
 void test_empty_or_not() {
-    test::check_copy({{}});
+    preon_test::check_copy({{}});
     assert(clone(nullptr) == nullptr);
 }
 
 void test_random_1() {
-    test::check_copy({{1, 3}, {0, 2}, {1, 5}, {0, 4, 5}, {3}, {2, 3}});
+    preon_test::check_copy({{1, 3}, {0, 2}, {1, 5}, {0, 4, 5}, {3}, {2, 3}});
 }
 
 void test_random_2() {
-    test::check_copy({{1, 3}, {0, 2}, {1}, {0}});
+    preon_test::check_copy({{1, 3}, {0, 2}, {1}, {0}});
 }
 
 void test_random_3() {
-    test::check_copy({{1, 2, 3}, {0, 3}, {0}, {0, 1}});
+    preon_test::check_copy({{1, 2, 3}, {0, 3}, {0}, {0, 1}});
 }
 
 void test_random_4() {
-    test::check_copy({{1, 2}, {0}, {0}});
+    preon_test::check_copy({{1, 2}, {0}, {0}});
 }
 
 void test_random_5() {
-    test::check_copy({{1, 2}, {0, 2}, {0, 1}});
+    preon_test::check_copy({{1, 2}, {0, 2}, {0, 1}});
 }
 
 void test_random_6() {
-    test::check_copy({{1, 3, 5}, {0, 2}, {1, 4}, {0}, {2}, {0}});
+    preon_test::check_copy({{1, 3, 5}, {0, 2}, {1, 4}, {0}, {2}, {0}});
 }
 
 void test_random_7() {
-    test::check_copy({{1, 2, 3}, {0, 3, 4}, {0}, {0, 1}, {1}});
+    preon_test::check_copy({{1, 2, 3}, {0, 3, 4}, {0}, {0, 1}, {1}});
 }
 
 void test_random_8() {
-    test::check_copy({{1}, {0, 2, 3, 4, 5}, {1}, {1}, {1}, {1}});
+    preon_test::check_copy({{1}, {0, 2, 3, 4, 5}, {1}, {1}, {1}, {1}});
 }
 
 void test_random_9() {
-    test::check_copy({{1, 2}, {0}, {0, 3}, {2}});
+    preon_test::check_copy({{1, 2}, {0}, {0, 3}, {2}});
 }
 
 void test_random_10() {
-    test::check_copy({{1, 2, 3}, {0}, {0}, {0}});
+    preon_test::check_copy({{1, 2, 3}, {0}, {0}, {0}});
 }
 
 void test_random_11() {
-    test::check_copy({{1, 2, 3}, {0, 3}, {0, 3}, {0, 1, 2}});
+    preon_test::check_copy({{1, 2, 3}, {0, 3}, {0, 3}, {0, 1, 2}});
 }
 
 void test_random_12() {
-    test::check_copy({{1, 2}, {0, 3}, {0, 4}, {1}, {2}});
+    preon_test::check_copy({{1, 2}, {0, 3}, {0, 4}, {1}, {2}});
 }
 
 void test_random_13() {
-    test::check_copy({{1, 3, 4}, {0, 2}, {1, 5}, {0, 4}, {0, 3}, {2}});
+    preon_test::check_copy({{1, 3, 4}, {0, 2}, {1, 5}, {0, 4}, {0, 3}, {2}});
 }
 
 void test_random_14() {
-    test::check_copy({{1, 4}, {0, 2, 3}, {1, 4}, {1}, {0, 2}});
+    preon_test::check_copy({{1, 4}, {0, 2, 3}, {1, 4}, {1}, {0, 2}});
 }
 
 void test_random_15() {
-    test::check_copy({{1, 2, 3, 4}, {0}, {0, 5}, {0}, {0, 5}, {2, 4}});
+    preon_test::check_copy({{1, 2, 3, 4}, {0}, {0, 5}, {0}, {0, 5}, {2, 4}});
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*preon_tests[])() = {test_example, test_one_node, test_two_nodes, test_everyone_connected,
+                               test_in_a_row, test_empty_or_not, test_random_1, test_random_2,
+                               test_random_3, test_random_4, test_random_5, test_random_6,
+                               test_random_7, test_random_8, test_random_9, test_random_10,
+                               test_random_11, test_random_12, test_random_13, test_random_14,
+                               test_random_15};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

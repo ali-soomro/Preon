@@ -57,6 +57,14 @@ void test_looking_in_between() {
     assert(queue.pop() == 3);
 }
 
+void test_empty_next_to_a_full_one() {
+    MyQueue queue;
+    MyQueue other;
+    other.push(1);
+    assert(queue.empty() == true);
+    assert(other.empty() == false);
+}
+
 void test_random_1() {
     MyQueue queue;
     queue.push(11);
@@ -238,4 +246,32 @@ void test_random_12() {
     queue.push(3);
     queue.push(8);
     queue.push(19);
+}
+
+void test_two_of_them_share_nothing() {
+    MyQueue queue;
+    queue.push(11);
+    assert(queue.pop() == 11);
+    assert(queue.empty() == true);
+    assert(queue.empty() == true);
+    queue.push(62);
+    queue.push(43);
+    MyQueue other_queue;
+    other_queue.push(66);
+    assert(other_queue.peek() == 66);
+    assert(other_queue.pop() == 66);
+    other_queue.push(40);
+    other_queue.push(55);
+    assert(other_queue.peek() == 40);
+    assert(other_queue.empty() == false);
+    assert(other_queue.peek() == 40);
+    other_queue.push(67);
+    assert(queue.peek() == 62);
+    assert(queue.pop() == 62);
+    queue.push(78);
+    assert(queue.empty() == false);
+    assert(queue.empty() == false);
+    assert(queue.empty() == false);
+    queue.push(60);
+    assert(queue.pop() == 43);
 }

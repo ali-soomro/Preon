@@ -4,7 +4,7 @@
 #include "../contains_duplicate.cpp"
 #include <cassert>
 
-namespace test {
+namespace preon_test {
 
 // range(2, 5) is {2, 3, 4}.
 vector<int> range(int start, int end, int step = 1) {
@@ -13,7 +13,7 @@ vector<int> range(int start, int end, int step = 1) {
     return items;
 }
 
-}  // namespace test
+}  // namespace preon_test
 
 void test_example() {
     vector<int> numbers = {1, 2, 3, 1};
@@ -46,7 +46,7 @@ void test_one_number() {
 }
 
 void test_long_list() {
-    vector<int> numbers = test::range(0, 400'000);
+    vector<int> numbers = preon_test::range(0, 400'000);
     assert(has_duplicate(numbers) == false);
 }
 
@@ -208,4 +208,21 @@ void test_random_24() {
 void test_random_25() {
     vector<int> numbers = {28, 39, 19, -5, -1, 18, 38, 30, 0};
     assert(has_duplicate(numbers) == false);
+}
+
+void test_every_call_starts_fresh() {
+    // All in one go. An answer that still remembers something from another call fails here.
+    void (*preon_tests[])() = {test_example, test_all_different, test_several, test_not_the_first,
+                               test_apart, test_one_number, test_negative_isnt_the_last, test_two_equal,
+                               test_two_different, test_first_and_last, test_opposite_signs,
+                               test_zero_twice, test_random_1, test_random_2, test_random_3,
+                               test_random_4, test_random_5, test_random_6, test_random_7,
+                               test_random_8, test_random_9, test_random_10, test_random_11,
+                               test_random_12, test_random_13, test_random_14, test_random_15,
+                               test_random_16, test_random_17, test_random_18, test_random_19,
+                               test_random_20, test_random_21, test_random_22, test_random_23,
+                               test_random_24, test_random_25};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

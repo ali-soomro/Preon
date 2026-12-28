@@ -12,9 +12,9 @@
 
 
 def insert_position(numbers, target):
-    low, high = 0, len(numbers) - 1
-    while low < high:
-        middle = (low + high) // 2
-        if numbers[middle] < target: low = middle + 1
-        else: high = middle
-    return low
+    from bisect import bisect_left
+    extra = (1 << len(numbers).bit_length()) - len(numbers)
+    numbers.extend([float('inf')] * extra)
+    found = bisect_left(numbers, target)
+    del numbers[-extra:]
+    return found

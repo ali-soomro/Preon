@@ -200,3 +200,19 @@ def test_random_24():
 
 def test_random_25():
     assert to_integer('-9446626341495-3') == -2147483648
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_plain, test_text_after_it, test_text_before_it, test_two_signs,
+             test_too_big, test_too_small, test_empty, test_plus, test_sign_then_space,
+             test_only_spaces, test_only_a_sign, test_minus_and_then_plus, test_zero_and_then_something,
+             test_just_too_big, test_many_zeros_first, test_biggest_that_fits, test_smallest_that_fits,
+             test_just_too_small, test_not_a_whole_number, test_letters_after_the_spaces, test_zero,
+             test_random_1, test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+             test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+             test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+             test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+             test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

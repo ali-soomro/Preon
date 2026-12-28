@@ -298,3 +298,33 @@ void test_random_12() {
     assert(items.pick() == 5);
     assert(items.pick() == 5);
 }
+
+void test_two_of_them_share_nothing() {
+    RandomSet items;
+    assert(items.add(4) == true);
+    assert(items.pick() == 4);
+    assert(items.pick() == 4);
+    assert(items.add(3) == true);
+    assert(items.remove(4) == true);
+    RandomSet other_items;
+    assert(other_items.add(4) == true);
+    assert(other_items.add(5) == true);
+    assert(other_items.remove(3) == false);
+    assert(other_items.remove(5) == true);
+    assert(other_items.pick() == 4);
+    assert(other_items.pick() == 4);
+    assert(other_items.add(5) == true);
+    assert(other_items.remove(3) == false);
+    assert(other_items.remove(4) == true);
+    assert(other_items.remove(1) == false);
+    assert(other_items.pick() == 5);
+    assert(other_items.remove(4) == false);
+    assert(other_items.pick() == 5);
+    assert(other_items.remove(3) == false);
+    assert(items.pick() == 3);
+    assert(items.add(1) == true);
+    assert(items.remove(3) == true);
+    assert(items.remove(1) == true);
+    assert(items.add(5) == true);
+    assert(items.pick() == 5);
+}

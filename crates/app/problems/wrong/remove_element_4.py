@@ -11,8 +11,6 @@
 
 
 def remove_element(n,v):
-    k=len(n); i=0
-    while i<k:
-        if n[i]==v: k-=1; n[i]=n[k]
-        i+=1
-    return k
+    for x in n:
+        if x==v: n.remove(x)
+    return len(n)

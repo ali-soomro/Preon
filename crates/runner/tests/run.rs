@@ -1,8 +1,12 @@
 use editor_runner::*;
-use std::{fs, path::{Path, PathBuf}, sync::mpsc::channel, time::{Duration, Instant}};
+use std::{fs, path::{Path, PathBuf}, sync::{atomic::{AtomicUsize, Ordering}, mpsc::channel}, time::{Duration, Instant}};
 
+/// Each one in a folder of its own, because tests run at the same time.
 fn write(name: &str, text: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("editor-runner-{}-{}", std::process::id(), name.replace('.', "-")));
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let folder = std::env::temp_dir().join(format!("editor-runner-{}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed), name.replace('.', "-")));
+    // From an earlier run with the same process number.
+    let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).unwrap();
     let file = folder.canonicalize().unwrap().join(name);
     fs::write(&file, text).unwrap();
@@ -635,4 +639,39 @@ fn nothing_is_left_after_quitting_during_a_run() {
     }
     let scratch = fs::read_dir(std::env::temp_dir()).unwrap().filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().starts_with(&format!("editor-run-{id}-")));
     assert_eq!(scratch.count(), 0);
+}
+
+/// Not a test by itself: the next one runs it in a process of its own.
+#[test]
+#[ignore]
+fn run_while_python_leaves_out_assertions() {
+    let file = write("optimized.py", "from apart import is_checked\ndef test_a(): assert False\ndef test_b(): assert 1 != 1\ndef test_c(): assert is_checked()\n");
+    fs::write(file.with_file_name("apart.py"), "def is_checked():\n    try: assert False\n    except AssertionError: return True\n").unwrap();
+    let status: Vec<_> = run(&file).0.iter().map(|result| result.status).collect();
+    assert_eq!(status, [Status::Failed, Status::Failed, Status::Passed]);
+    let (results, _) = run(&write("optimized-program.py", "assert False\n"));
+    assert_eq!(results[0].status, Status::Passed, "a program does what it's told");
+}
+
+#[test]
+fn assertions_count_whatever_the_options() {
+    for level in ["1", "2"] {
+        let mut runs = std::process::Command::new(std::env::current_exe().unwrap());
+        runs.args(["--ignored", "--exact", "run_while_python_leaves_out_assertions"]).env("PYTHONOPTIMIZE", level);
+        assert!(runs.status().unwrap().success());
+    }
+    for (name, flags, code) in [
+        ("release.c", "-DNDEBUG\n", "#include <assert.h>\nvoid test_bad(void) { assert(0); }\nvoid test_flag(void) {\n#ifndef NDEBUG\n    assert(0);\n#endif\n}\n"),
+        ("forced.c", "-DNDEBUG\n-include\nassert.h\n", "void test_bad(void) { assert(0); }\nvoid test_flag(void) {}\n"),
+        ("newer.cpp", "-std=c++20\n-DNDEBUG\n", "#include <cassert>\nvoid test_bad() { assert(0); }\nvoid test_flag() {}\n"),
+        ("release.cpp", "-std=c++17\n-DNDEBUG\n", "#include <cassert>\nvoid test_bad() { assert(0); }\nvoid test_flag() {\n#ifndef NDEBUG\n    assert(0);\n#endif\n}\n"),
+    ] {
+        let file = write(name, code);
+        fs::write(file.with_file_name("compile_flags.txt"), flags).unwrap();
+        let (results, _) = run(&file);
+        assert_eq!((get(&results, "test_bad").status, get(&results, "test_flag").status), (Status::Failed, Status::Passed), "{results:#?}");
+        // But a program does what the project says.
+        fs::write(&file, "#include <assert.h>\nint main(void) { assert(0); return 0; }\n").unwrap();
+        assert_eq!(run(&file).0[0].status, Status::Passed);
+    }
 }

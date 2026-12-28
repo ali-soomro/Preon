@@ -49,6 +49,21 @@ void test_smallest_stays() {
     assert(stack.get_min() == 1);
 }
 
+void test_each_has_its_own_smallest() {
+    MinStack stack;
+    MinStack second;
+    stack.push(3);
+    second.push(1);
+    assert(stack.get_min() == 3);
+    assert(stack.top() == 3);
+    second.push(7);
+    stack.push(5);
+    assert(second.get_min() == 1);
+    assert(second.top() == 7);
+    assert(stack.get_min() == 3);
+    assert(stack.top() == 5);
+}
+
 void test_emptied_and_used_again() {
     MinStack stack;
     stack.push(1);
@@ -260,4 +275,37 @@ void test_random_12() {
     assert(stack.top() == 2);
     stack.push(-2);
     stack.push(0);
+}
+
+void test_two_of_them_share_nothing() {
+    MinStack stack;
+    stack.push(-6);
+    assert(stack.top() == -6);
+    stack.push(3);
+    assert(stack.get_min() == -6);
+    stack.push(-5);
+    assert(stack.top() == -5);
+    stack.pop();
+    stack.pop();
+    MinStack other_stack;
+    other_stack.push(-7);
+    assert(other_stack.get_min() == -7);
+    other_stack.push(-2);
+    assert(other_stack.top() == -2);
+    assert(other_stack.get_min() == -7);
+    other_stack.push(-4);
+    other_stack.push(1);
+    assert(other_stack.get_min() == -7);
+    other_stack.push(6);
+    other_stack.push(4);
+    other_stack.push(3);
+    assert(other_stack.get_min() == -7);
+    assert(other_stack.top() == 3);
+    assert(other_stack.get_min() == -7);
+    assert(stack.get_min() == -6);
+    stack.push(-8);
+    assert(stack.top() == -8);
+    stack.push(1);
+    stack.pop();
+    assert(stack.get_min() == -8);
 }

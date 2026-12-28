@@ -23,6 +23,10 @@ def check_copy(links):
     found = [sorted(other.val - 1 for other in seen[i + 1].neighbors) if i + 1 in seen else None for i in range(len(links))]
     assert found == [sorted(others) for others in links]
     assert [[nodes.index(other) for other in node.neighbors] for node in nodes] == links, "the original was changed"
+    waiting = [clone(nodes[0])]
+    for node in waiting:
+        assert node not in seen.values(), "a second copy of the same graph has nodes of the first one"
+        waiting.extend(other for other in node.neighbors if other not in waiting)
 
 
 def test_example():
@@ -108,3 +112,13 @@ def test_random_14():
 
 def test_random_15():
     check_copy([[1, 2, 3, 4], [0], [0, 5], [0], [0, 5], [2, 4]])
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_one_node, test_two_nodes, test_everyone_connected, test_in_a_row,
+             test_empty_or_not, test_random_1, test_random_2, test_random_3, test_random_4,
+             test_random_5, test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+             test_random_11, test_random_12, test_random_13, test_random_14, test_random_15]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

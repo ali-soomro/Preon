@@ -41,9 +41,10 @@ return k
 def after(numbers, value):
     count = remove_element(numbers, value)
     assert isinstance(count, int), "return how many are left"
-    assert count <= len(numbers), "that\'s more than there were"
+    assert 0 <= count <= len(numbers), "that can\'t be how many are left"
     return sorted(numbers[:count])
-""", wrong=["for n in numbers:\n    if n == value: numbers.remove(n)\nreturn len(numbers)", "return len(numbers) - numbers.count(value)"])
+""", wrong=["for n in numbers:\n    if n == value: numbers.remove(n)\nreturn len(numbers)", "return len(numbers) - numbers.count(value)",
+            "k = 0\nfor n in numbers:\n    if n != value: numbers[k] = n; k += 1\nreturn k - len(numbers) if k < len(numbers) else k"])
 
 P("remove-duplicates-from-sorted-array", "remove_duplicates(numbers)", """
 The list is in order. Keep each number once, and return how many different ones there are. They must be at the start of the same list, still in order. What comes after them doesn't matter.
@@ -65,9 +66,10 @@ return k
 def after(numbers):
     count = remove_duplicates(numbers)
     assert isinstance(count, int), "return how many are left"
-    assert count <= len(numbers), "that\'s more than there were"
+    assert 0 <= count <= len(numbers), "that can\'t be how many are left"
     return numbers[:count]
-""", wrong=["return len(set(numbers))", "numbers = sorted(set(numbers))\nreturn len(numbers)"])
+""", wrong=["return len(set(numbers))", "numbers = sorted(set(numbers))\nreturn len(numbers)",
+            "kept = sorted(set(numbers)); removed = len(numbers) - len(kept)\nnumbers[:len(kept)] = kept\nreturn -removed if removed else len(kept)"])
 
 P("remove-duplicates-from-sorted-array-ii", "remove_extras(numbers)", """
 The list is in order. Keep each number at most twice, and return how many are left. They must be at the start of the same list, still in order. What comes after them doesn't matter. Try it without making a second list.
@@ -88,10 +90,11 @@ return k
 def after(numbers):
     count = remove_extras(numbers)
     assert isinstance(count, int), "return how many are left"
-    assert count <= len(numbers), "that\'s more than there were"
+    assert 0 <= count <= len(numbers), "that can\'t be how many are left"
     return numbers[:count]
 """, wrong=["k = 0\nfor i, n in enumerate(numbers):\n    if i < 2 or numbers[i - 2] != n: numbers[k] = n; k += 1\nreturn k",
-            "k = 0\nfor n in numbers:\n    if not k or numbers[k - 1] != n: numbers[k] = n; k += 1\nreturn k"])
+            "k = 0\nfor n in numbers:\n    if not k or numbers[k - 1] != n: numbers[k] = n; k += 1\nreturn k",
+            "k = 0\nfor n in numbers:\n    if k < 2 or numbers[k - 2] != n: numbers[k] = n; k += 1\nreturn k - len(numbers) if k < len(numbers) else k"])
 
 P("rotate-array", "rotate(numbers, k)", """
 Move every number k places to the right. Numbers that fall off the end come back at the start. Change the list itself, without returning anything. k can be more than the length of the list.

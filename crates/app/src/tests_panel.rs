@@ -22,6 +22,8 @@ pub(crate) struct Tests {
     number: u64,
     /// Failures first.
     pub(crate) results: Vec<TestResult>,
+    /// In which order they arrived, for each of them.
+    order: Vec<usize>,
     file: PathBuf,
     /// The version of that file when the run started.
     stamp: Option<Stamp>,
@@ -33,6 +35,30 @@ pub(crate) struct Tests {
     scroll: ScrollHandle,
     /// Run this as soon as everything is saved.
     pub(crate) after_saving: Option<PathBuf>,
+}
+
+impl Tests {
+    /// The failures come first. After anything else, it starts with the first of them.
+    fn next_failure(&self) -> Option<usize> {
+        let failures = self.results.iter().filter(|result| result.status == Status::Failed).count();
+        let next = self.selected.filter(|selected| *selected < failures).map_or(0, |selected| (selected + 1) % failures);
+        (failures > 0).then_some(next)
+    }
+
+    /// Where a result of this run is by now.
+    fn find(&self, number: u64, order: usize) -> Option<usize> {
+        self.order.iter().position(|other| *other == order).filter(|_| self.number == number)
+    }
+
+    fn add(&mut self, result: TestResult) {
+        let failed = result.status == Status::Failed;
+        let failures = self.results.iter().filter(|result| result.status == Status::Failed).count();
+        let at = if failed { failures } else { self.results.len() };
+        self.results.insert(at, result);
+        self.order.insert(at, self.order.len());
+        // It moves down with the others.
+        self.selected = self.selected.map(|selected| selected + usize::from(selected >= at));
+    }
 }
 
 fn tools(file: &Path) -> Tools {
@@ -61,20 +87,19 @@ impl Workspace {
             self.message = "Only Python, C and C++ files can be run so far".into();
             return;
         }
-        let tests = match self.prepare_tests(&path, cx) {
-            Ok(tests) => tests,
+        let Some(file) = self.prepared(path, cx) else { return };
+        self.save_and_run(file, window, cx);
+    }
+
+    /// The file whose tests to run for this one, with its problem's latest tests if it has one.
+    fn prepared(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Option<PathBuf> {
+        match self.prepare_tests(&path, cx) {
+            Ok(tests) => Some(tests.unwrap_or(path)),
             Err(error) => {
                 self.message = format!("Couldn't prepare the tests: {error}");
-                return;
-            }
-        };
-        self.tests.after_saving = Some(tests.unwrap_or(path));
-        for index in 0..self.tabs.len() {
-            if self.tabs[index].path.is_some() && self.tabs[index].document.is_modified() {
-                self.save(index, window, cx);
+                None
             }
         }
-        self.run_if_saved(cx);
     }
 
     /// Called whenever a save has finished.
@@ -92,6 +117,7 @@ impl Workspace {
         tests.number += 1;
         tests.open = true;
         tests.results.clear();
+        tests.order.clear();
         tests.note.clear();
         tests.selected = None;
         tests.progress = "Starting".into();
@@ -131,11 +157,7 @@ impl Workspace {
                 tests.file = file;
             }
             Event::Progress(what) => tests.progress = what,
-            Event::Result(result) => {
-                let failed = result.status == Status::Failed;
-                let failures = tests.results.iter().filter(|result| result.status == Status::Failed).count();
-                tests.results.insert(if failed { failures } else { tests.results.len() }, result);
-            }
+            Event::Result(result) => tests.add(result),
             Event::Finished(note) => {
                 tests.run = None;
                 tests.note = note;
@@ -164,13 +186,10 @@ impl Workspace {
     }
 
     pub(crate) fn next_failure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let failures = self.tests.results.iter().filter(|result| result.status == Status::Failed).count();
-        if failures == 0 {
-            self.message = "No failed tests".into();
-            return;
+        match self.tests.next_failure() {
+            Some(next) => self.show_result(next, window, cx),
+            None => self.message = "No failed tests".into(),
         }
-        let next = self.tests.selected.map_or(0, |selected| (selected + 1) % failures);
-        self.show_result(next, window, cx);
     }
 
     fn show_result(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -245,11 +264,7 @@ impl Workspace {
             .child(if running {
                 action("Stop".into(), cx, |this, _, _| this.stop_tests())
             } else {
-                action("Run again".into(), cx, |this, _, cx| {
-                    // The same file, even if you've since moved to another one.
-                    this.tests.after_saving = Some(this.tests.file.clone());
-                    this.save_all_then_run(cx);
-                })
+                action("Run again".into(), cx, |this, window, cx| this.run_tests_again(window, cx))
             })
             .child(action("Hide  `".into(), cx, |this, _, _| this.tests.open = false));
 
@@ -265,13 +280,19 @@ impl Workspace {
             let detail = |text: String, tint: u32| div().pl(px(22.)).text_color(rgb(tint)).child(text);
             // Code lines up only in a font for code.
             let code = |text: String, tint: u32| detail(text, tint).font_family(look().font.clone()).text_size(px(12.));
+            let (number, order) = (tests.number, tests.order[index]);
             let mut row = div()
                 .flex()
                 .flex_col()
                 .px_4()
                 .py(px(2.))
                 .when(tests.selected == Some(index), |row| row.bg(rgb(look().theme.selected)))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| this.show_result(index, window, cx)))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                    // Others can have arrived since this was drawn.
+                    if let Some(index) = this.tests.find(number, order) {
+                        this.show_result(index, window, cx);
+                    }
+                }))
                 .child(
                     div()
                         .flex()
@@ -303,11 +324,29 @@ impl Workspace {
         Some(div().flex().flex_col().h(px(230.)).bg(rgb(look().theme.panel)).border_t_1().border_color(rgb(look().theme.selected)).child(header).child(list))
     }
 
-    fn save_all_then_run(&mut self, cx: &mut Context<Self>) {
+    /// The same file, even if you've since moved to another one.
+    pub fn run_tests_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Before preparing, because that can save the tests.
         if self.tabs.iter().any(|tab| tab.path.is_some() && tab.document.is_modified()) {
+            // Nor may something that's waiting for this run once it's saved.
             self.tests.after_saving = None;
             self.message = "Save your changes first, or use the shortcut to do both".into();
             return;
+        }
+        if let Some(file) = self.prepared(self.tests.file.clone(), cx) {
+            // Nothing of yours, only what preparing changed.
+            self.save_and_run(file, window, cx);
+        }
+    }
+
+    fn save_and_run(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.tests.after_saving = Some(file);
+        for index in 0..self.tabs.len() {
+            // One whose file was deleted only matters here if it's the one you're running.
+            let tab = &self.tabs[index];
+            if tab.path.is_some() && (tab.document.is_modified() || tab.gone && index == self.active) {
+                self.save(index, window, cx);
+            }
         }
         self.run_if_saved(cx);
     }
@@ -318,4 +357,35 @@ const MAX_LINES: usize = 30;
 /// Very long lines would be slow to draw and impossible to read.
 fn clip(line: &str) -> String {
     if line.chars().count() > 300 { line.chars().take(300).chain(['…']).collect() } else { line.replace('\n', "⏎") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_selected_result_stays_selected() {
+        let mut tests = Tests::default();
+        let add = |tests: &mut Tests, name: &str, status| {
+            tests.add(TestResult { name: name.into(), status, millis: 0., message: String::new(), sides: None, place: None, code: String::new(), output: String::new() });
+            tests.selected.map(|index| tests.results[index].name.clone())
+        };
+        add(&mut tests, "a", Status::Passed);
+        assert_eq!(tests.find(0, 0), Some(0));
+        assert_eq!(add(&mut tests, "b", Status::Failed), None);
+        // Two can have the same name, such as compiler errors.
+        add(&mut tests, "b", Status::Failed);
+        assert_eq!([0, 1, 2, 3].map(|order| tests.find(0, order)), [Some(2), Some(0), Some(1), None]);
+        assert_eq!(tests.find(1, 0), None);
+        for selected in ["a", "b"] {
+            tests.selected = tests.results.iter().position(|result| result.name == selected);
+            for status in [Status::Failed, Status::Passed, Status::Skipped, Status::Failed] {
+                assert_eq!(add(&mut tests, "c", status).as_deref(), Some(selected));
+            }
+        }
+        let next = |tests: &mut Tests, selected| { tests.selected = selected; tests.next_failure() };
+        let failures = tests.results.iter().filter(|result| result.status == Status::Failed).count();
+        assert_eq!([None, Some(0), Some(failures - 1), Some(failures), Some(failures + 1)].map(|selected| next(&mut tests, selected)), [Some(0), Some(1), Some(0), Some(0), Some(0)]);
+        assert_eq!(Tests::default().next_failure(), None);
+    }
 }

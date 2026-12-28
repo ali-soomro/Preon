@@ -1,7 +1,15 @@
 // Used while the editor runs your tests, in place of the system's <assert.h>.
 // It works the same, but also reports both sides of a failed comparison.
 #if !defined(__cplusplus) || __cplusplus < 202002L
+// Tests have to fail even if the project turns assertions off. But a program does what it says.
+#ifdef EDITOR_TEST_RUN
+#pragma push_macro("NDEBUG")
+#undef NDEBUG
 #include_next <assert.h>
+#pragma pop_macro("NDEBUG")
+#else
+#include_next <assert.h>
+#endif
 #else
 #ifndef EDITOR_TEST_ASSERT_H
 #define EDITOR_TEST_ASSERT_H
@@ -209,7 +217,11 @@ template <class T> constexpr bool holds(const T& condition, std::string_view tex
 #endif
 
 #undef assert
+#if defined(NDEBUG) && !defined(EDITOR_TEST_RUN)
+#define assert(...) ((void)0)
+#else
 #define assert(...) \
     ((::editor_test::begin() && ::editor_test::holds(::editor_test::Start{} <= __VA_ARGS__)) \
          ? (void)0 : ::editor_test::fail(#__VA_ARGS__, __FILE__, __LINE__))
+#endif
 #endif

@@ -165,3 +165,18 @@ def test_random_24():
 
 def test_random_25():
     assert after([[2], [0], [0]]) == [[0], [0], [0]]
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_two_zeros, test_one_row, test_one_column, test_in_the_corner,
+             test_no_zeros, test_only_the_first_column, test_negative_numbers, test_in_the_first_corner,
+             test_only_in_the_first_row, test_only_in_the_first_column, test_two_in_the_same_row,
+             test_on_the_diagonal, test_in_the_last_corner, test_random_1, test_random_2, test_random_3,
+             test_random_4, test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
+             test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
+             test_random_15, test_random_16, test_random_17, test_random_18, test_random_19,
+             test_random_20, test_random_21, test_random_22, test_random_23, test_random_24,
+             test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

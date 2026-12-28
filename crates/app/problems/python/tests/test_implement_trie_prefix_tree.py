@@ -41,6 +41,15 @@ def test_one_inside_another():
     assert [trie.search("apple"), trie.search("app"), trie.starts_with("apple")] == [True, True, True]
 
 
+def test_letters_of_another_one():
+    trie = Trie()
+    other = Trie()
+    other.insert("zoo")
+    assert trie.starts_with("z") == False
+    assert trie.search("zoo") == False
+    assert other.starts_with("z") == True
+
+
 def test_same_word_twice():
     trie = Trie()
     trie.insert("to")
@@ -226,3 +235,26 @@ def test_random_12():
     trie.insert('b')
     assert trie.starts_with('bb') == True
     assert trie.starts_with('abaa') == False
+
+
+def test_two_of_them_share_nothing():
+    trie = Trie()
+    trie.insert('a')
+    assert trie.starts_with('a') == True
+    assert trie.search('a') == True
+    assert trie.starts_with('a') == True
+    trie.insert('aba')
+    other_trie = Trie()
+    other_trie.insert('ab')
+    other_trie.insert('ab')
+    assert other_trie.search('a') == False
+    other_trie.insert('bb')
+    assert other_trie.starts_with('ab') == True
+    other_trie.insert('ab')
+    other_trie.insert('bba')
+    assert other_trie.starts_with('bb') == True
+    assert trie.starts_with('a') == True
+    trie.insert('bbb')
+    assert trie.search('a') == True
+    trie.insert('bb')
+    trie.insert('bb')

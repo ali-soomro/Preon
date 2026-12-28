@@ -20,8 +20,12 @@ def check_copy(values, links):
     for i, (node, link) in enumerate(zip(copies, links)):
         expected = None if link is None else copies[link]
         assert node.random is expected, f"random is wrong in the copy at position {i}"
-    for node, after, link in zip(nodes, nodes[1:] + [None], links):
-        assert node.next is after and node.random is (None if link is None else nodes[link]), "the original was changed"
+    for node, value, after, link in zip(nodes, values, nodes[1:] + [None], links):
+        assert node.val == value and node.next is after and node.random is (None if link is None else nodes[link]), "the original was changed"
+    again = copy_list(nodes[0])
+    for _ in nodes:
+        assert again not in copies and again.random not in copies, "a second copy of the same list has nodes of the first one"
+        again = again.next
 
 
 def test_example():
@@ -170,3 +174,17 @@ def test_random_24():
 
 def test_random_25():
     check_copy([4, 1, 3, 1, 9], [0, 3, 4, 1, 1])
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_to_itself, test_both_to_the_same, test_equal_values, test_no_links,
+             test_forwards, test_to_the_second_of_equals, test_one_node_without_a_link,
+             test_everyone_to_the_first, test_everyone_to_the_last, test_everyone_to_itself,
+             test_equal_values_crosswise, test_random_1, test_random_2, test_random_3, test_random_4,
+             test_random_5, test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
+             test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
+             test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
+             test_random_21, test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

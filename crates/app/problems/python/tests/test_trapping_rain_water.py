@@ -158,3 +158,17 @@ def test_random_24():
 
 def test_random_25():
     assert water([7, 2, 2, 7, 4, 1]) == 10
+
+
+def test_every_call_starts_fresh():
+    tests = [test_example, test_one_big_gap, test_only_up, test_nothing_there, test_flat,
+             test_two_equal_walls, test_only_down, test_one_wall, test_two_walls, test_a_hill,
+             test_smaller_walls_under_water, test_steps_inside, test_highest_in_the_middle,
+             test_random_1, test_random_2, test_random_3, test_random_4, test_random_5, test_random_6,
+             test_random_7, test_random_8, test_random_9, test_random_10, test_random_11,
+             test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
+             test_random_17, test_random_18, test_random_19, test_random_20, test_random_21,
+             test_random_22, test_random_23, test_random_24, test_random_25]
+    # All in one go. An answer that still remembers something from another call fails here.
+    for test in tests + tests[::-1]:
+        test()

@@ -72,6 +72,14 @@ void test_many_words() {
     }
 }
 
+void test_asking_two_books_the_same() {
+    WordBook book;
+    WordBook other;
+    book.add("zoo");
+    assert(book.search("z..") == true);
+    assert(other.search("z..") == false);
+}
+
 void test_same_word_twice() {
     WordBook book;
     book.add("to");
@@ -264,4 +272,27 @@ void test_random_12() {
     assert(book.search("ba.") == true);
     assert(book.search("cc") == true);
     assert(book.search("bac") == true);
+}
+
+void test_two_of_them_share_nothing() {
+    WordBook book;
+    book.add("cbc");
+    book.add("c");
+    assert(book.search(".") == true);
+    WordBook other_book;
+    other_book.add("bbba");
+    assert(other_book.search("...") == false);
+    assert(other_book.search("aa.") == false);
+    assert(other_book.search("....") == true);
+    assert(other_book.search(".bba") == true);
+    assert(other_book.search(".c.") == false);
+    assert(other_book.search("...a") == true);
+    assert(other_book.search("bbb.") == true);
+    assert(other_book.search("b") == false);
+    assert(other_book.search(".bba") == true);
+    assert(other_book.search("bbba") == true);
+    assert(book.search(".") == true);
+    book.add("a");
+    book.add("cc");
+    assert(book.search(".") == true);
 }
