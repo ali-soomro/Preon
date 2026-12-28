@@ -41,6 +41,15 @@ def test_one_inside_another():
     assert [trie.search("apple"), trie.search("app"), trie.starts_with("apple")] == [True, True, True]
 
 
+def test_letters_of_another_one():
+    trie = Trie()
+    other = Trie()
+    other.insert("zoo")
+    assert trie.starts_with("z") == False
+    assert trie.search("zoo") == False
+    assert other.starts_with("z") == True
+
+
 def test_same_word_twice():
     trie = Trie()
     trie.insert("to")

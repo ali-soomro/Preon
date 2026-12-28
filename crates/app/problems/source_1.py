@@ -403,6 +403,12 @@ looking_in_between:
   queue.push(3)
   assert queue.peek() == 2
   assert [queue.pop(), queue.pop()] == [2, 3]
+empty_next_to_a_full_one:
+  queue = MyQueue()
+  other = MyQueue()
+  other.push(1)
+  assert queue.empty() == True
+  assert other.empty() == False
 """, """
 class MyQueue:
     def __init__(self): self.inbox, self.outbox = [], []
@@ -607,6 +613,7 @@ def check_copy(links):
     found = [sorted(other.val - 1 for other in seen[i + 1].neighbors) if i + 1 in seen else None for i in range(len(links))]
     assert found == [sorted(others) for others in links]
     assert [[nodes.index(other) for other in node.neighbors] for node in nodes] == links, "the original was changed"
+    assert clone(nodes[0]) is not copy, "a second copy of the same graph has the nodes of the first one"
 """)
 
 P("evaluate-reverse-polish-notation", "evaluate(tokens)", """
@@ -684,6 +691,13 @@ one_inside_another:
   for word in ["apple", "app", "apply"]:
       trie.insert(word)
   assert [trie.search("apple"), trie.search("app"), trie.starts_with("apple")] == [True, True, True]
+letters_of_another_one:
+  trie = Trie()
+  other = Trie()
+  other.insert("zoo")
+  assert trie.starts_with("z") == False
+  assert trie.search("zoo") == False
+  assert other.starts_with("z") == True
 """, """
 class Trie:
     def __init__(self): self.root = {}

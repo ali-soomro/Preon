@@ -72,6 +72,14 @@ void test_many_words() {
     }
 }
 
+void test_asking_two_books_the_same() {
+    WordBook book;
+    WordBook other;
+    book.add("zoo");
+    assert(book.search("z..") == true);
+    assert(other.search("z..") == false);
+}
+
 void test_same_word_twice() {
     WordBook book;
     book.add("to");

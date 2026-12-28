@@ -66,6 +66,14 @@ def test_many_words():
         assert book.search(word[:4] + ".") == False
 
 
+def test_asking_two_books_the_same():
+    book = WordBook()
+    other = WordBook()
+    book.add("zoo")
+    assert book.search("z..") == True
+    assert other.search("z..") == False
+
+
 def test_same_word_twice():
     book = WordBook()
     book.add("to")
