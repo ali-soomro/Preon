@@ -73,7 +73,10 @@ void check_copy(const vector<int>& items, const vector<optional<int>>& links) {
         assert(copies[i]->random == linked_to(i, copies) && "random is wrong in the copy");
         assert(nodes[i]->val == items[i] && nodes[i]->next == after(i) && nodes[i]->random == linked_to(i, nodes) && "the original was changed");
     }
-    assert(copy_list(nodes[0]) != copies[0] && "a second copy of the same list has the nodes of the first one");
+    Node* again = copy_list(nodes[0]);
+    for (int i = 0; i < nodes.size(); i++, again = again->next)
+        for (Node* node : copies)
+            assert(again != node && again->random != node && "a second copy of the same list has nodes of the first one");
 }
 """, tests="""
 one_node_without_a_link: check_copy([4], [None])
@@ -403,7 +406,7 @@ vector<int> after(TreeNode* root) {
     flatten(root);
     vector<int> found;
     for (TreeNode* node = root; node; node = node->right) {
-        assert(count(nodes.begin(), nodes.end(), node) && "part of the chain is a new node, not one of the tree's");
+        assert(std::count(nodes.begin(), nodes.end(), node) && "part of the chain is a new node, not one of the tree's");
         assert(node->left == nullptr && "a node still has something on its left");
         found.push_back(node->val);
         assert(found.size() <= 100 && "the chain goes round in a loop");

@@ -23,7 +23,10 @@ def check_copy(links):
     found = [sorted(other.val - 1 for other in seen[i + 1].neighbors) if i + 1 in seen else None for i in range(len(links))]
     assert found == [sorted(others) for others in links]
     assert [[nodes.index(other) for other in node.neighbors] for node in nodes] == links, "the original was changed"
-    assert clone(nodes[0]) is not copy, "a second copy of the same graph has the nodes of the first one"
+    waiting = [clone(nodes[0])]
+    for node in waiting:
+        assert node not in seen.values(), "a second copy of the same graph has nodes of the first one"
+        waiting.extend(other for other in node.neighbors if other not in waiting)
 
 
 def test_example():

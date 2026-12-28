@@ -10,6 +10,5 @@
 
 def contains(grid, target):
     while grid:
-        row = grid.pop(0)
-        if target in row: return True
+        if target in grid.pop(): return True
     return False

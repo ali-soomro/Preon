@@ -9,10 +9,7 @@
 
 
 def contains(grid, target):
-    width = len(grid[0]); low, high = 0, len(grid) * width - 1
-    while low < high:
-        middle = (low + high) // 2; n = grid[middle // width][middle % width]
-        if n == target: return True
-        if n < target: low = middle + 1
-        else: high = middle - 1
+    while grid:
+        row = grid.pop(0)
+        if target in row: return True
     return False

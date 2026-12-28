@@ -124,6 +124,8 @@ pub struct Tab {
     read: Option<Stamp>,
     /// Its place among the tabs of the last session.
     order: Option<usize>,
+    /// Another program has deleted its file, so this is the only copy.
+    pub(crate) gone: bool,
     /// Where a save is being written right now.
     pub(crate) saving: Option<PathBuf>,
     /// When the last save began.
@@ -137,6 +139,10 @@ pub struct Tab {
 }
 
 impl Tab {
+    /// Whether closing it would lose something.
+    pub(crate) fn is_unsaved(&self) -> bool {
+        self.document.is_modified() || self.gone
+    }
     pub fn name(&self) -> String {
         let name = self.path.as_ref().and_then(|path| path.file_name());
         name.map_or("untitled".into(), |name| name.to_string_lossy().into_owned())
@@ -573,7 +579,7 @@ impl Workspace {
         document.position(document.selections()[0].head)
     }
     pub fn is_modified(&self) -> bool {
-        self.tab().document.is_modified()
+        self.tab().is_unsaved()
     }
 
     pub(crate) fn tab(&self) -> &Tab {
@@ -591,6 +597,16 @@ impl Workspace {
     /// Brings back the last session and opens `paths`. From then on, the session is kept up
     /// to date, so nothing is lost even if the editor crashes.
     pub fn restore(&mut self, folder: &Path, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        // Also if the session can't be kept, because then closing has to ask.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(700)).await;
+                if this.update(cx, |this, cx| this.look_for_gone_files(cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
         let store = match Store::open(folder) {
             Ok(store) => Arc::new(Mutex::new(store)),
             Err(error) => {
@@ -784,7 +800,7 @@ impl Workspace {
                 let saved = SavedTab {
                     path: tab.path.clone(),
                     disk: tab.disk,
-                    unsaved: (tab.document.is_modified() || tab.saving.is_some()).then(|| tab.document.snapshot()),
+                    unsaved: (tab.is_unsaved() || tab.saving.is_some()).then(|| tab.document.snapshot()),
                     selections: tab.document.selections().iter().take(1000).copied().collect(),
                     scroll: tab.scroll,
                 };
@@ -819,11 +835,7 @@ impl Workspace {
             loop {
                 cx.background_executor().timer(Duration::from_millis(700)).await;
                 // Asked for each time, so that a closed window lets go of the session at once.
-                let now = this.update(cx, |this, cx| {
-                    this.look_for_gone_files(cx);
-                    (this.session.clone(), this.current_session())
-                });
-                let Ok((Some(store), (session, versions, number))) = now else { break };
+                let Ok((Some(store), (session, versions, number))) = this.update(cx, |this, _| (this.session.clone(), this.current_session())) else { break };
                 // Comparing the text itself would be slow, and its version says the same.
                 let mut outline = session.clone();
                 let unsaved: Vec<bool> = outline.tabs.iter_mut().map(|tab| tab.unsaved.take().is_some()).collect();
@@ -892,6 +904,7 @@ impl Workspace {
             disk,
             read: disk,
             order: None,
+            gone: false,
             saving: None,
             save_began: None,
             close_when_saved: false,
@@ -1158,7 +1171,8 @@ impl Workspace {
                 tab.saving = Some(path.clone());
                 let question = match over {
                     Over::Agreed(agreed) => return Some((agreed, None)),
-                    Over::Shown => (found != tab.disk).then(|| window.prompt(
+                    // If it was deleted, there's nothing to replace.
+                    Over::Shown => (found != tab.disk && !(tab.gone && found.is_none() && !tab.document.is_modified())).then(|| window.prompt(
                         PromptLevel::Warning,
                         &format!("{} was changed by another program", tab.name()),
                         Some("Saving will replace those changes with yours."),
@@ -1215,7 +1229,7 @@ impl Workspace {
                         }
                         let message = if other.is_some() { in_separate_tab(&path) } else { format!("Saved {}", path.file_name().unwrap_or_default().display()) };
                         let tab = &mut this.tabs[index];
-                        tab.disk = Some(disk);
+                        (tab.disk, tab.gone) = (Some(disk), false);
                         // If you kept typing during the save, those edits are still unsaved.
                         tab.document.mark_saved(state);
                         if tab.path.as_ref() != Some(&path) {
@@ -1257,7 +1271,7 @@ impl Workspace {
             tab.close_when_saved = true;
             return;
         }
-        if !tab.document.is_modified() {
+        if !tab.is_unsaved() {
             let id = tab.id;
             if let Some(path) = tab.path.clone().filter(|_| tab.disk.is_some()) {
                 let copy = SavedTab { path: Some(path.clone()), disk: None, unsaved: Some(tab.document.snapshot()), selections: vec![], scroll: (0., 0.) };
@@ -1267,10 +1281,15 @@ impl Workspace {
             return self.remove_tab(id, cx);
         }
         let id = tab.id;
+        let (question, why) = if tab.gone {
+            (format!("Save {}?", tab.name()), "Another program has deleted this file, so all of its text will be lost if you don't save it.")
+        } else {
+            (format!("Save changes to {}?", tab.name()), "Your changes will be lost if you don't save them.")
+        };
         let answer = window.prompt(
             PromptLevel::Warning,
-            &format!("Save changes to {}?", tab.name()),
-            Some("Your changes will be lost if you don't save them."),
+            &question,
+            Some(why),
             &["Save", "Don't Save", "Cancel"],
             cx,
         );
@@ -1312,7 +1331,7 @@ impl Workspace {
     /// What's open is the only copy if another program has deleted the file, so it's unsaved then,
     /// and the session keeps it.
     fn look_for_gone_files(&mut self, cx: &mut Context<Self>) {
-        // With changes too, because undoing them would make it look saved.
+        // With changes too, because you can undo them.
         let known = |tab: &&Tab| tab.saving.is_none() && tab.disk.is_some();
         let mut files: Vec<(u64, PathBuf)> = self.tabs.iter().filter(known).filter_map(|tab| Some((tab.id, tab.path.clone()?))).collect();
         // One look at a time for each, and by itself, because its drive can take long to answer.
@@ -1332,12 +1351,9 @@ impl Workspace {
                 this.update(cx, |this, cx| {
                     this.looking_for_files.retain(|other| *other != id);
                     let tab = this.tabs.iter_mut().find(|tab| tab.id == id && tab.path.as_ref() == Some(&path) && known(&&**tab));
-                    if let Some(tab) = tab.filter(|_| gone) {
-                        // If you had changed it, saving asks first, because it's not what you saw.
-                        if !tab.document.is_modified() {
-                            tab.disk = None;
-                        }
-                        tab.document.mark_unsaved();
+                    // It can also be back.
+                    if let Some(tab) = tab.filter(|tab| tab.gone != gone) {
+                        tab.gone = gone;
                         cx.notify();
                     }
                 })
@@ -1379,7 +1395,7 @@ impl Workspace {
     /// The same, but doesn't give a save any time.
     pub(crate) fn may_end(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // During a save, it isn't known yet which text the file will have.
-        let unsaved = self.tabs.iter().filter(|tab| tab.document.is_modified() || tab.saving.is_some()).map(Tab::name);
+        let unsaved = self.tabs.iter().filter(|tab| tab.is_unsaved() || tab.saving.is_some()).map(Tab::name);
         // It isn't known yet whether these are only here.
         let closed = self.closed.iter().filter_map(|(_, tab)| Some(tab.path.as_ref()?.file_name()?.to_string_lossy().into_owned()));
         let unsaved: Vec<String> = unsaved.chain(closed).collect();
@@ -3087,9 +3103,18 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         workspace.update(cx, |w, cx| w.look_for_gone_files(cx));
         cx.run_until_parked();
-        assert!(workspace.read_with(cx, |w, _| w.tabs[1].document.is_modified()));
+        assert!(workspace.read_with(cx, |w, _| w.tabs[1].is_unsaved()));
+        // Unless it's put back.
+        std::fs::write(&file, "mine").unwrap();
+        workspace.update(cx, |w, cx| w.look_for_gone_files(cx));
+        cx.run_until_parked();
+        assert!(!workspace.read_with(cx, |w, _| w.tabs[1].is_unsaved()));
+        std::fs::remove_file(&file).unwrap();
+        workspace.update(cx, |w, cx| w.look_for_gone_files(cx));
+        cx.run_until_parked();
         workspace.update_in(cx, |w, window, cx| w.save(1, window, cx));
         cx.run_until_parked();
+        assert!(!cx.has_pending_prompt() && !workspace.read_with(cx, |w, _| w.tabs[1].is_unsaved()));
         // Or if you never left it, and quit then.
         workspace.update_in(cx, |w, window, cx| w.restore(&folder.join("session"), vec![], window, cx));
         cx.run_until_parked();
@@ -3103,13 +3128,19 @@ mod tests {
         std::fs::write(folder.join("b"), "").unwrap();
         assert!(is_gone(&folder.join("b/a.txt")) && !is_gone(&folder.join("b")) && is_gone(&folder));
         // Undoing what you've typed since doesn't make it look saved.
+        workspace.update_in(cx, |w, window, cx| {
+            // Written by the test, so saving would ask.
+            std::fs::write(&file, "mine").unwrap();
+            let index = w.tabs.iter().position(|tab| tab.path.as_ref() == Some(&file)).unwrap();
+            w.tabs[index].gone = false;
+            w.close_tab(index, window, cx);
+        });
+        cx.run_until_parked();
         open(cx);
         workspace.update_in(cx, |w, window, cx| {
             w.activate(w.tabs.iter().position(|tab| tab.path.as_ref() == Some(&file)).unwrap(), cx);
             w.save(w.active, window, cx);
         });
-        cx.run_until_parked();
-        cx.simulate_prompt_answer("Replace");
         cx.run_until_parked();
         workspace.update(cx, |w, _| w.typed("more"));
         std::fs::remove_file(&file).unwrap();
@@ -3123,7 +3154,7 @@ mod tests {
             w.closed.push((99, SavedTab { path: Some(path.clone()), disk: None, unsaved: Some(Document::new("first").snapshot()), selections: vec![], scroll: (0., 0.) }));
             w.bring_back_if_gone(99, path, cx);
             w.session = None;
-            w.tabs.iter_mut().for_each(|tab| { let state = tab.document.begin_save(); tab.document.mark_saved(state) });
+            w.tabs.iter_mut().for_each(|tab| { tab.gone = false; let state = tab.document.begin_save(); tab.document.mark_saved(state) });
             assert!(!w.may_close(window, cx));
         });
         cx.simulate_prompt_answer("Go Back");
