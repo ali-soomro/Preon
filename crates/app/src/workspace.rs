@@ -337,7 +337,7 @@ pub struct Workspace {
     /// The tabs for which it's being checked if their file is still there.
     looking_for_files: Vec<u64>,
     /// Closed tabs, until it's known that their file is still there. The session keeps them.
-    closed: Vec<(u64, SavedTab)>,
+    pub(crate) closed: Vec<(u64, SavedTab)>,
     pub(crate) window_bounds: Option<[f32; 4]>,
     pub(crate) window_screen: Option<String>,
     /// Goes up when the settings are applied, so that nothing older is applied later.
@@ -845,7 +845,7 @@ impl Workspace {
     // ---- Tabs and files ----
 
     /// Adds a tab and goes to it.
-    fn add_tab(&mut self, path: Option<PathBuf>, document: Document, disk: Option<Stamp>) {
+    pub(crate) fn add_tab(&mut self, path: Option<PathBuf>, document: Document, disk: Option<Stamp>) {
         self.active = self.insert_tab(path, document, disk);
         self.front = None;
         self.close_popups();
