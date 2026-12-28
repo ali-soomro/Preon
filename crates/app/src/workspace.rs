@@ -4150,38 +4150,20 @@ mod tests {
 
     #[gpui::test]
     fn what_arrives_late_leaves_the_row_you_picked(cx: &mut TestAppContext) {
-        let (_, files) = session_with("goto-picked", 1);
-        let python = files[0].with_extension("py");
-        std::fs::write(&python, "def one():\n    pass\ndef two():\n    pass\n").unwrap();
+        let (_, files) = session_with("goto-picked", 3);
         let (workspace, cx) = cx.add_window_view(Workspace::new);
+        workspace.update_in(cx, |w, window, cx| w.open(files[0].clone(), window, cx));
+        cx.run_until_parked();
         workspace.update_in(cx, |w, window, cx| {
-            let server = ("Python", languages::for_path(&python).unwrap().root(&python));
-            w.servers.insert(server, Server { generation: 9, client: None });
-            w.open(python.clone(), window, cx);
+            w.recent = files.iter().rev().cloned().collect();
+            w.run(&Run(Command::Goto), window, cx);
+            // The rest of the folder isn't there yet.
+            w.run(&Run(Command::Down), window, cx);
         });
         cx.run_until_parked();
-        // You move down before the functions are found again, or before the files are.
-        for (query, line) in [("@", 3), ("", 0)] {
-            workspace.update_in(cx, |w, window, cx| {
-                w.tab_mut().document.set_selections(vec![Selection::cursor(0)]);
-                if !query.is_empty() {
-                    w.typed("def new():\n    pass\n");
-                    w.changed(w.active);
-                } else {
-                    w.recent = ["1.txt", "2.txt", "0.txt"].map(|name| files[0].with_file_name(name)).to_vec();
-                }
-                w.run(&Run(Command::Goto), window, cx);
-                if !query.is_empty() { w.typed(query); }
-                w.run(&Run(Command::Down), window, cx);
-                if query.is_empty() { w.run(&Run(Command::Down), window, cx); }
-            });
-            cx.run_until_parked();
-            workspace.update_in(cx, |w, window, cx| w.run(&Run(Command::Newline), window, cx));
-            cx.run_until_parked();
-            workspace.read_with(cx, |w, _| {
-                if query.is_empty() { assert_eq!(w.tab().path.as_ref(), Some(&files[0])) } else { assert_eq!(w.cursor().line, line + 1) }
-            });
-        }
+        workspace.update_in(cx, |w, window, cx| w.run(&Run(Command::Newline), window, cx));
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| assert_eq!(w.tab().path.as_ref(), Some(&files[1])));
     }
 
     /// The empty tab it was opened over is gone then.

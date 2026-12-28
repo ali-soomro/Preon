@@ -261,10 +261,7 @@ impl Workspace {
         let picked = self.goto.as_ref().filter(|goto| goto.selected > 0).and_then(|goto| goto.rows.get(goto.selected)).cloned();
         self.find_rows();
         if let (Some(picked), Some(goto)) = (picked, &mut self.goto) {
-            // A function can be somewhere else in the file by now.
-            let moved = |row: &Row| row.title == picked.title && matches!((&row.target, &picked.target), (Target::Offset(_), Target::Offset(_)));
-            let same = goto.rows.iter().position(|row| row.target == picked.target && row.title == picked.title);
-            goto.selected = same.or_else(|| goto.rows.iter().position(moved)).unwrap_or(0);
+            goto.selected = goto.rows.iter().position(|row| row.target == picked.target).unwrap_or(0);
         }
         let other = |goto: &Goto| goto.before.0 != self.tab().id || goto.target() != goto.previewing;
         if self.goto.as_ref().is_some_and(other) {
