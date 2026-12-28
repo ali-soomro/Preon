@@ -290,6 +290,35 @@ fn redo_restores_the_text() {
 }
 
 #[test]
+fn redo_goes_back_to_the_change() {
+    let mut document = doc("a|\nb\n\tif c");
+    let places = [1, 4, 11];
+    document.insert("1");
+    document.set_selections(vec![Selection::cursor(places[1])]);
+    document.insert("2");
+    document.set_selections(vec![Selection::cursor(places[2])]);
+    document.newline();
+    document.set_selections(vec![Selection::cursor(0)]);
+    for _ in 0..3 { document.undo(); }
+    assert_eq!(show(&document), "a|\nb\n\tif c");
+    for after in ["a1|\nb\n\tif c", "a1\nb2|\n\tif c", "a1\nb2\n\tif c\n\t|"] {
+        assert!(document.redo());
+        assert_eq!(show(&document), after);
+    }
+    for before in ["a1\nb2\n\tif c|", "a1\nb|\n\tif c", "a|\nb\n\tif c"] {
+        assert!(document.undo());
+        assert_eq!(show(&document), before);
+    }
+    // Moving a line says itself where the cursor goes.
+    let mut document = doc("o|ne\ntwo");
+    document.move_lines(true);
+    document.set_selections(vec![Selection::cursor(0)]);
+    document.undo();
+    document.redo();
+    assert_eq!(show(&document), "two\no|ne");
+}
+
+#[test]
 fn typing_is_one_undo_step_until_the_cursor_moves() {
     let mut document = doc("|");
     for c in ["a", "b", "c"] { document.insert(c); }
@@ -326,6 +355,91 @@ fn selecting_the_next_one_leaves_the_others_as_they_are() {
         let mut document = doc(before);
         for _ in 0..3 { document.select_next(); }
         assert_eq!(show(&document), after, "{before}");
+    }
+}
+
+#[test]
+fn selecting_the_next_word_takes_whole_words() {
+    let code = "|i = 0\nwhile i < n:\n    if i in seen_i: i += 1";
+    let mut document = doc(code);
+    for _ in 0..4 { document.select_next(); }
+    assert_eq!(show(&document), "[i] = 0\nwhile [i] < n:\n    if [i] in seen_i: [i] += 1");
+    // There are no more.
+    document.select_next();
+    assert_eq!(document.selections().len(), 4);
+    document.insert("k");
+    assert_eq!(text(&document), "k = 0\nwhile k < n:\n    if k in seen_i: k += 1");
+    // The first ones, around from the end.
+    let mut document = doc("n in n; an|");
+    for _ in 0..3 { document.select_next(); }
+    assert_eq!(show(&document), "n in n; [an]");
+    let mut document = doc("n in n; |n");
+    for _ in 0..3 { document.select_next(); }
+    assert_eq!(show(&document), "[n] in [n]; [n]");
+    // Selected by hand, or changed since: found anywhere.
+    let mut document = doc("[i] if");
+    document.select_next();
+    assert_eq!(show(&document), "[i] [i]f");
+    let mut document = doc("|i if");
+    document.select_next();
+    document.set_selections(vec![Selection { anchor: 0, head: 1 }]);
+    document.select_next();
+    assert_eq!(show(&document), "[i] [i]f");
+}
+
+#[test]
+fn cutting_lines() {
+    for (before, after) in [
+        ("one\nt|wo\nthree", "one\n|three"),
+        ("|one\ntwo", "|two"),
+        ("one\ntwo|", "one\n|"),
+        ("o|n|e\r\ntwo\r\nthre|e", "|two\r\n|"),
+        ("o[n]e\ntw|o", "o|e\ntw|o"),
+        ("|", "|"),
+    ] {
+        let mut document = doc(before);
+        document.cut();
+        assert_eq!(show(&document), after);
+        document.undo();
+        assert_eq!(show(&document), before);
+    }
+    // Each one can be undone by itself.
+    let mut document = doc("one\n[two]\nthree");
+    document.cut();
+    document.delete(Motion::Left);
+    document.undo();
+    assert_eq!(show(&document), "one\n|\nthree");
+    let mut document = doc("one = 12|\ntwo");
+    document.delete(Motion::Left);
+    document.cut();
+    document.undo();
+    assert_eq!(show(&document), "one = 1|\ntwo");
+    let mut document = doc("|one\ntwo\nthree");
+    document.cut();
+    document.cut();
+    document.undo();
+    assert_eq!(show(&document), "|two\nthree");
+}
+
+#[test]
+fn copied_lines_are_pasted_as_lines() {
+    for (before, lines, after) in [
+        ("one\n  tw|o", "  x\n", "one\n  x\n  tw|o"),
+        ("one|", "x\n", "x\none|"),
+        ("|one\ntwo", "x\n", "x\n|one\ntwo"),
+        ("one\r\nt|wo", "x\n", "one\r\nx\r\nt|wo"),
+        // One for each, or all of them for each. Two cursors in one line get it once.
+        ("a|\nb|", "x\ny\n", "x\na|\ny\nb|"),
+        ("a|\nb|", "x\n", "x\na|\nx\nb|"),
+        ("a|b|\nc", "x\n", "x\na|b|\nc"),
+        // What's selected is replaced.
+        ("a[b]c", "x\n", "ax\n|c"),
+    ] {
+        let mut document = doc(before);
+        document.paste_lines(lines);
+        assert_eq!(show(&document), after);
+        document.undo();
+        assert_eq!(show(&document), before);
     }
 }
 

@@ -25,6 +25,8 @@ pub(crate) struct Tests {
     /// In which order they arrived, for each of them.
     order: Vec<usize>,
     file: PathBuf,
+    /// The text of the open files when the run started, to find its lines again after you've typed.
+    texts: Vec<(PathBuf, editor_core::Rope)>,
     /// The version of that file when the run started.
     stamp: Option<Stamp>,
     progress: String,
@@ -35,6 +37,23 @@ pub(crate) struct Tests {
     scroll: ScrollHandle,
     /// Run this as soon as everything is saved.
     pub(crate) after_saving: Option<PathBuf>,
+}
+
+/// Where a line is after changes above or below it. One that was changed itself is still near there.
+fn line_now(line: usize, then: &editor_core::Rope, now: &editor_core::Rope) -> usize {
+    let (old, new) = (then.len_lines(), now.len_lines());
+    let above = then.lines().zip(now.lines()).take_while(|(a, b)| a == b).count();
+    if line < above {
+        return line;
+    }
+    let below = (1..=old.min(new) - above.min(old.min(new))).take_while(|back| then.line(old - back) == now.line(new - back)).count();
+    if line + below >= old {
+        return line + new - old;
+    }
+    // Between two changes: the nearest line with the same text.
+    let last = (new - below).saturating_sub(1);
+    let same = (above..=last).filter(|other| *other < new && now.line(*other) == then.line(line) && then.line(line).len_chars() > 1);
+    same.min_by_key(|other| other.abs_diff(line)).unwrap_or(line.min(last))
 }
 
 impl Tests {
@@ -124,6 +143,7 @@ impl Workspace {
         tests.started = Some(Instant::now());
         tests.file = file.clone();
         tests.stamp = files::stamp(&file);
+        tests.texts = self.tabs.iter().filter_map(|tab| Some((tab.path.clone()?, tab.document.snapshot()))).collect();
         let number = tests.number;
         // Replacing the old run stops it.
         tests.run = Some(Run::start(file, tools, move |event| {
@@ -198,7 +218,11 @@ impl Workspace {
         self.tests.open = true;
         self.tests.scroll.scroll_to_item(index);
         if let Some((path, line)) = result.place.clone() {
-            let position = Position { line: line.saturating_sub(1), utf16: 0 };
+            let then = self.tests.texts.iter().find(|(other, _)| *other == path);
+            let now = self.tabs.iter().find(|tab| tab.path.as_ref() == Some(&path));
+            let line = line.saturating_sub(1);
+            let line = then.zip(now).map_or(line, |((_, then), now)| line_now(line, then, &now.document.snapshot()));
+            let position = Position { line, utf16: 0 };
             self.open_then(path, Then::GoTo(position, Some(Motion::LineStart)), window, cx);
         }
         cx.notify();
@@ -362,6 +386,23 @@ fn clip(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_are_found_again_after_changes() {
+        let then = editor_core::Rope::from_str("a\nb\nc\nd\n");
+        for (now, lines) in [
+            ("a\nb\nc\nd\n", [0, 1, 2, 3]),
+            ("new\nnew\na\nb\nc\nd\n", [2, 3, 4, 5]),
+            ("a\nb\nnew\nc\nd\n", [0, 1, 3, 4]),
+            ("a\nd\n", [0, 0, 0, 1]),
+            ("a\nb\nC\nd\n", [0, 1, 2, 3]),
+            ("", [0, 0, 0, 0]),
+            ("new\na\nb\nc\nd\nnew\n", [1, 2, 3, 4]),
+        ] {
+            let now = editor_core::Rope::from_str(now);
+            assert_eq!([0, 1, 2, 3].map(|line| line_now(line, &then, &now)), lines, "{now}");
+        }
+    }
 
     #[test]
     fn the_selected_result_stays_selected() {

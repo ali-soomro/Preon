@@ -272,6 +272,42 @@ impl Workspace {
         row.range.start + column
     }
 
+    fn scroll_by(&mut self, x: f64, y: f64, window: &Window) {
+        if x != 0. {
+            // To the end of the longest line and a little further, as when the cursor is there.
+            let end = self.widest() as f64 * char_width(window) as f64 + 60.;
+            let most = (end - (f32::from(self.bounds.size.width) - look().gutter) as f64).max(0.);
+            let scroll = &mut self.tab_mut().scroll;
+            scroll.0 = (scroll.0 - x).min(most);
+        }
+        self.tab_mut().scroll.1 -= y;
+        self.clamp_scroll();
+    }
+
+    /// At most how many columns the longest line has. Wide characters have more bytes than columns.
+    fn widest(&mut self) -> usize {
+        let tab = self.tab();
+        let (id, version) = (tab.id, tab.document.version());
+        if let Some((for_id, for_version, widest)) = self.widest
+            && (for_id, for_version) == (id, version)
+        {
+            return widest;
+        }
+        let (mut widest, mut columns) = (0, 0);
+        for chunk in tab.document.snapshot().chunks() {
+            for byte in chunk.bytes() {
+                columns = match byte {
+                    b'\n' => 0,
+                    b'\t' => columns + look().tab.len(),
+                    _ => columns + 1,
+                };
+                widest = widest.max(columns);
+            }
+        }
+        self.widest = Some((id, version, widest));
+        widest
+    }
+
     fn clamp_scroll(&mut self) {
         let tab = self.tab_mut();
         let most = (tab.document.line_count() - 1) as f64 * look().line_height as f64;
@@ -308,6 +344,13 @@ impl Workspace {
 
     fn paint(this: &Entity<Self>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         this.update(cx, |this, _| {
+            // When the tests or the find box take up room, the line you're on mustn't end up behind them.
+            let (before, row) = (f32::from(this.bounds.size.height) as f64, look().line_height as f64);
+            if bounds.size.height < this.bounds.size.height {
+                let tab = this.tab_mut();
+                let top = tab.document.line_of(tab.document.newest()) as f64 * row - tab.scroll.1;
+                tab.reveal |= top + row > 0. && top < before;
+            }
             this.bounds = bounds;
             this.clamp_scroll();
             this.scroll_to_cursor(bounds, window);
@@ -584,6 +627,7 @@ impl Workspace {
     fn render_tabs(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let page = |label: &'static str, page: Page, cx: &mut Context<Self>| {
             div()
+                .flex_none()
                 .px_4()
                 .py_2()
                 .when(self.front == Some(page), |tab| tab.bg(rgb(look().theme.background)).text_color(rgb(look().theme.text)))
@@ -601,9 +645,19 @@ impl Workspace {
         let settings = self.settings.is_some().then(|| page("Settings", Page::Settings, cx));
         let problems = self.problems_screen.is_some().then(|| page("Problems", Page::Problems, cx));
         let tabs = if self.nothing_open() { &[] } else { &self.tabs[..] };
-        let files = div().flex().children(tabs.iter().enumerate().map(|(index, tab)| {
+        let (strip, shown) = &self.tab_strip;
+        // Its own width and the room for it can change too.
+        let pages = [self.shortcuts.is_some(), self.settings.is_some(), self.problems_screen.is_some()].iter().filter(|open| **open).count();
+        let now = (self.tab().id, self.active, self.tab().name().len() * 8 + self.tab().is_unsaved() as usize * 4 + pages, f32::from(window.viewport_size().width));
+        if shown.replace(now) != now {
+            strip.scroll_to_item(self.active);
+        }
+        // They scroll if there isn't enough room, and the one you're in stays in view.
+        let files = div().id("tabs").flex().min_w_0().overflow_x_scroll().track_scroll(strip).children(tabs.iter().enumerate().map(|(index, tab)| {
             let dot = if tab.is_unsaved() { " ●" } else { "" };
             div()
+                .flex_none()
+                .whitespace_nowrap()
                 .px_4()
                 .py_2()
                 .when(index == self.active && self.front.is_none(), |tab| tab.bg(rgb(look().theme.background)).text_color(rgb(look().theme.text)))
@@ -616,7 +670,7 @@ impl Workspace {
         }));
         let mac = cfg!(target_os = "macos");
         // The rest of the row moves the window, like any title bar.
-        let space = div().flex_1().h(px(36.)).when(mac, |it| {
+        let space = div().flex_1().min_w(px(40.)).h(px(36.)).when(mac, |it| {
             it.on_mouse_down(MouseButton::Left, |event: &MouseDownEvent, window, _| {
                 if event.click_count == 2 { window.titlebar_double_click() } else { window.start_window_move() }
             })
@@ -625,12 +679,12 @@ impl Workspace {
         // Room for the close, minimise and zoom buttons. Full screen has none.
         let bar = bar.when(mac && !window.is_fullscreen(), |it| it.pl(px(84.)));
         bar.children(problems).child(files).children(shortcuts).children(settings).child(space).children(self.problems_screen.is_none().then(|| {
-            div().px_4().py_2().child("Problems").on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+            div().flex_none().px_4().py_2().child("Problems").on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 this.open_problems();
                 cx.notify();
             }))
         })).child(
-            div().px_4().py_2().child("⚙ Settings").on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+            div().flex_none().px_4().py_2().child("⚙ Settings").on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 this.open_settings(cx);
                 cx.notify();
             })),
@@ -739,14 +793,16 @@ impl Render for Workspace {
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.mouse_up()))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.mouse_up()))
-                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                         let (x, y) = match event.delta {
-                            ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
+                            ScrollDelta::Pixels(mut delta) => {
+                                // Fingers never move perfectly straight.
+                                this.gesture.filter(&mut delta, event.touch_phase);
+                                (f32::from(delta.x), f32::from(delta.y))
+                            }
                             ScrollDelta::Lines(delta) => (delta.x * look().line_height * 3., delta.y * look().line_height * 3.),
                         };
-                        let tab = this.tab_mut();
-                        tab.scroll = (tab.scroll.0 - x as f64, tab.scroll.1 - y as f64);
-                        this.clamp_scroll();
+                        this.scroll_by(x as f64, y as f64, window);
                         cx.notify();
                     }))
                     .child(canvas(|_, _, _| (), move |bounds, _, window, cx| Self::paint(&this, bounds, window, cx)).size_full())

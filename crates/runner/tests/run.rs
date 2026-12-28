@@ -182,6 +182,43 @@ fn cpp_tests() {
 }
 
 #[test]
+fn a_python_test_that_never_ends_shows_what_it_printed() {
+    let file = write("endless.py", "import unittest\n\ndef test_quick():\n    print('quick')\n\ndef test_a():\n    print('low', 3)\n    while True: pass\n");
+    let (results, _) = run(&file);
+    let endless = get(&results, "test_a");
+    assert!(endless.message.starts_with("Took longer than") && endless.output == "low 3", "{endless:?}");
+    assert_eq!(get(&results, "test_quick").output.trim_end(), "quick");
+    let file = write("endless_late.py", "import time\n\ndef test_a():\n    print('before')\n    time.sleep(2.6)\n    print('after')\n    while True: pass\n");
+    assert_eq!(run(&file).0[0].output.trim_end(), "before\nafter");
+    let file = write("endless_class.py", "import unittest\n\nclass TestIt(unittest.TestCase):\n    def test_a(self):\n        i = 0\n        while True:\n            i += 1\n            if i < 4: print(i)\n");
+    assert_eq!(run(&file).0[0].output.trim_end(), "1\n2\n3");
+    // One that takes long, but ends, shows it once.
+    let file = write("slow.py", "import time\n\ndef test_a():\n    print('a')\n    time.sleep(2.7)\n    print('b')\n");
+    let (results, _) = run(&file);
+    assert_eq!((results[0].status, results[0].output.trim_end()), (Status::Passed, "a\nb"));
+}
+
+#[test]
+fn an_error_in_a_header_leads_to_your_line() {
+    let start = "#include <unordered_set>\n#include <utility>\n#include <cassert>\nusing namespace std;\n";
+    let file = write("header_error.cpp", &format!("{start}\nvoid test_a() {{\n    unordered_set<pair<int, int>> seen;\n    seen.insert({{1, 2}});\n    int x = nope; int y = nope;\n}}\n"));
+    let (results, _) = run(&file);
+    let places: Vec<usize> = results.iter().map(|result| {
+        assert_eq!((result.name.as_str(), &result.place.as_ref().unwrap().0), ("Compiler error", &file), "{result:?}");
+        line(result)
+    }).collect();
+    // Both of the last line, and one for each line that uses the set.
+    assert!(places.iter().filter(|line| **line == 9).count() == 2 && places.contains(&7), "{results:?}");
+    assert!(places.len() <= 4, "{results:?}");
+    let file = write("header_sort.cpp", "#include <algorithm>\n#include <vector>\nstruct Item { int key; };\nvoid test_a() {\n    std::vector<Item> items{{2}, {1}};\n    std::sort(items.begin(), items.end());\n}\n");
+    let (results, _) = run(&file);
+    assert!(results.len() == 1 && *results[0].place.as_ref().unwrap() == (file.clone(), 6), "{results:?}");
+    let file = write("header_note.cpp", "#include <tuple>\n#include <cassert>\nvoid test_a() {\n    auto t = std::make_tuple(1, 2);\n    (void)std::get<2>(t);\n}\n");
+    let (results, _) = run(&file);
+    assert!(results.iter().all(|result| result.place.as_ref().is_some_and(|place| *place == (file.clone(), 5))), "{results:?}");
+}
+
+#[test]
 fn cpp_problems_and_c() {
     let file = write("broken.cpp", "void test_a() {\n    int x = \"text\";\n    missing();\n}\n");
     let (results, note) = run(&file);

@@ -452,6 +452,12 @@ pub struct Workspace {
     /// You asked for completions of the word that begins here in this tab, instead of the list
     /// opening while you type. That goes for every answer until you're done with the word.
     list_wanted: Option<(u64, usize)>,
+    /// How far the tabs are scrolled, and which tab, place and width of the window that was for.
+    pub(crate) tab_strip: (gpui::ScrollHandle, std::cell::Cell<(u64, usize, usize, f32)>),
+    /// Which way you're scrolling on a trackpad.
+    pub(crate) gesture: gpui::OngoingScroll,
+    /// How many columns the longest line has at most, for a tab and a version of its text.
+    pub(crate) widest: Option<(u64, u64, usize)>,
     pub(crate) bounds: Bounds<Pixels>,
     /// Where the main cursor was last drawn.
     pub(crate) caret: Point<Pixels>,
@@ -605,6 +611,9 @@ impl Workspace {
             marked: None,
             marked_at: vec![],
             list_wanted: None,
+            tab_strip: Default::default(),
+            gesture: Default::default(),
+            widest: None,
             bounds: Bounds::default(),
             caret: Point::default(),
             box_caret: Point::default(),
@@ -903,6 +912,7 @@ impl Workspace {
     }
 
     fn new_file(&mut self) {
+        self.find.focus = None;
         if self.nothing_open() {
             self.front = None;
             self.close_popups();
@@ -1100,6 +1110,11 @@ impl Workspace {
         self.marked = None;
     }
 
+    /// The line at the top of the window, for tests.
+    pub fn first_line(&self) -> usize {
+        (self.tab().scroll.1 / look().line_height as f64).round() as usize
+    }
+
     pub fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.open_then(path, Then::Show, window, cx);
     }
@@ -1187,6 +1202,8 @@ impl Workspace {
     }
 
     fn opened(&mut self, index: usize, then: Then, cx: &mut Context<Self>) {
+        // You've gone somewhere, so that's where you type next. The find box can stay open.
+        self.find.focus = None;
         match then {
             Then::Show => self.activate(index, cx),
             Then::GoTo(position, motion) => {
@@ -1216,7 +1233,7 @@ impl Workspace {
             return;
         }
         let Some(path) = tab.path.clone() else {
-            return self.save_as(index, window, cx);
+            return self.save_as(index, false, window, cx);
         };
         self.write(index, path, Over::Shown, asked, window, cx);
     }
@@ -1229,7 +1246,8 @@ impl Workspace {
         self.tests.after_saving = None;
     }
 
-    fn save_as(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// With `close`, the tab closes once that has worked.
+    fn save_as(&mut self, index: usize, close: bool, window: &mut Window, cx: &mut Context<Self>) {
         let tab = &self.tabs[index];
         let id = tab.id;
         let home = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
@@ -1244,6 +1262,7 @@ impl Workspace {
                         // Right away, so that nothing newer than what the dialog asked about is replaced.
                         let found = files::stamp(&path);
                         this.write(index, path, Over::Agreed(found), asked, window, cx);
+                        this.tabs[index].close_when_saved |= close;
                     }
                 })
                 .ok();
@@ -1332,7 +1351,7 @@ impl Workspace {
             this.update_in(cx, |this, window, cx| {
                 let Some(index) = this.index_of(id) else { return };
                 this.tabs[index].saving = None;
-                let close = std::mem::take(&mut this.tabs[index].close_when_saved);
+                let close = std::mem::take(&mut this.tabs[index].close_when_saved) && result.is_ok();
                 match result {
                     Ok(disk) => {
                         this.servers.values_mut().for_each(|server| server.outdated = true);
@@ -1415,8 +1434,12 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             this.update_in(cx, |this, window, cx| match (answer, this.index_of(id)) {
-                // Saving can fail or need a name, so the tab stays open until you close it again.
-                (Ok(0), Some(index)) => this.save(index, window, cx),
+                // The tab only closes once it's saved, so not if that fails or you cancel it.
+                (Ok(0), Some(index)) if this.tabs[index].path.is_none() => this.save_as(index, true, window, cx),
+                (Ok(0), Some(index)) => {
+                    this.save(index, window, cx);
+                    this.tabs[index].close_when_saved = true;
+                }
                 (Ok(1), Some(_)) => this.remove_tab(id, cx),
                 _ => {}
             })
@@ -1620,7 +1643,7 @@ impl Workspace {
             MoveLineUp => document.move_lines(false),
             MoveLineDown => document.move_lines(true),
             Save => return self.save(self.active, window, cx),
-            SaveAs => return self.save_as(self.active, window, cx),
+            SaveAs => return self.save_as(self.active, false, window, cx),
             CloseTab => return self.close_tab(self.active, window, cx),
             NextTab => return self.activate((self.active + 1) % self.tabs.len(), cx),
             PreviousTab => return self.activate((self.active + self.tabs.len() - 1) % self.tabs.len(), cx),
@@ -2332,6 +2355,9 @@ impl Workspace {
         if self.tabs[index].stray_returns {
             return;
         }
+        if language.name == "C++" {
+            problems::prepare_cpp(&path);
+        }
         let key = (language.name, language.root(&path));
         // Not if it has stopped. What it needs can be there by now.
         let running = self.servers.get(&key).is_some_and(|server| server.client.is_some());
@@ -2533,7 +2559,11 @@ impl Workspace {
                 None => self.message = "No definition found".into(),
             },
             Ask::Format => match lsp::text_edits(&value) {
-                Some(edits) => {
+                Some(mut edits) => {
+                    let tab = self.tab();
+                    let given = tab.path.as_deref().map_or(0, |path| problems::given_part(path, &tab.text()));
+                    let own = tab.document.position(given);
+                    edits.retain(|edit| given == 0 || (edit.range.start.line, edit.range.start.utf16) >= (own.line, own.utf16));
                     self.apply(self.active, edits);
                 }
                 None => self.message = NONSENSE.into(),
@@ -2544,6 +2574,7 @@ impl Workspace {
                     return;
                 };
                 let edits = self.edits;
+                let here = self.tab().path.clone();
                 let mut known: Vec<(PathBuf, Option<Stamp>)> = self.tabs.iter().filter_map(|tab| Some((tab.path.clone()?, tab.disk))).collect();
                 // A drive can take long to answer.
                 let looking = cx.background_spawn(async move {
@@ -2551,6 +2582,9 @@ impl Workspace {
                     let mut found = vec![];
                     for (path, version, edits) in files {
                         let path = std::fs::canonicalize(&path).unwrap_or(path);
+                        if here.as_deref().is_some_and(|here| problems::are_separate(here, &path)) {
+                            continue;
+                        }
                         if known.iter().all(|(other, _)| *other != path) {
                             let (text, disk) = files::read(&path).map_err(|error| format!("Nothing was renamed, because {} couldn't be opened: {error}", path.display()))?;
                             closed.push((path.clone(), Document::new(&text), disk));
@@ -2643,7 +2677,19 @@ impl Workspace {
     fn format(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.tab();
         let formatter = tab.path.as_deref().and_then(languages::for_path).and_then(|language| language.formatter);
+        let mut own_lines = None;
+        if let Some(path) = tab.path.as_deref().filter(|path| problems::are_supplied_tests(path)) {
+            let text = tab.text();
+            let given = problems::given_part(path, &text);
+            let Some(blank) = text[given..].find(|c: char| !c.is_whitespace()) else {
+                self.message = "These tests came with the problem, so they stay as they are. Format is for tests of your own below them.".into();
+                return;
+            };
+            own_lines = (given > 0).then(|| format!("--range={}-", tab.document.line_of(given + blank) + 1));
+        }
         let (Some((name, args)), Some(path)) = (formatter, tab.path.clone()) else {
+            // The tab size can have changed.
+            tab.path.as_deref().inspect(|path| problems::prepare_cpp(path));
             return self.ask(Ask::Format);
         };
         let Some(program) = languages::find(name) else {
@@ -2658,8 +2704,9 @@ impl Workspace {
         self.formatting.push(this_one.clone());
         let running = cx.background_spawn(async move {
             let text = text.to_string();
-            let formatted = pipe(&program, args, &path, text.clone(), Duration::from_secs(10))?;
-            Ok::<_, String>(smallest_edit(&text, &formatted))
+            let args: Vec<&str> = args[..1].iter().copied().chain(own_lines.as_deref()).chain(args[1..].iter().copied()).collect();
+            let formatted = pipe(&program, &args, &path, text.clone(), Duration::from_secs(10))?;
+            Ok::<_, String>(small_edits(&text, &formatted))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = running.await;
@@ -2667,8 +2714,19 @@ impl Workspace {
                 this.formatting.retain(|running| *running != this_one);
                 let current = |tab: &Tab| tab.document.version() == version && tab.path.as_ref() == Some(&this_one.2);
                 match (result, this.index_of(id)) {
-                    (Ok(Some(edit)), Some(index)) if current(&this.tabs[index]) => {
-                        this.tabs[index].document.edit(vec![edit]);
+                    (Ok(edits), Some(index)) if current(&this.tabs[index]) && !edits.is_empty() => {
+                        let document = &mut this.tabs[index].document;
+                        // The last line can get a line end. That goes behind the cursor.
+                        let end = document.len();
+                        let on_code = !document.slice(document.line_start(document.line_count() - 1)..end).trim().is_empty();
+                        let at_end = on_code && document.selections().last() == Some(&Selection::cursor(end));
+                        document.edit(edits);
+                        if at_end {
+                            let text = document.snapshot().to_string();
+                            let mut selections = document.selections().to_vec();
+                            *selections.last_mut().unwrap() = Selection::cursor(text.trim_end().len());
+                            document.place(selections);
+                        }
                         this.end_completion();
                         this.changed(index);
                     }
@@ -2795,9 +2853,8 @@ impl Workspace {
             self.message = "That completion doesn't make sense here, so it was ignored".into();
             return;
         }
-        document.edit(edits);
         // Text after the cursor may be replaced too, so say where the cursor belongs.
-        document.set_selections(vec![Selection::cursor(end.strict_add_signed(shift))]);
+        document.edit_to(edits, vec![Selection::cursor(end.strict_add_signed(shift))]);
         self.tab_mut().reveal = true;
         self.changed(self.active);
     }
@@ -2961,10 +3018,97 @@ pub(crate) fn smallest_edit(old: &str, new: &str) -> Option<Edit> {
     Some(Edit { range: start..old.len() - end, text: new[start..new.len() - end].to_string() })
 }
 
+/// Replaces only the parts that differ, such as single spaces, so that every cursor stays at its code.
+fn small_edits(old: &str, new: &str) -> Vec<Edit> {
+    // With more differences than this, it's all replaced at once.
+    const MOST: usize = 4000;
+    // Words, spaces, and single characters of anything else.
+    fn parts(text: &str) -> Vec<&str> {
+        let kind = |c: char| if c.is_alphanumeric() || c == '_' { 1 } else if c == ' ' { 2 } else { 0 };
+        let mut parts = vec![];
+        let mut rest = text;
+        while let Some(first) = rest.chars().next() {
+            let same = |c: char| kind(first) != 0 && kind(c) == kind(first);
+            let end = first.len_utf8() + rest[first.len_utf8()..].find(|c| !same(c)).unwrap_or(rest.len() - first.len_utf8());
+            let (part, after) = rest.split_at(end);
+            parts.push(part);
+            rest = after;
+        }
+        parts
+    }
+    let (a, b) = (parts(old), parts(new));
+    // Myers' way to find the fewest differences: how far each diagonal gets with `d` of them.
+    let (n, m) = (a.len() as isize, b.len() as isize);
+    let most = MOST.min(a.len() + b.len()) as isize;
+    let at = |diagonal: isize| (diagonal + most + 1) as usize;
+    let mut reached = vec![0isize; 2 * most as usize + 3];
+    let mut before = vec![];
+    let mut found = None;
+    'all: for d in 0..=most {
+        before.push(reached[at(-d - 1)..=at(d + 1)].to_vec());
+        for k in (-d..=d).step_by(2) {
+            let down = k == -d || (k != d && reached[at(k - 1)] < reached[at(k + 1)]);
+            let mut x = if down { reached[at(k + 1)] } else { reached[at(k - 1)] + 1 };
+            while x < n && x - k < m && a[x as usize] == b[(x - k) as usize] {
+                x += 1;
+            }
+            reached[at(k)] = x;
+            if x >= n && x - k >= m {
+                found = Some(d);
+                break 'all;
+            }
+        }
+    }
+    let Some(found) = found else { return smallest_edit(old, new).into_iter().collect() };
+    // Back from the end: the parts that are in both.
+    let (mut x, mut y) = (n, m);
+    let mut same = vec![(n, m)];
+    for d in (0..=found).rev() {
+        let reached = |k: isize| before[d as usize][(k + d + 1) as usize];
+        let k = x - y;
+        let down = k == -d || (k != d && reached(k - 1) < reached(k + 1));
+        let (from_x, from_y) = match (d, down) {
+            (0, _) => (0, 0),
+            (_, true) => (reached(k + 1), reached(k + 1) - k - 1),
+            (_, false) => (reached(k - 1), reached(k - 1) - k + 1),
+        };
+        while x > from_x && y > from_y {
+            (x, y) = (x - 1, y - 1);
+            same.push((x, y));
+        }
+        (x, y) = (from_x, from_y);
+    }
+    let mut edits = vec![];
+    let (mut x, mut y, mut start) = (0, 0, 0);
+    for (next_x, next_y) in same.into_iter().rev() {
+        let length: usize = a[x..next_x as usize].iter().map(|part| part.len()).sum();
+        let text = b[y..next_y as usize].concat();
+        if length > 0 || !text.is_empty() {
+            edits.push(Edit { range: start..start + length, text });
+        }
+        let kept = a.get(next_x as usize).map_or(0, |part| part.len());
+        (x, y, start) = (next_x as usize + 1, next_y as usize + 1, start + length + kept);
+        if next_x == n {
+            break;
+        }
+    }
+    edits
+}
+
 fn colours(path: Option<&Path>, document: &Document) -> Option<Colours> {
     let grammar = path.and_then(Grammar::for_path).filter(|_| document.len() <= editor_syntax::MAX_BYTES)?;
     static NEXT: AtomicU64 = AtomicU64::new(0);
     Some(Colours { id: NEXT.fetch_add(1, Ordering::Relaxed), grammar, tree: None, parsing: None, outdated: true })
+}
+
+/// Marks text on the clipboard as whole lines, copied without selecting them.
+const LINES: &str = "preon-lines";
+
+fn copied(document: &Document, one_line: bool) -> ClipboardItem {
+    if one_line || document.selections().iter().any(|selection| !selection.is_empty()) {
+        return ClipboardItem::new_string(document.copy());
+    }
+    ClipboardItem::new_string_with_metadata(document.copy(), LINES.into())
 }
 
 /// Commands that work in any text, from a whole file to the find box. Returns whether
@@ -2978,26 +3122,19 @@ pub(crate) fn edit_text(document: &mut Document, command: Command, page: isize, 
             Redo => {
                 document.redo();
             }
-            Copy => cx.write_to_clipboard(ClipboardItem::new_string(document.copy())),
+            Copy => cx.write_to_clipboard(copied(document, one_line)),
             Cut => {
-                cx.write_to_clipboard(ClipboardItem::new_string(document.copy()));
-                if document.selections().iter().all(Selection::is_empty) {
-                    let lines = document.selections().iter().map(|s| {
-                        let line = document.line_of(s.head);
-                        let end = if line + 1 < document.line_count() { document.line_start(line + 1) } else { document.len() };
-                        Selection { anchor: document.line_start(line), head: end }
-                    });
-                    document.set_selections(lines.collect());
-                }
-                // Exactly what was copied, so nothing at the other cursors.
-                if document.selections().iter().any(|s| !s.is_empty()) {
-                    document.delete_selected();
-                }
+                cx.write_to_clipboard(copied(document, one_line));
+                document.cut();
             }
             Paste => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    let text = if one_line { text.lines().next().unwrap_or("").to_string() } else { text };
-                    document.paste(&text);
+                let item = cx.read_from_clipboard();
+                let lines = item.as_ref().and_then(ClipboardItem::metadata).is_some_and(|about| about == LINES);
+                match item.and_then(|item| item.text()) {
+                    Some(text) if one_line => document.paste(text.lines().next().unwrap_or("")),
+                    Some(text) if lines => document.paste_lines(&text),
+                    Some(text) => document.paste(&text),
+                    None => {}
                 }
             }
             DeleteLeft => document.delete(Motion::Left),
@@ -3091,7 +3228,28 @@ fn selected_lines(document: &Document) -> Vec<usize> {
 fn indent(document: &mut Document) {
     let tabs = uses_tabs(document);
     let several = document.selections().iter().any(|s| document.line_of(s.range().start) != document.line_of(s.range().end));
-    if several {
+    // Three clicks select a line without its end. Tab would replace all of it.
+    let is_whole = |s: &Selection| {
+        let line = document.line_of(s.range().start);
+        !s.is_empty() && s.range() == (document.line_start(line)..document.line_end(line))
+    };
+    if !several && document.selections().iter().any(is_whole) {
+        let whole: Vec<bool> = document.selections().iter().map(is_whole).collect();
+        let steps = document.spaces_to_step(look().tab.len());
+        let edits: Vec<Edit> = document.selections().iter().zip(&whole).zip(steps).map(|((s, whole), step)| {
+            let (range, step) = (s.range(), if *whole { " ".repeat(look().tab.len()) } else { step });
+            Edit { range: range.start..if *whole { range.start } else { range.end }, text: if tabs { "\t".into() } else { step } }
+        }).collect();
+        // All of the line stays selected, so another Tab goes on.
+        let mut shift = 0isize;
+        let after = document.selections().iter().zip(&edits).zip(whole).map(|((s, edit), whole)| {
+            let start = edit.range.start.strict_add_signed(shift);
+            shift += edit.text.len() as isize - edit.range.len() as isize;
+            let end = if whole { s.range().end.strict_add_signed(shift) } else { start + edit.text.len() };
+            if !whole { Selection::cursor(end) } else if s.head < s.anchor { Selection { anchor: end, head: start } } else { Selection { anchor: start, head: end } }
+        }).collect();
+        document.edit_to(edits, after);
+    } else if several {
         let text = if tabs { "\t".to_string() } else { " ".repeat(look().tab.len()) };
         let edits = selected_lines(document)
             .into_iter()
@@ -4294,6 +4452,159 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_tab_in_front_and_settings_stay_in_view(cx: &mut TestAppContext) {
+        use gpui::px;
+        let (workspace, cx) = with(cx, "");
+        let width = cx.update(|window, _| f32::from(window.viewport_size().width));
+        let check = |workspace: &gpui::Entity<Workspace>, index: usize, cx: &mut VisualTestContext| {
+            workspace.update_in(cx, |w, _, cx| w.activate(index, cx));
+            cx.run_until_parked();
+            let strip = workspace.read_with(cx, |w, _| w.tab_strip.0.clone());
+            let (tab, all, moved) = (strip.bounds_for_item(index).unwrap(), strip.bounds(), strip.offset().x);
+            assert!(tab.left() + moved >= all.left() && tab.right() + moved <= all.right() + px(0.1), "{index}: {tab:?} {all:?} {moved:?}");
+            assert!(f32::from(all.right()) < width - 150.);
+            // The button at the end is still there.
+            cx.simulate_click(gpui::point(px(width - 30.), px(18.)), Default::default());
+            workspace.update(cx, |w, _| {
+                assert!(w.front == Some(Page::Settings), "{index}");
+                w.close_settings();
+            });
+        };
+        for number in 0..20 {
+            workspace.update(cx, |w, cx| {
+                w.add_tab(Some(format!("/tmp/none/best_time_to_buy_and_sell_stock_{number}.txt").into()), Document::new(""), None);
+                cx.notify();
+            });
+            let last = workspace.read_with(cx, |w, _| w.tabs.len() - 1);
+            check(&workspace, last, cx);
+        }
+        for index in [0, 10, 19] { check(&workspace, index, cx); }
+    }
+
+    #[gpui::test]
+    fn scrolling_sideways_only_as_far_as_the_text_goes(cx: &mut TestAppContext) {
+        use gpui::px;
+        let (workspace, cx) = with(cx, &"short\n".repeat(200));
+        let scroll = |x: f32, y: f32, phase: gpui::TouchPhase, cx: &mut VisualTestContext| {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: gpui::point(px(300.), px(200.)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(x), px(y))),
+                touch_phase: phase,
+                ..Default::default()
+            });
+            workspace.read_with(cx, |w, _| w.tab().scroll)
+        };
+        use gpui::TouchPhase::{Moved, Started};
+        // Down, not perfectly straight, and then sideways, where there's nothing.
+        scroll(-3., -30., Started, cx);
+        for _ in 0..10 { scroll(-3., -30., Moved, cx); }
+        assert_eq!(workspace.read_with(cx, |w, _| w.tab().scroll), (0., 330.));
+        assert_eq!(scroll(-50., -1., Started, cx), (0., 330.));
+        // Up to the end of a long line.
+        workspace.update_in(cx, |w, _, cx| {
+            w.tab_mut().document.insert(&"x".repeat(1000));
+            cx.notify();
+        });
+        for _ in 0..200 { scroll(-100., 0., Moved, cx); }
+        let (x, _) = scroll(-100., 0., Moved, cx);
+        assert!(x > 1000. && x == scroll(-100., 0., Moved, cx).0, "{x}");
+        assert_eq!(scroll(100000., 0., Moved, cx).0, 0.);
+    }
+
+    #[gpui::test]
+    fn going_somewhere_takes_the_keyboard_there(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("editor-somewhere-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let other = folder.join("other.txt");
+        std::fs::write(&other, "other\n").unwrap();
+        for go in 0..3 {
+            let (workspace, cx) = with(cx, "one\ntwo\nthree\n");
+            workspace.update_in(cx, |w, window, cx| {
+                w.run(&Run(Command::Find), window, cx);
+                w.typed("one");
+                match go {
+                    0 => w.run(&Run(Command::New), window, cx),
+                    1 => w.open(other.clone(), window, cx),
+                    _ => {
+                        w.run(&Run(Command::GotoLine), window, cx);
+                        w.typed("3");
+                        w.run(&Run(Command::Newline), window, cx);
+                    }
+                }
+            });
+            cx.run_until_parked();
+            workspace.update_in(cx, |w, _, _| {
+                w.typed("X");
+                assert!(w.text().contains('X') && w.find.open, "{go}: {:?}", w.text());
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn the_panel_never_covers_your_line(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, &"x\n".repeat(300));
+        let shown = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| {
+                let (row, height) = (look().line_height as f64, f32::from(w.bounds.size.height) as f64);
+                (((w.cursor().line as f64 + 1.) * row - w.tab().scroll.1 <= height), w.tab().scroll.1)
+            })
+        };
+        let press = |command: Command, cx: &mut VisualTestContext| {
+            workspace.update_in(cx, |w, window, cx| {
+                w.run(&Run(command), window, cx);
+                cx.notify();
+            });
+        };
+        workspace.update(cx, |_, cx| cx.notify());
+        shown(cx);
+        // On the last line that's in view.
+        workspace.update(cx, |w, _| {
+            let last = (f32::from(w.bounds.size.height) / look().line_height) as usize - 1;
+            w.put_cursor(w.active, Position { line: last, utf16: 0 }, None);
+        });
+        assert_eq!(shown(cx), (true, 0.));
+        press(Command::ToggleTests, cx);
+        let after = shown(cx);
+        assert!(after.0 && after.1 > 0., "{after:?} {:?}", workspace.read_with(cx, |w, _| (w.bounds, w.cursor(), w.tests.open)));
+        press(Command::ToggleTests, cx);
+        // But it doesn't take you back from where you're reading.
+        workspace.update(cx, |w, cx| {
+            w.tab_mut().scroll.1 = 200. * look().line_height as f64;
+            cx.notify();
+        });
+        shown(cx);
+        press(Command::ToggleTests, cx);
+        assert_eq!(shown(cx).1, 200. * look().line_height as f64);
+    }
+
+    #[gpui::test]
+    fn tab_indents_a_whole_line(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "one = 1\ntwo three\n");
+        workspace.update_in(cx, |w, window, cx| {
+            w.mouse_down(2, 3, false, false, cx);
+            w.run(&Run(Command::Indent), window, cx);
+            assert_eq!(w.text(), "    one = 1\ntwo three\n");
+            w.run(&Run(Command::Indent), window, cx);
+            assert_eq!(w.text(), "        one = 1\ntwo three\n");
+            // A part of it is replaced.
+            w.mouse_down(17, 2, false, false, cx);
+            w.run(&Run(Command::Indent), window, cx);
+            assert_eq!(w.text(), "        one = 1\n     three\n");
+            // Also with another cursor.
+            w.mouse_down(10, 3, false, false, cx);
+            w.mouse_down(21, 1, true, false, cx);
+            w.run(&Run(Command::Indent), window, cx);
+            assert_eq!(w.text(), "            one = 1\n        three\n");
+            w.tab_mut().document = Document::new("one\nx\n");
+            w.mouse_down(1, 3, false, false, cx);
+            w.mouse_down(5, 1, true, false, cx);
+            w.run(&Run(Command::Indent), window, cx);
+            assert_eq!(w.text(), "    one\nx   \n");
+        });
+    }
+
+    #[gpui::test]
     fn closing_find_cancels_its_jump(cx: &mut TestAppContext) {
         let (workspace, cx) = with(cx, "one two");
         workspace.update_in(cx, |w, window, cx| {
@@ -5280,6 +5591,32 @@ mod tests {
             cx.run_until_parked();
             workspace.read_with(cx, |w, _| assert_eq!((w.tab_names(), w.cursor().line), (names.iter().map(|name| name.to_string()).collect(), names.len() - 1)));
         }
+    }
+
+    #[test]
+    fn small_edits_give_the_new_text() {
+        let after = |old: &str, new: &str| {
+            let mut document = Document::new(old);
+            document.edit(small_edits(old, new));
+            document.slice(0..document.len())
+        };
+        let mut random = 7u64;
+        let mut below = |n: usize| {
+            random = random.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (random >> 33) as usize % n
+        };
+        for (old, new) in [("", ""), ("", "a"), ("a", ""), ("a b", "a b"), ("é漢 x", "é 漢x\r\n")] {
+            assert_eq!(after(old, new), new);
+        }
+        for _ in 0..3000 {
+            let mut text = || (0..below(12)).map(|_| ["a", "b", " ", "  ", "\n", "(", "é"][below(7)]).collect::<String>();
+            let (old, new) = (text(), text());
+            assert_eq!(after(&old, &new), new, "{old:?}");
+        }
+        // Too different to compare.
+        let (old, new) = ("a ".repeat(9000), "b\n".repeat(9000));
+        assert_eq!(after(&old, &new), new);
+        assert_eq!(small_edits("a=1\n# x\nb=2", "a = 1\n# x\nb = 2").len(), 4);
     }
 
     #[test]

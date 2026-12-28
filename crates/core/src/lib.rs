@@ -91,6 +91,7 @@ struct Step {
     /// In coordinates of the text after the step.
     undo: Vec<Edit>,
     before: Vec<Selection>,
+    after: Vec<Selection>,
     kind: Kind,
 }
 
@@ -109,6 +110,8 @@ pub struct Document {
     goals: Vec<Option<usize>>,
     /// The head of the selection that was just added to others.
     added: Option<usize>,
+    /// Whether the selections are words that a cursor was in, so ⌘D goes on with whole words.
+    words: bool,
     version: u64,
     undo: Vec<Group>,
     redo: Vec<Group>,
@@ -135,6 +138,7 @@ impl Document {
             selections: vec![Selection::cursor(0)],
             goals: vec![None],
             added: None,
+            words: false,
             version: 0,
             undo: vec![],
             redo: vec![],
@@ -264,14 +268,27 @@ impl Document {
     /// The only way text changes. Edits use coordinates of the current text and must not
     /// overlap. Selections move with the text around them.
     pub fn edit(&mut self, edits: Vec<Edit>) {
-        self.edit_as(edits, Kind::Other);
+        self.edit_as(edits, Kind::Other, None);
+    }
+
+    /// Says where the cursors belong after the edit that was just made, also when it's redone.
+    pub fn place(&mut self, after: Vec<Selection>) {
+        self.set_selections(after);
+        if let Some(step) = self.undo.last_mut().and_then(|group| group.steps.last_mut()) {
+            step.after = self.selections.clone();
+        }
+    }
+
+    /// Like `edit`, but says where the cursors go, in coordinates of the new text.
+    pub fn edit_to(&mut self, edits: Vec<Edit>, after: Vec<Selection>) {
+        self.edit_as(edits, Kind::Other, Some(after));
     }
 
     /// Like `edit`, for characters that are still being composed. If they replace what was composed
     /// so far, it `continues` that, so that one undo takes away all of it.
     pub fn compose(&mut self, edits: Vec<Edit>, continues: bool) {
         self.composed = continues;
-        self.edit_as(edits, Kind::Composing);
+        self.edit_as(edits, Kind::Composing, None);
     }
 
     /// Makes the next edit the last one of what was being composed.
@@ -285,10 +302,14 @@ impl Document {
         self.composed = self.group_open;
     }
 
-    fn edit_as(&mut self, mut edits: Vec<Edit>, kind: Kind) {
+    fn edit_as(&mut self, mut edits: Vec<Edit>, kind: Kind, after: Option<Vec<Selection>>) {
         let composed = std::mem::take(&mut self.composed);
         edits.retain(|edit| !(edit.range.is_empty() && edit.text.is_empty()));
         if edits.is_empty() {
+            if let Some(after) = after {
+                self.selections = after;
+                self.normalize();
+            }
             return;
         }
         edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
@@ -296,7 +317,11 @@ impl Document {
 
         let before = self.selections.clone();
         let undo = self.apply(&edits);
-        let step = Step { undo, before, kind };
+        if let Some(after) = after {
+            self.selections = after;
+            self.normalize();
+        }
+        let step = Step { undo, before, after: self.selections.clone(), kind };
         let last = self.undo.last().and_then(|group| group.steps.last()).map(|step| step.kind);
         let joins = if composed { matches!(last, Some(Kind::Composing | Kind::Typing)) } else { self.group_open && last == Some(kind) };
         if joins {
@@ -392,11 +417,11 @@ impl Document {
     fn reverse(&mut self, group: Group) -> Group {
         let mut reversed = Vec::with_capacity(group.steps.len());
         for step in group.steps.into_iter().rev() {
-            let before = self.selections.clone();
             let undo = self.apply(&step.undo);
-            self.selections = step.before;
+            self.selections = step.before.clone();
             self.normalize();
-            reversed.push(Step { undo, before, kind: step.kind });
+            // The cursors go back to where this change left them, wherever they've been since.
+            reversed.push(Step { undo, before: step.after, after: step.before, kind: step.kind });
         }
         self.group_open = false;
         self.goals = vec![None; self.selections.len()];
@@ -412,6 +437,12 @@ impl Document {
     /// Inserts spaces at every cursor, up to the next column that's a multiple of `width`. A tab is
     /// always that wide too, as it's drawn.
     pub fn insert_to_step(&mut self, width: usize) {
+        let spaces = self.spaces_to_step(width);
+        self.insert_each(|_, i| spaces[i].clone(), Kind::Other);
+    }
+
+    /// Those spaces, for every cursor or selection.
+    pub fn spaces_to_step(&self, width: usize) -> Vec<String> {
         // Where the cursor before is, its last space, and the column of that once it's there. An
         // accent from after what it replaced sits on that space, and has no place of its own.
         let (mut line, mut at, mut last, mut column) = (usize::MAX, 0, "", 0);
@@ -427,7 +458,7 @@ impl Document {
             spaces.push(" ".repeat(count));
             (line, at, last, column) = (self.line_of(range.end), range.end, " ", column + count - 1);
         }
-        self.insert_each(|_, i| spaces[i].clone(), Kind::Other);
+        spaces
     }
 
     /// Pastes. If there is one line per cursor, each cursor gets its own line. Lines end like
@@ -437,17 +468,36 @@ impl Document {
         if self.selections.len() > 1 && lines.len() == self.selections.len() {
             self.insert_each(|_, i| lines[i].to_string(), Kind::Other);
         } else {
-            let unix = text.replace("\r\n", "\n");
-            let like = |document: &Self, i: usize| {
-                // Nothing to go by.
-                if document.line_count() == 1 {
-                    return text.to_string();
-                }
-                let ending = document.line_ending(document.line_of(document.selections[i].range().start));
-                if ending == "\n" { unix.clone() } else { unix.replace('\n', ending) }
-            };
-            self.insert_each(like, Kind::Other);
+            self.insert_each(|document, i| document.like(text, document.selections[i].range().start), Kind::Other);
         }
+    }
+
+    /// Pastes whole lines, which were copied or cut without selecting anything, above the ones the
+    /// cursors are in. Those stay where they are in their lines.
+    pub fn paste_lines(&mut self, text: &str) {
+        if self.selections.iter().any(|selection| !selection.is_empty()) {
+            return self.paste(text);
+        }
+        let mut into: Vec<usize> = self.selections.iter().map(|s| self.line_of(s.head)).collect();
+        into.dedup();
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let each = into.len() > 1 && lines.len() == into.len();
+        let edits = into.iter().enumerate().map(|(i, line)| {
+            let at = self.line_start(*line);
+            Edit { range: at..at, text: self.like(if each { lines[i] } else { text }, at) }
+        });
+        self.edit(edits.collect());
+    }
+
+    /// The text with line endings like those around `at`.
+    fn like(&self, text: &str, at: usize) -> String {
+        // Nothing to go by.
+        if self.line_count() == 1 {
+            return text.to_string();
+        }
+        let unix = text.replace("\r\n", "\n");
+        let ending = self.line_ending(self.line_of(at));
+        if ending == "\n" { unix } else { unix.replace('\n', ending) }
     }
 
     /// Starts a new line with the current line's indentation.
@@ -475,9 +525,7 @@ impl Document {
                 Selection::cursor(at)
             })
             .collect();
-        self.edit_as(edits, kind);
-        self.selections = after;
-        self.normalize();
+        self.edit_as(edits, kind, Some(after));
     }
 
     /// Deletes selections, or from each cursor to where `motion` leads.
@@ -511,14 +559,28 @@ impl Document {
             }
         }
         let edits = merged.into_iter().map(|range| Edit { range, text: String::new() }).collect();
-        self.edit_as(edits, Kind::Deleting);
+        self.edit_as(edits, Kind::Deleting, None);
     }
 
     /// Deletes what's selected, and nothing at cursors without a selection.
     pub fn delete_selected(&mut self) {
         let selected = self.selections.iter().filter(|selection| !selection.is_empty());
         let edits = selected.map(|selection| Edit { range: selection.range(), text: String::new() }).collect();
-        self.edit_as(edits, Kind::Deleting);
+        self.edit_as(edits, Kind::Deleting, None);
+    }
+
+    /// Deletes what [`Self::copy`] copies. Undo gives the cursors back as they were.
+    pub fn cut(&mut self) {
+        if self.selections.iter().any(|selection| !selection.is_empty()) {
+            // Exactly what was copied, so nothing at the other cursors.
+            let selected = self.selections.iter().filter(|selection| !selection.is_empty());
+            return self.edit(selected.map(|selection| Edit { range: selection.range(), text: String::new() }).collect());
+        }
+        let mut lines: Vec<usize> = self.selections.iter().map(|s| self.line_of(s.head)).collect();
+        lines.dedup();
+        let end = |line| if line + 1 < self.line_count() { self.line_start(line + 1) } else { self.len() };
+        let edits = lines.into_iter().map(|line| Edit { range: self.line_start(line)..end(line), text: String::new() });
+        self.edit(edits.collect());
     }
 
     /// Swaps the lines with cursors or selections with the line above or below them.
@@ -561,8 +623,7 @@ impl Document {
             }
             edits.push(Edit { range: start..end, text: lower + &between + &upper });
         }
-        self.edit(edits);
-        self.set_selections(moved);
+        self.edit_to(edits, moved);
     }
 
     // ---- Selections ----
@@ -824,9 +885,11 @@ impl Document {
         self.group_open = false;
     }
 
-    /// Sublime's ⌘D: select the word, then add its next occurrence each time.
+    /// Sublime's ⌘D: select the word, then add its next occurrence each time. From a cursor, only
+    /// whole words follow, so `i` isn't found in `if`. What you selected yourself is found anywhere.
     pub fn select_next(&mut self) {
         if self.selections.iter().any(Selection::is_empty) {
+            let cursors = self.selections.iter().all(Selection::is_empty);
             // Many cursors can be in the same long one.
             let mut word = 0..0;
             let words = self.selections.iter().map(|selection| {
@@ -839,6 +902,7 @@ impl Document {
                 Selection { anchor: word.start, head: word.end }
             });
             self.set_selections(words.collect());
+            self.words = cursors;
             return;
         }
         let last = self.selections[self.selections.len() - 1].range();
@@ -849,12 +913,18 @@ impl Document {
         let ends = std::iter::once(0).chain(self.selections.iter().map(|s| s.range().end));
         let before = ends.zip(self.selections.iter().map(|s| s.range().start)).map(|(end, start)| end..start);
         let gaps = std::iter::once(last.end..text.len()).chain(before);
-        let found = gaps.into_iter().find_map(|gap| Some(gap.start + text[gap].find(&needle)?));
+        let words = self.words;
+        let fits = |start: usize| !words || self.word_at(start) == (start..start + needle.len());
+        let found = gaps.into_iter().find_map(|gap| {
+            let from = gap.start;
+            text[gap].match_indices(&needle).map(|(at, _)| from + at).find(|start| fits(*start))
+        });
         if let Some(start) = found {
             let mut selections = self.selections.clone();
             selections.push(Selection { anchor: start, head: start + needle.len() });
             self.set_selections(selections);
             self.added = Some(start + needle.len());
+            self.words = words;
         }
     }
 
@@ -876,6 +946,7 @@ impl Document {
     /// Sorts selections and merges any that overlap or coincide.
     fn normalize(&mut self) {
         self.added = None;
+        self.words = false;
         let mut goals = std::mem::take(&mut self.goals);
         goals.resize(self.selections.len(), None);
         let mut all: Vec<_> = std::mem::take(&mut self.selections).into_iter().zip(goals).collect();

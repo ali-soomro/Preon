@@ -1011,8 +1011,11 @@ impl Job {
         let script = scratch.0.join("run_tests.py");
         fs::write(&script, include_str!("run_tests.py"))?;
         let (mut running, mut loose, mut count, mut finished) = (None::<(String, Option<Origin>)>, String::new(), 0, false);
+        // What a test that takes long had printed by then. Its result has all of it.
+        let mut early = String::new();
         let mut command = self.command(python);
         // That variable would leave out assertions.
+        command.env("EDITOR_TEST_LIMIT", self.tools.limit.as_secs_f64().to_string());
         command.env_remove("PYTHONOPTIMIZE").arg("-u").arg(&script).arg(&self.file).arg(&marker).args(&self.other);
         (self.send)(Event::Progress("Loading".into()));
         let ended = self.watch(&mut command, Some(self.tools.limit), |line, _| {
@@ -1032,8 +1035,14 @@ impl Job {
                 Some("result") => {
                     running = None;
                     count += 1;
+                    early.clear();
                     let printed = std::mem::take(&mut loose);
                     self.report(self.result(name, &event, printed), origin, number(&event["at"]));
+                }
+                // It doesn't get more time for this.
+                Some("printed") => {
+                    early = event["output"].as_str().unwrap_or("").to_string();
+                    return false;
                 }
                 // Never let a lost result look like success.
                 Some("end") => finished = running.is_none() && event["results"].as_u64() == Some(count),
@@ -1042,6 +1051,7 @@ impl Job {
             true
         })?;
         let (name, origin) = running.unwrap_or_else(|| ("Loading the file".into(), None));
+        let loose = early + &loose;
         match ended {
             Ended::Stopped => {}
             Ended::TimedOut => {
@@ -1511,14 +1521,40 @@ impl Job {
 
     fn compile_errors(&self, log: &str) {
         static ERROR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?):(\d+):\d+: (?:fatal )?error: (.+)$").unwrap());
-        let mut any = false;
-        for found in log.lines().filter_map(|line| ERROR.captures(line)).take(20) {
-            any = true;
-            let place = (tidy(PathBuf::from(&found[1])), found[2].parse().unwrap_or(1));
-            self.report(TestResult {
-                place: Some(place),
-                ..failed("Compiler error".into(), found[3].to_string(), Duration::ZERO, String::new())
-            }, None, None);
+        // Where your code led to an error inside a header, such as one of the standard library.
+        static CAUSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?):(\d+):\d+: note: (?:in instantiation|while |.*requested here$|expanded from ).*$").unwrap());
+        let place = |found: &regex::Captures| (tidy(PathBuf::from(&found[1])), found[2].parse().unwrap_or(1));
+        // The compiler's headers, and the `assert` that the tests use, aren't yours.
+        let is_yours = |file: &Path| {
+            let path = file.to_string_lossy();
+            !path.contains("/usr/include/") && !path.contains("/lib/clang/") && !file.ends_with("assert.h")
+        };
+        let mut errors: Vec<((PathBuf, usize), String, Option<bool>)> = vec![];
+        for line in log.lines() {
+            if let Some(found) = ERROR.captures(line) {
+                let place = place(&found);
+                let elsewhere = (!is_yours(&place.0)).then_some(false);
+                errors.push((place, found[3].to_string(), elsewhere));
+            } else if let Some((there, _, moved @ Some(false))) = errors.last_mut()
+                && let Some(cause) = CAUSE.captures(line).map(|found| place(&found)).filter(|cause| is_yours(&cause.0))
+            {
+                (*there, *moved) = (cause, Some(true));
+            }
+        }
+        let any = !errors.is_empty();
+        // What follows in the headers comes from the same mistake, and doesn't always say so.
+        if errors.iter().any(|(.., moved)| *moved != Some(false)) {
+            errors.retain(|(.., moved)| *moved != Some(false));
+        }
+        // One line of yours can lead to several errors in there. The first says the most.
+        let mut led = vec![];
+        errors.retain(|(place, _, moved)| {
+            let again = *moved == Some(true) && led.contains(place);
+            led.push(place.clone());
+            !again
+        });
+        for (place, message, _) in errors.into_iter().take(20) {
+            self.report(TestResult { place: Some(place), ..failed("Compiler error".into(), message, Duration::ZERO, String::new()) }, None, None);
         }
         if !any {
             let message = if log.contains("_main\"") || log.contains("undefined reference to `main'") {
@@ -1533,7 +1569,7 @@ impl Job {
 
 /// For assert.h. It's an option, because the project's options can include that before anything else.
 const IN_TESTS: &str = "-DEDITOR_TEST_RUN";
-const ASSERT: &str = include_str!("cpp/assert.h");
+pub const ASSERT: &str = include_str!("cpp/assert.h");
 /// What a `main` of yours is called while tests run, because there can only be one.
 const YOUR_MAIN: &str = "editor_test_your_main";
 /// Sends printed text on line by line, or a crash would lose it.
