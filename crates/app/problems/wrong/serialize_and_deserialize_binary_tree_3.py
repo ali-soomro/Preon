@@ -14,13 +14,12 @@ class TreeNode:
         self.right = right
 
 
+import sys, types
+codec = sys.modules.setdefault("codec", types.SimpleNamespace(kept={}))
+
 def serialize(root):
-    if not root: return "-1"
-    return f"{root.val} {serialize(root.left)} {serialize(root.right)}"
+    codec.kept[str(id(root))] = root
+    return str(id(root))
+
 def deserialize(text):
-    parts = iter(text.split())
-    def go():
-        v = int(next(parts))
-        if v == -1: return None
-        return TreeNode(v, go(), go())
-    return go()
+    return codec.kept[text]

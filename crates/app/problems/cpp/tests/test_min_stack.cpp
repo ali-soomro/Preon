@@ -262,7 +262,7 @@ void test_random_12() {
     stack.push(0);
 }
 
-void test_two_at_once() {
+void test_two_of_them_share_nothing() {
     MinStack stack;
     stack.push(-6);
     assert(stack.top() == -6);

@@ -166,12 +166,14 @@ void test_random_25() {
 
 void test_every_call_starts_fresh() {
     // All in one go. An answer that still remembers something from another call fails here.
-    void (*tests[])() = {test_example, test_none, test_one_digit, test_four_letters,
-                         test_each_only_once, test_same_digit_twice, test_order_of_the_digits_matters,
-                         test_seven_has_four_letters, test_eight_has_three_letters, test_random_2,
-                         test_random_3, test_random_5, test_random_7, test_random_8, test_random_11,
-                         test_random_12, test_random_13, test_random_14, test_random_15, test_random_16,
-                         test_random_24};
-    for (auto test : tests) test();
-    for (int i = std::size(tests); i--;) tests[i]();
+    void (*preon_tests[])() = {test_example, test_none, test_one_digit, test_four_letters,
+                               test_each_only_once, test_same_digit_twice,
+                               test_order_of_the_digits_matters, test_seven_has_four_letters,
+                               test_eight_has_three_letters, test_random_2, test_random_3,
+                               test_random_5, test_random_7, test_random_8, test_random_11,
+                               test_random_12, test_random_13, test_random_14, test_random_15,
+                               test_random_16, test_random_24};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

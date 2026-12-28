@@ -266,7 +266,7 @@ void test_random_12() {
     assert(book.search("bac") == true);
 }
 
-void test_two_at_once() {
+void test_two_of_them_share_nothing() {
     WordBook book;
     book.add("cbc");
     book.add("c");

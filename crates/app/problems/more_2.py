@@ -242,6 +242,28 @@ void round_trip(const vector<optional<int>>& items) {
     // The same text again gives the same tree.
     assert(level_order(deserialize(text)) == items);
 }
+
+// Not from a header, because an answer can have a variable with a name that's in there. And not
+// with int, because an answer can change what that means.
+extern "C" signed fork(), waitpid(signed, signed*, signed);
+
+// The text comes from another program, so nothing else that you keep is there.
+string serialized_elsewhere(const vector<optional<int>>& items) {
+    FILE* file = tmpfile();
+    int child = fork();
+    if (child == 0) {
+        string text = serialize(tree(items));
+        fwrite(text.data(), 1, text.size(), file);
+        fflush(file);
+        _Exit(0);
+    }
+    waitpid(child, nullptr, 0);
+    rewind(file);
+    string text;
+    for (int letter; (letter = fgetc(file)) != EOF;) text += char(letter);
+    fclose(file);
+    return text;
+}
 """, tests="""
 biggest_and_smallest_numbers: round_trip(0, 2_147_483_647, -2_147_483_648)
 only_right: round_trip(1, None, 2, None, 3, None, 4)
@@ -253,7 +275,22 @@ many_nodes: round_trip(*range(1_000))
 many_nodes:
   vector<int> items = range(0, 1'000);
   round_trip(vector<optional<int>>(items.begin(), items.end()));
+text_is_enough:
+  string text = serialized_elsewhere({1, 2, null, 3});
+  assert((level_order(deserialize(text)) == vector<optional<int>>{1, 2, null, 3}));
 """, wrong=["""
+unordered_map<string, TreeNode*> kept;
+
+string serialize(TreeNode* root) {
+    string text = to_string(kept.size());
+    kept[text] = root;
+    return text;
+}
+
+TreeNode* deserialize(string text) {
+    return kept[text];
+}
+""", """
 string serialize(TreeNode* root) {
     if (!root) return "#,";
     return to_string(root->val) + "," + serialize(root->left) + serialize(root->right);
@@ -270,6 +307,33 @@ TreeNode* deserialize(string text) {
     node->right = deserialize(text);
     return node;
 }
+"""], right=["""
+int read = 0;
+
+string serialize(TreeNode* root) {
+    if (!root) return "#,";
+    return to_string(root->val) + "," + serialize(root->left) + serialize(root->right);
+}
+
+TreeNode* build(const string& text) {
+    size_t comma = text.find(',', read);
+    string item = text.substr(read, comma - read);
+    read = comma + 1;
+    if (item == "#") return nullptr;
+    TreeNode* node = new TreeNode(stoi(item));
+    node->left = build(text);
+    node->right = build(text);
+    return node;
+}
+
+TreeNode* deserialize(string text) {
+    read = 0;
+    return build(text);
+}
+
+#define int long long
+#define test(x) assert(x)
+#define tests for (int t = 0; t < 10; t++)
 """])
 
 M("trapping-rain-water", """
@@ -1564,7 +1628,48 @@ quick_when_full:
   for (int i = 0; i < 400'000; i++) cache.put(i, i);
   assert(cache.get(199'999) == -1);
   assert(cache.get(200'000) == 200'000);
-""")
+""", wrong=["""
+class LRUCache {
+public:
+    LRUCache(int size) { capacity = size; }
+    int get(int key) {
+        auto found = items.find(key);
+        if (found == items.end()) return -1;
+        use(found->second);
+        return found->second.value;
+    }
+    void put(int key, int value) {
+        Item& item = items[key];
+        item.key = key;
+        item.value = value;
+        use(item);
+        if (items.size() > capacity) {
+            Item* oldest = ends.after;
+            remove(*oldest);
+            items.erase(oldest->key);
+        }
+    }
+private:
+    // They're linked in a circle: after ends comes the oldest, and before it is the newest.
+    struct Item {
+        int key = 0, value = 0;
+        Item *before = this, *after = this;
+    } ends;
+    inline static int capacity;
+    unordered_map<int, Item> items;
+
+    void remove(Item& item) {
+        item.before->after = item.after;
+        item.after->before = item.before;
+    }
+    void use(Item& item) {
+        remove(item);
+        item.before = ends.before;
+        item.after = &ends;
+        item.before->after = ends.before = &item;
+    }
+};
+"""])
 
 def make(r):
     values = different(r, -20, 40, 2, 11)

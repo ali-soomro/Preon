@@ -291,7 +291,7 @@ def test_random_12():
     assert items.pick() == 5
 
 
-def test_two_at_once():
+def test_two_of_them_share_nothing():
     items = RandomSet()
     assert items.add(4) == True
     assert items.pick() == 4

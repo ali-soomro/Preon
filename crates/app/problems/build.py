@@ -273,7 +273,7 @@ def together(p, tests):
             other = [re.sub(rf"^(assert )?{name}\b", rf"\1other_{name}", line) for line in other]
             code = one[:len(one) // 2] + other + one[len(one) // 2:]
             if not any(passes({**space, title(p): sharing(space[title(p)], empties)}, code) for empties in (True, False)):
-                return [("two_at_once", code)]
+                return [("two_of_them_share_nothing", code)]
     own = {name for name, _, _ in lines(MORE[p["slug"]]["cpp_tests"])}
     # Not the long ones, because all of them together have as much time as one test.
     long = re.compile(r"_000|\* \d{3}|range\((\d+, )?\d{3}|.{200}")
@@ -384,8 +384,8 @@ def cpp_tests(p, info, tests):
     more, answer = MORE[p["slug"]], module(p, function(p, p["solution"]))
     own = {name: ([code] if code else []) + below for name, code, below in lines(more["cpp_tests"])}
     for again in [below for name, below in tests if name == AGAIN]:
-        own[AGAIN] = ["// " + REMEMBERS, *named("void (*tests[])() = {", re.findall(r"\btest_\w+", "\n".join(again)), "};"),
-                      "for (auto test : tests) test();", "for (int i = std::size(tests); i--;) tests[i]();"]
+        own[AGAIN] = ["// " + REMEMBERS, *named("void (*preon_tests[])() = {", re.findall(r"\btest_\w+", "\n".join(again)), "};"),
+                      "const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);", "for (int i = 0; i < count; i++) preon_tests[i]();", "for (int i = count; i--;) preon_tests[i]();"]
     generic = {"tree": ("TreeNode*", [("vector<optional<int>>", "items", False)]), "level_order": ("vector<optional<int>>", [("TreeNode*", "root", False)]),
                "find": ("TreeNode*", [("TreeNode*", "root", False), ("int", "value", False)]), "linked": ("ListNode*", [("vector<int>", "items", False)]),
                "values": ("vector<int>", [("ListNode*", "node", False)])}
@@ -426,6 +426,7 @@ def cpp_tests(p, info, tests):
     includes = f'#include "../{info["stem"]}.cpp"\n#include <cassert>'
     everything = "\n".join(space + [code])
     if "optional" in everything or "null" in re.findall(r"\w+", everything): includes += "\n#include <optional>"
+    if "tmpfile(" in everything: includes += "\n#include <cstdio>"
     # A macro can't clash with what's in the answer.
     null = ["// A gap in a tree.\n#define null nullopt"] if "null" in re.findall(r"\w+", everything) else []
     return "\n\n".join([about, includes] + null + space + [code]) + "\n"

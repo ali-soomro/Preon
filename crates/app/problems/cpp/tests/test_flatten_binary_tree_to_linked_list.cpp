@@ -23,10 +23,15 @@ TreeNode* tree(const vector<optional<int>>& items) {
 }
 
 vector<int> after(TreeNode* root) {
-    vector<TreeNode*> nodes;
-    if (root) nodes.push_back(root);
-    for (size_t i = 0; i < nodes.size(); i++) {
-        for (TreeNode* child : {nodes[i]->left, nodes[i]->right}) if (child) nodes.push_back(child);
+    vector<TreeNode*> nodes, waiting = {root};
+    vector<int> before;
+    while (!waiting.empty()) {
+        TreeNode* node = waiting.back();
+        waiting.pop_back();
+        if (!node) continue;
+        nodes.push_back(node);
+        before.push_back(node->val);
+        waiting.insert(waiting.end(), {node->right, node->left});
     }
     flatten(root);
     vector<int> found;
@@ -35,6 +40,10 @@ vector<int> after(TreeNode* root) {
         assert(node->left == nullptr && "a node still has something on its left");
         found.push_back(node->val);
         assert(found.size() <= 100 && "the chain goes round in a loop");
+    }
+    TreeNode* node = root;
+    for (int i = 0; found == before && i < nodes.size(); i++, node = node->right) {
+        assert(node == nodes[i] && "the values are right, but they've moved to other nodes");
     }
     return found;
 }
@@ -61,7 +70,7 @@ void test_left_goes_deep() {
     assert(preon_test::after(preon_test::tree({1, 2, 6, 3, 5, null, null, null, 4})) == vector<int>{1, 2, 3, 4, 5, 6});
 }
 
-void test_empty_tree() {
+void test_nothing_to_flatten() {
     assert(preon_test::after(nullptr) == vector<int>{});
     assert(preon_test::after(preon_test::tree({1, 2})) == vector<int>{1, 2});
 }
@@ -188,15 +197,17 @@ void test_random_25() {
 
 void test_every_call_starts_fresh() {
     // All in one go. An answer that still remembers something from another call fails here.
-    void (*tests[])() = {test_example, test_only_left, test_three_nodes, test_left_and_then_right,
-                         test_left_goes_deep, test_empty_tree, test_two_nodes, test_completely_full,
-                         test_left_only_further_down, test_left_of_the_right_side, test_equal_values,
-                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
-                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
-                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
-                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
-                         test_random_21, test_random_22, test_random_23, test_random_24,
-                         test_random_25};
-    for (auto test : tests) test();
-    for (int i = std::size(tests); i--;) tests[i]();
+    void (*preon_tests[])() = {test_example, test_only_left, test_three_nodes, test_left_and_then_right,
+                               test_left_goes_deep, test_nothing_to_flatten, test_two_nodes,
+                               test_completely_full, test_left_only_further_down,
+                               test_left_of_the_right_side, test_equal_values, test_random_1,
+                               test_random_2, test_random_3, test_random_4, test_random_5,
+                               test_random_6, test_random_7, test_random_8, test_random_9,
+                               test_random_10, test_random_11, test_random_12, test_random_13,
+                               test_random_14, test_random_15, test_random_16, test_random_17,
+                               test_random_18, test_random_19, test_random_20, test_random_21,
+                               test_random_22, test_random_23, test_random_24, test_random_25};
+    const int count = sizeof(preon_tests) / sizeof(preon_tests[0]);
+    for (int i = 0; i < count; i++) preon_tests[i]();
+    for (int i = count; i--;) preon_tests[i]();
 }

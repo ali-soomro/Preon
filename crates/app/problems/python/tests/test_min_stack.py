@@ -257,7 +257,7 @@ def test_random_12():
     stack.push(0)
 
 
-def test_two_at_once():
+def test_two_of_them_share_nothing():
     stack = MinStack()
     stack.push(-6)
     assert stack.top() == -6

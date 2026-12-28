@@ -12,6 +12,5 @@
 
 
 def smallest(numbers):
-    from heapq import heapify
-    heapify(numbers)
+    numbers.sort()
     return numbers[0]

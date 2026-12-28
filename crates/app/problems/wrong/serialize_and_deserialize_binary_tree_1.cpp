@@ -23,19 +23,14 @@ struct TreeNode {
     TreeNode(int val = 0, TreeNode* left = nullptr, TreeNode* right = nullptr) : val(val), left(left), right(right) {}
 };
 
+unordered_map<string, TreeNode*> kept;
+
 string serialize(TreeNode* root) {
-    if (!root) return "#,";
-    return to_string(root->val) + "," + serialize(root->left) + serialize(root->right);
+    string text = to_string(kept.size());
+    kept[text] = root;
+    return text;
 }
 
 TreeNode* deserialize(string text) {
-    static size_t at = 0;
-    size_t comma = text.find(',', at);
-    string item = text.substr(at, comma - at);
-    at = comma + 1;
-    if (item == "#") return nullptr;
-    TreeNode* node = new TreeNode(stoi(item));
-    node->left = deserialize(text);
-    node->right = deserialize(text);
-    return node;
+    return kept[text];
 }

@@ -16,9 +16,8 @@ class TreeNode:
 
 
 def flatten(root):
-    found = []
-    def go(node):
-        if node: found.append(node.val); go(node.left); go(node.right)
-    go(root)
-    if root: root.left = root.right = None
-    for value in found[1:]: root.right = TreeNode(value); root = root.right
+    node = root
+    while node:
+        if node.left:
+            node.left.right, node.right, node.left = node.right, node.left, None
+        node = node.right

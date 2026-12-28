@@ -11,16 +11,14 @@
 
 class LRUCache:
     def __init__(self, capacity):
-        self.capacity, self.data, self.used, self.now = capacity, {}, {}, 0
+        self.capacity, self.data = capacity, {}
     def get(self, key):
         if key not in self.data:
             return -1
-        self.now += 1
-        self.used[key] = self.now
+        self.data[key] = self.data.pop(key)
         return self.data[key]
     def put(self, key, value):
-        if key not in self.data and len(self.data) >= self.capacity:
-            old = min(self.used, key=self.used.get)
-            del self.data[old], self.used[old]
-        self.now += 1
-        self.data[key], self.used[key] = value, self.now
+        if len(self.data) >= self.capacity:
+            del self.data[next(iter(self.data))]
+        self.data.pop(key, None)
+        self.data[key] = value

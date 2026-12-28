@@ -299,7 +299,7 @@ void test_random_12() {
     assert(items.pick() == 5);
 }
 
-void test_two_at_once() {
+void test_two_of_them_share_nothing() {
     RandomSet items;
     assert(items.add(4) == true);
     assert(items.pick() == 4);

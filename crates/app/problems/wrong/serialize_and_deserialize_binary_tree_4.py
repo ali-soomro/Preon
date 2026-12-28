@@ -15,16 +15,12 @@ class TreeNode:
 
 
 def serialize(root):
-    pre, ino = [], []
-    def go(n):
-        if n:
-            pre.append(n.val); go(n.left); ino.append(n.val); go(n.right)
-    go(root)
-    return " ".join(map(str, pre)) + "|" + " ".join(map(str, ino))
+    if not root: return "0"
+    return f"{root.val} {serialize(root.left)} {serialize(root.right)}"
 def deserialize(text):
-    pre, ino = [[int(x) for x in p.split()] for p in text.split("|")]
-    def build(pre, ino):
-        if not pre: return None
-        i = ino.index(pre[0])
-        return TreeNode(pre[0], build(pre[1:i + 1], ino[:i]), build(pre[i + 1:], ino[i + 1:]))
-    return build(pre, ino)
+    parts = iter(text.split())
+    def go():
+        v = int(next(parts))
+        if not v: return None
+        return TreeNode(v, go(), go())
+    return go()

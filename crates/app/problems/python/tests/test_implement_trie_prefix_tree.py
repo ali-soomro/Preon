@@ -228,7 +228,7 @@ def test_random_12():
     assert trie.starts_with('abaa') == False
 
 
-def test_two_at_once():
+def test_two_of_them_share_nothing():
     trie = Trie()
     trie.insert('a')
     assert trie.starts_with('a') == True

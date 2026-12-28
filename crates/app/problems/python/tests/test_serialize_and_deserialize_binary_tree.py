@@ -64,6 +64,23 @@ def test_zero_and_minus_one():
     round_trip(0, -1, 0)
 
 
+def test_text_is_enough():
+    # Another program makes the text, so nothing else that you keep is there.
+    import os, tempfile
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="surrogatepass", newline="") as file:
+        child = os.fork()
+        if child == 0:
+            try:
+                file.write(serialize(tree(1, 2, None, 3)))
+                file.flush()
+            finally:
+                os._exit(0)
+        os.waitpid(child, 0)
+        file.seek(0)
+        text = file.read()
+    assert level_order(deserialize(text)) == [1, 2, None, 3]
+
+
 def test_biggest_and_smallest_numbers():
     round_trip(0, 2_147_483_647, -2_147_483_648)
 

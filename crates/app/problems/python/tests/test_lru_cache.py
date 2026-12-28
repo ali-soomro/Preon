@@ -58,6 +58,17 @@ def test_quick_when_full():
     assert [cache.get(59_999), cache.get(60_000)] == [-1, 60_000]
 
 
+def test_each_has_its_own_space():
+    large = LRUCache(2)
+    small = LRUCache(1)
+    large.put(1, 10)
+    large.put(2, 20)
+    small.put(1, 30)
+    small.put(2, 40)
+    assert [large.get(1), large.get(2)] == [10, 20]
+    assert [small.get(1), small.get(2)] == [-1, 40]
+
+
 def test_getting_keeps_it():
     cache = LRUCache(2)
     cache.put(1, 10)
@@ -273,7 +284,7 @@ def test_random_12():
     cache.put(5, 34)
 
 
-def test_two_at_once():
+def test_two_of_them_share_nothing():
     cache = LRUCache(3)
     cache.put(3, 39)
     cache.put(5, 97)

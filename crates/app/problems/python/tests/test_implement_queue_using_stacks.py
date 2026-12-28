@@ -233,7 +233,7 @@ def test_random_12():
     queue.push(19)
 
 
-def test_two_at_once():
+def test_two_of_them_share_nothing():
     queue = MyQueue()
     queue.push(11)
     assert queue.pop() == 11
