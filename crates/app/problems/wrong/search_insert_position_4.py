@@ -11,9 +11,4 @@
 # Press Cmd+B to run the tests, which are in tests/test_search_insert_position.py.
 
 
-def insert_position(n,t):
-    i=len(n)
-    for v in reversed(n):
-        if v<t: break
-        i-=1
-    return i
+def insert_position(n,t): return sorted(n+[t]).index(t)

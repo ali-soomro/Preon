@@ -104,13 +104,16 @@ const CLANGD: &str = "CompileFlags:\n  Add: [-std=c++20]\nDiagnostics:\n  Unused
 const OLD_TESTS: &str = "# ---- Tests ----";
 
 /// The helpers for C++ used to be in a namespace called `test`. Your own tests may use that. This
-/// names each of them, so that something of yours outside with the same name isn't meant.
-fn old_space(tests: &str) -> String {
+/// names each of them, so that something of yours outside with the same name isn't meant. Only
+/// those that the `old` tests had too, because you can have added one with the name of a newer one.
+fn old_space(tests: &str, old: &str) -> String {
     static HELPER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(?:const [^(\n]*?(\w+) = |(?:template|[a-zA-Z])[^(\n]*?(\w+)\()").unwrap());
     let helpers = tests.split_once("namespace preon_test {").map_or("", |(_, rest)| rest.split("\n}  // namespace").next().unwrap_or(""));
     let mut names: Vec<&str> = HELPER.captures_iter(helpers).filter_map(|found| Some(found.get(1).or(found.get(2))?.as_str())).collect();
     names.sort();
     names.dedup();
+    let known: HashSet<&str> = words(old).collect();
+    names.retain(|name| known.contains(name));
     let names: String = names.iter().map(|name| format!(" using preon_test::{name};")).collect();
     format!("// Your tests below use this name for the helpers.\nnamespace test {{{names} }}")
 }
@@ -124,6 +127,22 @@ fn applied(text: &str, edits: &[Edit]) -> String {
     text
 }
 
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
+}
+
+/// Whether what comes after this C++ code is outside of all functions, classes and namespaces.
+fn is_outside(before: &str) -> bool {
+    before.matches('{').count() == before.matches('}').count()
+}
+
+/// Whether what comes after this C++ code is still between an #if and its #endif.
+fn ends_in_if(before: &str) -> bool {
+    let names = before.lines().filter_map(|line| line.trim_start().strip_prefix('#')).map(str::trim_start);
+    let (opened, closed): (Vec<&str>, Vec<&str>) = names.filter(|name| name.starts_with("if") || name.starts_with("endif")).partition(|name| name.starts_with("if"));
+    opened.len() != closed.len()
+}
+
 /// Whether C++ code of yours uses the helpers' old namespace.
 fn uses_old_space(code: &str) -> bool {
     static USED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[^:\w])(?:::\s*)?test\s*::|\b(?:using\s+namespace|namespace\s+\w+\s*=)\s*(?:::\s*)?test\b").unwrap());
@@ -131,8 +150,7 @@ fn uses_old_space(code: &str) -> bool {
     static OPENED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bnamespace\s+test\s*\{").unwrap());
     let code = without_text(code);
     // One that's inside of another is yours, and then the name can mean that one.
-    let outside = |at: usize| code[..at].matches('{').count() == code[..at].matches('}').count();
-    let opened: Vec<bool> = OPENED.find_iter(&code).map(|found| outside(found.start())).collect();
+    let opened: Vec<bool> = OPENED.find_iter(&code).map(|found| is_outside(&code[..found.start()])).collect();
     opened.contains(&true) || GLOBAL.is_match(&code) || opened.is_empty() && USED.is_match(&code)
 }
 
@@ -161,7 +179,8 @@ fn without_text(code: &str) -> String {
         // A raw string such as R"x(a)x" ends with the same name.
         let end = found.get(1).map(|name| format!("){}\"", name.as_str())).and_then(|end| Some(rest[whole.end()..].find(&end)? + end.len()));
         left += &rest[..whole.start()];
-        left.push(' ');
+        // One that doesn't end leaves its quote.
+        left.push(if found.get(1).is_some() && end.is_none() { '"' } else { ' ' });
         rest = &rest[whole.end() + end.unwrap_or(0)..];
     }
     left + rest
@@ -322,7 +341,8 @@ impl Version {
         let mut edits = vec![];
         let top = description(text);
         if known(&text[..top]) {
-            edits.push(Edit { range: 0..top, text: self.start[..description(self.start)].into() });
+            // Only what's different, so that what you've selected in the rest stays.
+            edits.extend(smallest_edit(&text[..top], &self.start[..description(self.start)]));
         }
         if let Some(at) = text.find(OLD_TESTS) {
             let (answer, tests) = text.split_at(at);
@@ -365,10 +385,10 @@ impl Version {
         if text.trim().is_empty() {
             return Some(Edit { range: 0..text.len(), text: self.tests.to_string() }).filter(|edit| edit.text != text);
         }
-        let end = known_part(&plain, &self.earlier_tests, self.tests).filter(|_| !plain.starts_with(latest))?;
+        let end = known_part(&plain, &self.earlier_tests).filter(|end| !plain.starts_with(latest) && self.is_yours(&plain[*end..]))?;
         let own = place_in(text, end);
         let old_name = plain[..end].contains("namespace test {") && uses_old_space(&text[own..]);
-        let start = if old_name { format!("{latest}\n\n{}", old_space(self.tests)) } else { latest.to_string() };
+        let start = if old_name { format!("{latest}\n\n{}", old_space(self.tests, &plain[..end])) } else { latest.to_string() };
         Some(Edit { range: 0..own, text: with_ends_of(text, &start) })
     }
 
@@ -390,6 +410,27 @@ impl Version {
         Ok(path)
     }
 
+    /// Whether all of what follows earlier tests is yours. If it has one of the latest tests, that
+    /// one was changed. You can mention them, though.
+    fn is_yours(&self, own: &str) -> bool {
+        let mut tests = test_names(self.tests);
+        match self.language {
+            Language::Python => {
+                let names: HashSet<String> = Grammar::python_names(&own.replace('\r', "\n")).iter().map(|(name, _)| normal(name)).collect();
+                !goes_on(own) && !tests.any(|test| names.contains(test))
+            }
+            Language::Cpp => {
+                // What it returns comes before its name, unlike when it's called. One that's inside of
+                // something else is another one.
+                static MADE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w>&*]\s+(test_\w+)\s*\(").unwrap());
+                let code = without_text(own);
+                let made = MADE.captures_iter(&code).map(|found| found.get(1).unwrap()).filter(|name| is_outside(&code[..name.start()]));
+                let made: HashSet<&str> = made.map(|name| name.as_str()).collect();
+                !tests.any(|test| made.contains(test))
+            }
+        }
+    }
+
     /// Whether this is the latest tests, perhaps with yours below them.
     fn has_latest(&self, text: &str) -> bool {
         text.replace("\r\n", "\n").starts_with(self.tests.trim_end())
@@ -399,19 +440,29 @@ impl Version {
     /// own at the end is fine.
     fn has_its_tests(&self, text: &str) -> bool {
         let text = text.replace("\r\n", "\n");
-        let Some((before, after)) = text.split_once(self.tests.trim()) else { return false };
-        // The last assertion mustn't go on, as in `== 4 or True`. Something after a ; doesn't either,
-        // because it's still in the test: `break` would end a loop there.
-        let rest = after.lines().next().unwrap_or("").trim();
-        let rest = rest.strip_prefix(';').unwrap_or(rest).trim_start();
-        // An indented line below it is still in the test too.
-        let next = after.lines().skip(1).find(|line| !line.trim().is_empty() && !line.trim().starts_with('#'));
-        if self.language == Language::Python && (!rest.is_empty() && !rest.starts_with('#') || next.is_some_and(|line| line.starts_with([' ', '\t', '\x0c']))) {
+        // There can also be a copy that's commented out.
+        let tests = self.tests.trim();
+        text.match_indices(tests).any(|(at, _)| self.tests_count_between(&text[..at], &text[at + tests.len()..]))
+    }
+
+    /// Whether the tests it came with are what's run if this is before and after them.
+    fn tests_count_between(&self, before: &str, after: &str) -> bool {
+        // They can be inside of something that starts above them, such as a comment. Then others with
+        // the same names can be below.
+        let whole = match self.language {
+            Language::Python => Grammar::python_is_whole(&before.replace('\r', "\n")) && !goes_on(after),
+            Language::Cpp => {
+                let code = without_text(before);
+                let count = |what: &str| code.matches(what).count();
+                count("/*") == 0 && count("\"") == 0 && is_outside(&code) && !ends_in_if(&code)
+            }
+        };
+        if !whole {
             return false;
         }
         // In Python, the last thing with a name counts. So nothing of yours may have the name of
         // a test, or of something that the tests use. Python sees some different letters as the same.
-        let names = |text: &str| Grammar::python_names(text).into_iter().map(|(name, what)| (normal(&name), normal(&what))).collect::<HashSet<_>>();
+        let names = |text: &str| Grammar::python_names(&text.replace('\r', "\n")).into_iter().map(|(name, what)| (normal(&name), normal(&what))).collect::<HashSet<_>>();
         let mut theirs = if self.language == Language::Python { names(self.tests) } else { HashSet::new() };
         // Such as `all` and `sorted`.
         if !theirs.is_empty() {
@@ -445,11 +496,23 @@ fn test_names(text: &str) -> impl Iterator<Item = &str> {
     tests.filter_map(|line| line.split_once('(')).map(|(name, _)| name).filter(|name| name.starts_with("test_"))
 }
 
-/// How much of the text is exactly what the editor once wrote. Your own tests can follow after it,
-/// on a line of their own.
-fn known_part(text: &str, earlier: &[String], latest: &str) -> Option<usize> {
-    let whole = text.trim_end().len();
-    let ends = text.match_indices('\n').map(|(end, _)| end).filter(|end| *end < whole).chain([whole]);
+/// Whether the last test in Python goes on in what follows it. Its assertion can, as in
+/// `== 4 or True`, and what's after a ; or indented below it is still in the test: `break` would end
+/// a loop there. Comments don't matter, wherever they start.
+fn goes_on(after: &str) -> bool {
+    // For Python, a line can end with only \r.
+    let after = after.replace('\r', "\n");
+    let is_code = |line: &str| !line.trim().is_empty() && !line.trim().starts_with('#');
+    let (rest, below) = after.split_once('\n').unwrap_or((&after, ""));
+    let rest = rest.trim();
+    is_code(rest.strip_prefix(';').unwrap_or(rest)) || below.lines().find(|line| is_code(line)).is_some_and(|line| line.starts_with([' ', '\t', '\x0c', '\\']))
+}
+
+/// How much of the text is exactly what the editor once wrote. Something else can follow after it,
+/// on a line of its own, or a comment on the same one.
+fn known_part(text: &str, earlier: &[String]) -> Option<usize> {
+    static ENDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]*(?:\n|#|//|/\*|\z)").unwrap());
+    let ends = ENDS.find_iter(text).map(|found| found.start());
     // Each part continues the one before it, so the text is only read once.
     let (mut number, mut read) = (START, 0);
     let parts = ends.map(|end| {
@@ -458,14 +521,7 @@ fn known_part(text: &str, earlier: &[String], latest: &str) -> Option<usize> {
         (end, format!("{number:016x}"))
     });
     // The latest tests can begin with all the earlier ones.
-    let end = parts.filter(|(_, part)| earlier.contains(part)).last()?.0;
-    // If what follows has one of the latest tests, it isn't all yours: one was changed.
-    // Nor if it's still inside the last test.
-    if text[end..].lines().find(|line| !line.trim().is_empty()).is_some_and(|line| line.starts_with([' ', '\t'])) {
-        return None;
-    }
-    let words = |text: &str| text.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| word.starts_with("test_")).map(str::to_string).collect::<HashSet<_>>();
-    words(&text[end..]).is_disjoint(&words(latest)).then_some(end)
+    Some(parts.filter(|(_, part)| earlier.contains(part)).last()?.0)
 }
 
 impl ProblemsScreen {
@@ -568,6 +624,10 @@ impl Workspace {
         // Your answer may only be in its tab by now, so nothing is written over that.
         let tab = self.tabs.iter().position(|tab| tab.path.as_deref().is_some_and(|open| is_same(open, &path)));
         if let Some(index) = tab.filter(|_| !path.exists()) {
+            // So that closing it asks first.
+            let tab = &mut self.tabs[index];
+            tab.document.mark_unsaved();
+            tab.disk = None;
             self.activate(index, cx);
             self.message = format!("{} is gone from the practice folder, but it's still open here. Save it to keep it.", version.file);
             return;
@@ -586,7 +646,7 @@ impl Workspace {
         let problem = prepared.err().map(|error| (error.kind(), format!("Couldn't prepare {}: {error}", version.file)));
         // An answer that can't be written can still be read.
         if let Some((kind, message)) = &problem
-            && (!matches!(kind, std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem) || files::read_config(&path).is_err())
+            && (!matches!(kind, std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem | std::io::ErrorKind::StorageFull) || files::read_config(&path).is_err())
         {
             self.message = message.clone();
             return;
@@ -660,7 +720,8 @@ impl Workspace {
         let mut edits = version.renewal(&text);
         // The old tests in the answer can only go if the file for them has the latest.
         if writing && !files::read_config(&tests_path).is_ok_and(|there| version.has_latest(&there)) {
-            edits.retain(|edit| edit.range.start == 0);
+            let top = description(&text);
+            edits.retain(|edit| edit.range.start <= top);
         }
         if !edits.is_empty() {
             match main {
@@ -939,6 +1000,9 @@ mod tests {
         assert_eq!(renewed(""), "");
         let mine = |text: &str| text.replace("    pass", "    # my note about test_a\n    return a + b");
         assert_eq!(renewed(&mine(&old)), mine(start));
+        // Only the part of the description that's different changes.
+        let old_start = start.replace("Add them quickly.", "Add them.");
+        assert!(version.renewal(&old_start).iter().map(|edit| &old_start[edit.range.clone()]).eq([""]), "{:?}", version.renewal(&old_start));
         // With anything of yours among the old tests, or if the answer needs them, they stay.
         let own = "def test_mine():\n    assert add(5, 5) == 10";
         for kept in [
@@ -976,9 +1040,19 @@ mod tests {
         assert_eq!(version.renewed_tests(&format!("{earlier_tests}\n\n\n{own}\n")), with_own);
         assert_eq!(version.renewed_tests(&format!("{earlier_tests}\n{own}\n")), format!("{}\n{own}\n", tests.trim_end()));
         // Tests that you've changed are left alone.
-        for changed in [tests.replace("== 0", "== 9").replace("def test_b", "def  test_b"), format!("{earlier_tests}\n\n    print('more')\n")] {
+        for changed in [tests.replace("== 0", "== 9").replace("def test_b", "def  test_b"), format!("{earlier_tests}\n\n    print('more')\n"), format!("{earlier_tests}\n# Debug\n    print('more')\n")] {
             assert_eq!(version.renewed_tests(&changed), changed);
         }
+        // Spaces or a comment of yours can be on the last line.
+        for rest in ["  ", "  # like test_a", "# mine\t"] {
+            for below in [String::new(), format!("\n\n\n{own}\n")] {
+                assert_eq!(version.renewed_tests(&format!("{earlier_tests}{rest}{below}")), format!("{}{rest}{below}", tests.trim_end()));
+            }
+        }
+        // You can mention or call one of them.
+        let own = "# Like test_b, but more.\ndef test_mine():\n    test_b()";
+        assert_eq!(version.renewed_tests(&format!("{earlier_tests}\n\n\n{own}\n")), format!("{tests}\n\n{own}\n"));
+        let own = "def test_mine():\n    assert add(5, 5) == 10";
         // Also with the line ends of Windows. Yours stay as they are.
         let windows = |text: &str| text.replace('\n', "\r\n");
         assert_eq!(version.renewed_tests(&windows(&format!("{earlier_tests}\n\n\n{own}\n"))), windows(&with_own));
@@ -987,13 +1061,26 @@ mod tests {
         assert_eq!(version.renewed(&windows(&mine(start).replace(" quickly", ""))), windows(&mine(start)));
         // Your own C++ tests can still use the helpers by their old name, and aren't changed.
         let (old, tests) = ("namespace test {\nint two();\n}\n\nvoid test_a() {}", "namespace preon_test {\n\n// two()\nint two();\n\ntemplate <class T> T same(const T& item) {\n    return item;\n}\n\nconst vector<int> GOOD = {1};\n\n}  // namespace preon_test\n\nvoid test_a() {}\n");
-        let old_name = old_space(tests);
+        let old_name = old_space(tests, "two(), same and GOOD");
         assert!(old_name.ends_with("namespace test { using preon_test::GOOD; using preon_test::same; using preon_test::two; }"), "{old_name}");
+        // Only what was there before.
+        let old_name = old_space(tests, old);
+        assert!(old_name.ends_with("namespace test { using preon_test::two; }"), "{old_name}");
         let version = Version { language: Language::Cpp, file: "sum.cpp".into(), start: "", tests, earlier: vec![], earlier_tests: vec![fingerprint(old)] };
         let own = "\n\nvoid test_mine() { assert(test::two() == 2); }\n";
         let new = format!("{}\n\n{old_name}{own}", tests.trim_end());
         assert_eq!(version.renewed_tests(&format!("{old}{own}")), new);
         assert!(version.renewed_tests(&new) == new && version.has_its_tests(&new));
+        // Unless you've changed one of them, you can call it, and a helper of yours can have the name
+        // of a newer one.
+        for own in ["void test_mine() { test_a(); }", "void test_mine() { return test_a(); }", "namespace mine { void test_a() {} }", "// void test_a() {}"] {
+            assert!(version.renewed_tests(&format!("{old}\n\n{own}\n")).starts_with(tests.trim_end()), "{own}");
+        }
+        for rest in ["  // mine", " /* mine */", " "] {
+            assert_eq!(version.renewed_tests(&format!("{old}{rest}\n\nvoid test_mine() {{}}\n")), format!("{}{rest}\n\nvoid test_mine() {{}}\n", tests.trim_end()));
+        }
+        assert_eq!(version.renewed_tests(&format!("{old}\n\nvoid  test_a() {{ }}\n")), format!("{old}\n\nvoid  test_a() {{ }}\n"));
+        assert!(version.renewed_tests(&format!("{old}\n\nnamespace test {{ int same(); }}\n")).contains("namespace test { using preon_test::two; }"));
         for own in ["using test::two;", "using namespace test;", "namespace test { void test_mine() { two(); } }", "namespace h = ::test;", "int x = test ::two();", "namespace a { namespace test { int one = 1; } }\nint two = ::test::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "# define HELPERS(x) \\\n  test::x"] {
             assert!(version.renewed_tests(&format!("{old}\n\n{own}\n")).contains(&old_name), "{own}");
         }
@@ -1083,9 +1170,27 @@ mod tests {
         for rest in ["", " \n\n", "  # mine", "\r\n", "\n    # mine\n", "\n\ndef test_mine():\n    pass", ";", " ; # mine\n"] {
             assert!(ends_with(rest), "{rest:?}");
         }
-        for rest in ["0", "; test_example = 1", "; break", "; print('ran')", " or True", ", 1\n", "\n    break", "\n\n# mine\n\tbreak\n", " \\\n or True"] {
+        for rest in ["0", "; test_example = 1", "; break", "; print('ran')", " or True", ", 1\n", "\n    break", "\n\n# mine\n\tbreak\n", "  # mine\r    break", "\n\\\n    break", "\n# mine\rdef test_example(): pass", " \\\n or True"] {
             assert!(!ends_with(rest), "{rest:?}");
         }
+        // Not if they're only a comment or a string by now, with a copy of them below.
+        let cpp = PROBLEMS.iter().find(|problem| problem.title == "Invert Binary Tree").unwrap().version(Language::Cpp);
+        let around = |version: &Version, start: &str, end: &str| version.has_its_tests(&format!("{start}\n{}\n{end}\nvoid test_example() {{}}\n", version.tests));
+        let own = |start: &str, end: &str| version.has_its_tests(&format!("{start}\n{}\n{end}\n", version.tests));
+        for (start, end) in [("\'\'\'", "\'\'\'"), ("\"\"\"", "\"\"\"\nx = 1"), ("x = [", "]"), ("OLD = \'\'\'", "\'\'\'\ndef test_mine(): pass")] {
+            assert!(!own(start, end), "{start}");
+        }
+        for (start, end) in [("", ""), ("# Can't be \"hard\"", ""), ("import math\n\nHARD = \"\"\"a\"\"\"", "def test_mine():\n    \"\"\"mine\"\"\"")] {
+            assert!(own(start, end), "{start}");
+        }
+        for (start, end) in [("/*", "*/"), ("  #if 0", "#endif"), ("# ifdef OLD", "#endif"), ("#if 1\n#endif\n#if 0", "#endif"), ("const char* old = R\"(", ")\";"), ("namespace old {", "}")] {
+            assert!(!around(cpp, start, end), "{start}");
+        }
+        for start in ["", "// Can't be \"hard\" {", "/* if */", "#ifdef LOCAL\n#include <iostream>\n# endif", "#include \"mine.h\"\nnamespace a { int x; }"] {
+            assert!(around(cpp, start, ""), "{start}");
+        }
+        // One that's there as well does no harm.
+        assert!(around(cpp, &format!("/*\n{}\n*/", cpp.tests), "") && own(&format!("\'\'\'\n{}\n\'\'\'", version.tests), ""));
         let peak = PROBLEMS.iter().find(|problem| problem.title == "Find Peak Element").unwrap().version(Language::Python);
         assert!(!peak.has_its_tests(&format!("{}\n\nfrom numpy import all\n", peak.tests)));
         assert!(peak.has_its_tests(&format!("{}\n\nfrom numpy import array\n", peak.tests)));
@@ -1100,9 +1205,9 @@ mod tests {
     fn finding_earlier_tests_is_quick() {
         let text = format!("one\n\ntwo{}\n\n\n", "\n\n# extra".repeat(100_000));
         let started = std::time::Instant::now();
-        assert_eq!(known_part(&text, &[fingerprint("one"), fingerprint("one\n\ntwo")], ""), Some(8));
-        assert_eq!(known_part("one\n\ntwo\n\n\n", &[fingerprint("one\n\ntwo")], ""), Some(8));
-        assert_eq!(known_part(&text, &[], ""), None);
+        assert_eq!(known_part(&text, &[fingerprint("one"), fingerprint("one\n\ntwo")]), Some(8));
+        assert_eq!(known_part("one\n\ntwo\n\n\n", &[fingerprint("one\n\ntwo")]), Some(8));
+        assert_eq!(known_part(&text, &[]), None);
         assert!(started.elapsed().as_secs() < 3);
     }
 

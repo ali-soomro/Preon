@@ -1683,10 +1683,15 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!((text(&w, cx), file.exists()), (now.clone(), false));
     assert!(w.read_with(cx, |w, _| w.message().contains("still open here")));
+    // It's the only copy, so closing it asks.
+    cx.simulate_keystrokes("cmd-w");
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(text(&w, cx), now);
     cx.simulate_keystrokes("cmd-s");
     cx.run_until_parked();
-    if cx.has_pending_prompt() { cx.simulate_prompt_answer("Replace"); }
-    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt() && !w.read_with(cx, |w, _| w.is_modified()));
     assert_eq!(fs::read_to_string(&file).unwrap(), now);
     cx.simulate_keystrokes("cmd-l cmd-w cmd-w");
     cx.run_until_parked();
