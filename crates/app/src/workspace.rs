@@ -254,6 +254,8 @@ impl Offer {
 
 pub(crate) struct Popup {
     items: Vec<Offer>,
+    /// How much text there was after the cursor. If that changes, it doesn't fit any more.
+    rest: usize,
     /// Indices into `items` that match what's typed.
     pub(crate) shown: Vec<usize>,
     /// How each of those fits.
@@ -2239,7 +2241,7 @@ impl Workspace {
                 let picked = self.popup.as_ref().filter(|popup| popup.moved).map(|popup| popup.item(popup.selected).clone());
                 let picked = picked.and_then(|picked| items.iter().position(|offer| offer.is_like(&picked)));
                 let (shown, moved) = (picked.into_iter().collect(), picked.is_some());
-                self.popup = Some(Popup { items, shown, fits: vec![], selected: 0, begun: false, moved, asked });
+                self.popup = Some(Popup { items, rest: document.len() - cursor, shown, fits: vec![], selected: 0, begun: false, moved, asked });
                 self.filter_popup();
             }
             Ask::Hover => {
@@ -2349,7 +2351,7 @@ impl Workspace {
         // deleting more than that, the list no longer knows what to replace.
         let starts = popup.items.iter().filter_map(|offer| offer.replaces).map(|(start, _)| start);
         let changes = popup.items.iter().flat_map(|offer| &offer.extra).filter(|(after, _)| !after).map(|(_, edit)| edit.range.end);
-        if !offers || starts.chain(changes).any(|at| at > word.end) {
+        if !offers || popup.rest != self.tab().document.len() - word.end || starts.chain(changes).any(|at| at > word.end) {
             self.end_completion();
             return;
         }
@@ -3801,6 +3803,14 @@ mod tests {
                 w.run(&Run(Command::Newline), window, cx);
                 assert_eq!(w.text(), format!("#include <{picked}>\n{picked}"), "{refreshed}");
             }
+            // Backspace can take an accent that comes after the cursor.
+            w.tab_mut().document = Document::new("cafe\u{301}\n漢 = 0\n");
+            w.tab_mut().document.set_selections(vec![Selection::cursor(4)]);
+            let other = json!([{ "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 1 } }, "newText": "x" }]);
+            w.answered(Ask::Completion, json!([{ "label": "cafeteria", "additionalTextEdits": other }]), window, cx);
+            assert!(w.popup.is_some());
+            w.run(&Run(Command::DeleteLeft), window, cx);
+            assert_eq!((w.text(), w.popup.is_some()), ("caf\n漢 = 0\n".into(), false));
             // One that's no longer there, though something looks like it.
             w.tab_mut().document = Document::new("_old + 1");
             w.typed("me");
