@@ -536,6 +536,20 @@ impl Document {
         self.edit_as(edits, Kind::Deleting, None);
     }
 
+    /// Deletes what [`Self::copy`] copies. Undo gives the cursors back as they were.
+    pub fn cut(&mut self) {
+        if self.selections.iter().any(|selection| !selection.is_empty()) {
+            // Exactly what was copied, so nothing at the other cursors.
+            return self.delete_selected();
+        }
+        let mut lines: Vec<usize> = self.selections.iter().map(|s| self.line_of(s.head)).collect();
+        lines.dedup();
+        let end = |line| if line + 1 < self.line_count() { self.line_start(line + 1) } else { self.len() };
+        let edits = lines.into_iter().map(|line| Edit { range: self.line_start(line)..end(line), text: String::new() });
+        self.edit_as(edits.collect(), Kind::Deleting, None);
+        self.group_open = false;
+    }
+
     /// Swaps the lines with cursors or selections with the line above or below them.
     pub fn move_lines(&mut self, down: bool) {
         let mut blocks: Vec<(usize, usize)> = vec![];

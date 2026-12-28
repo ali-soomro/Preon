@@ -2980,18 +2980,7 @@ pub(crate) fn edit_text(document: &mut Document, command: Command, page: isize, 
             Copy => cx.write_to_clipboard(ClipboardItem::new_string(document.copy())),
             Cut => {
                 cx.write_to_clipboard(ClipboardItem::new_string(document.copy()));
-                if document.selections().iter().all(Selection::is_empty) {
-                    let lines = document.selections().iter().map(|s| {
-                        let line = document.line_of(s.head);
-                        let end = if line + 1 < document.line_count() { document.line_start(line + 1) } else { document.len() };
-                        Selection { anchor: document.line_start(line), head: end }
-                    });
-                    document.set_selections(lines.collect());
-                }
-                // Exactly what was copied, so nothing at the other cursors.
-                if document.selections().iter().any(|s| !s.is_empty()) {
-                    document.delete_selected();
-                }
+                document.cut();
             }
             Paste => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {

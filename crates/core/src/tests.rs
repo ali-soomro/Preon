@@ -388,6 +388,30 @@ fn selecting_the_next_word_takes_whole_words() {
 }
 
 #[test]
+fn cutting_lines() {
+    for (before, after) in [
+        ("one\nt|wo\nthree", "one\n|three"),
+        ("|one\ntwo", "|two"),
+        ("one\ntwo|", "one\n|"),
+        ("o|n|e\r\ntwo\r\nthre|e", "|two\r\n|"),
+        ("o[n]e\ntw|o", "o|e\ntw|o"),
+        ("|", "|"),
+    ] {
+        let mut document = doc(before);
+        document.cut();
+        assert_eq!(show(&document), after);
+        document.undo();
+        assert_eq!(show(&document), before);
+    }
+    // Each one can be undone by itself.
+    let mut document = doc("|one\ntwo\nthree");
+    document.cut();
+    document.cut();
+    document.undo();
+    assert_eq!(show(&document), "|two\nthree");
+}
+
+#[test]
 fn cursors_that_meet_become_one() {
     let mut document = doc("a|b|c");
     document.delete(Motion::Left);
