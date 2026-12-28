@@ -365,7 +365,7 @@ impl Version {
         if text.trim().is_empty() {
             return Some(Edit { range: 0..text.len(), text: self.tests.to_string() }).filter(|edit| edit.text != text);
         }
-        let end = known_part(&plain, &self.earlier_tests, self.tests).filter(|_| !plain.starts_with(latest))?;
+        let end = known_part(&plain, &self.earlier_tests).filter(|end| !plain.starts_with(latest) && self.is_yours(&plain[*end..]))?;
         let own = place_in(text, end);
         let old_name = plain[..end].contains("namespace test {") && uses_old_space(&text[own..]);
         let start = if old_name { format!("{latest}\n\n{}", old_space(self.tests)) } else { latest.to_string() };
@@ -390,6 +390,23 @@ impl Version {
         Ok(path)
     }
 
+    /// Whether all of what follows earlier tests is yours. If it has one of the latest tests, that
+    /// one was changed. You can mention them, though.
+    fn is_yours(&self, own: &str) -> bool {
+        let mut tests = test_names(self.tests);
+        match self.language {
+            Language::Python => {
+                let names: HashSet<String> = Grammar::python_names(own).iter().map(|(name, _)| normal(name)).collect();
+                !goes_on(own) && !tests.any(|test| names.contains(test))
+            }
+            Language::Cpp => {
+                let code = without_text(own);
+                let words: HashSet<&str> = code.split(|c: char| !c.is_alphanumeric() && c != '_').collect();
+                !tests.any(|test| words.contains(test))
+            }
+        }
+    }
+
     /// Whether this is the latest tests, perhaps with yours below them.
     fn has_latest(&self, text: &str) -> bool {
         text.replace("\r\n", "\n").starts_with(self.tests.trim_end())
@@ -400,13 +417,7 @@ impl Version {
     fn has_its_tests(&self, text: &str) -> bool {
         let text = text.replace("\r\n", "\n");
         let Some((before, after)) = text.split_once(self.tests.trim()) else { return false };
-        // The last assertion mustn't go on, as in `== 4 or True`. Something after a ; doesn't either,
-        // because it's still in the test: `break` would end a loop there.
-        let rest = after.lines().next().unwrap_or("").trim();
-        let rest = rest.strip_prefix(';').unwrap_or(rest).trim_start();
-        // An indented line below it is still in the test too.
-        let next = after.lines().skip(1).find(|line| !line.trim().is_empty() && !line.trim().starts_with('#'));
-        if self.language == Language::Python && (!rest.is_empty() && !rest.starts_with('#') || next.is_some_and(|line| line.starts_with([' ', '\t', '\x0c']))) {
+        if self.language == Language::Python && goes_on(after) {
             return false;
         }
         // In Python, the last thing with a name counts. So nothing of yours may have the name of
@@ -445,9 +456,21 @@ fn test_names(text: &str) -> impl Iterator<Item = &str> {
     tests.filter_map(|line| line.split_once('(')).map(|(name, _)| name).filter(|name| name.starts_with("test_"))
 }
 
-/// How much of the text is exactly what the editor once wrote. Your own tests can follow after it,
-/// on a line of their own.
-fn known_part(text: &str, earlier: &[String], latest: &str) -> Option<usize> {
+/// Whether the last test in Python goes on in what follows it. Its assertion can, as in
+/// `== 4 or True`, and what's after a ; or indented below it is still in the test: `break` would end
+/// a loop there. Comments don't matter, wherever they start.
+fn goes_on(after: &str) -> bool {
+    // For Python, a line can end with only \r.
+    let after = after.replace('\r', "\n");
+    let is_code = |line: &str| !line.trim().is_empty() && !line.trim().starts_with('#');
+    let (rest, below) = after.split_once('\n').unwrap_or((&after, ""));
+    let rest = rest.trim();
+    is_code(rest.strip_prefix(';').unwrap_or(rest)) || below.lines().find(|line| is_code(line)).is_some_and(|line| line.starts_with([' ', '\t', '\x0c']))
+}
+
+/// How much of the text is exactly what the editor once wrote. Something else can follow after it,
+/// on a line of its own.
+fn known_part(text: &str, earlier: &[String]) -> Option<usize> {
     let whole = text.trim_end().len();
     let ends = text.match_indices('\n').map(|(end, _)| end).filter(|end| *end < whole).chain([whole]);
     // Each part continues the one before it, so the text is only read once.
@@ -458,14 +481,7 @@ fn known_part(text: &str, earlier: &[String], latest: &str) -> Option<usize> {
         (end, format!("{number:016x}"))
     });
     // The latest tests can begin with all the earlier ones.
-    let end = parts.filter(|(_, part)| earlier.contains(part)).last()?.0;
-    // If what follows has one of the latest tests, it isn't all yours: one was changed.
-    // Nor if it's still inside the last test.
-    if text[end..].lines().find(|line| !line.trim().is_empty()).is_some_and(|line| line.starts_with([' ', '\t'])) {
-        return None;
-    }
-    let words = |text: &str| text.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| word.starts_with("test_")).map(str::to_string).collect::<HashSet<_>>();
-    words(&text[end..]).is_disjoint(&words(latest)).then_some(end)
+    Some(parts.filter(|(_, part)| earlier.contains(part)).last()?.0)
 }
 
 impl ProblemsScreen {
@@ -977,9 +993,13 @@ mod tests {
         assert_eq!(version.renewed_tests(&format!("{earlier_tests}\n\n\n{own}\n")), with_own);
         assert_eq!(version.renewed_tests(&format!("{earlier_tests}\n{own}\n")), format!("{}\n{own}\n", tests.trim_end()));
         // Tests that you've changed are left alone.
-        for changed in [tests.replace("== 0", "== 9").replace("def test_b", "def  test_b"), format!("{earlier_tests}\n\n    print('more')\n")] {
+        for changed in [tests.replace("== 0", "== 9").replace("def test_b", "def  test_b"), format!("{earlier_tests}\n\n    print('more')\n"), format!("{earlier_tests}\n# Debug\n    print('more')\n")] {
             assert_eq!(version.renewed_tests(&changed), changed);
         }
+        // You can mention or call one of them.
+        let own = "# Like test_b, but more.\ndef test_mine():\n    test_b()";
+        assert_eq!(version.renewed_tests(&format!("{earlier_tests}\n\n\n{own}\n")), format!("{tests}\n\n{own}\n"));
+        let own = "def test_mine():\n    assert add(5, 5) == 10";
         // Also with the line ends of Windows. Yours stay as they are.
         let windows = |text: &str| text.replace('\n', "\r\n");
         assert_eq!(version.renewed_tests(&windows(&format!("{earlier_tests}\n\n\n{own}\n"))), windows(&with_own));
@@ -1084,7 +1104,7 @@ mod tests {
         for rest in ["", " \n\n", "  # mine", "\r\n", "\n    # mine\n", "\n\ndef test_mine():\n    pass", ";", " ; # mine\n"] {
             assert!(ends_with(rest), "{rest:?}");
         }
-        for rest in ["0", "; test_example = 1", "; break", "; print('ran')", " or True", ", 1\n", "\n    break", "\n\n# mine\n\tbreak\n", " \\\n or True"] {
+        for rest in ["0", "; test_example = 1", "; break", "; print('ran')", " or True", ", 1\n", "\n    break", "\n\n# mine\n\tbreak\n", "  # mine\r    break", " \\\n or True"] {
             assert!(!ends_with(rest), "{rest:?}");
         }
         let peak = PROBLEMS.iter().find(|problem| problem.title == "Find Peak Element").unwrap().version(Language::Python);
@@ -1101,9 +1121,9 @@ mod tests {
     fn finding_earlier_tests_is_quick() {
         let text = format!("one\n\ntwo{}\n\n\n", "\n\n# extra".repeat(100_000));
         let started = std::time::Instant::now();
-        assert_eq!(known_part(&text, &[fingerprint("one"), fingerprint("one\n\ntwo")], ""), Some(8));
-        assert_eq!(known_part("one\n\ntwo\n\n\n", &[fingerprint("one\n\ntwo")], ""), Some(8));
-        assert_eq!(known_part(&text, &[], ""), None);
+        assert_eq!(known_part(&text, &[fingerprint("one"), fingerprint("one\n\ntwo")]), Some(8));
+        assert_eq!(known_part("one\n\ntwo\n\n\n", &[fingerprint("one\n\ntwo")]), Some(8));
+        assert_eq!(known_part(&text, &[]), None);
         assert!(started.elapsed().as_secs() < 3);
     }
 
