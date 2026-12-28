@@ -81,13 +81,7 @@ impl Workspace {
             return;
         }
         let Some(file) = self.prepared(path, cx) else { return };
-        self.tests.after_saving = Some(file);
-        for index in 0..self.tabs.len() {
-            if self.tabs[index].path.is_some() && self.tabs[index].document.is_modified() {
-                self.save(index, window, cx);
-            }
-        }
-        self.run_if_saved(cx);
+        self.save_and_run(file, window, cx);
     }
 
     /// The file whose tests to run for this one, with its problem's latest tests if it has one.
@@ -266,7 +260,7 @@ impl Workspace {
             .child(if running {
                 action("Stop".into(), cx, |this, _, _| this.stop_tests())
             } else {
-                action("Run again".into(), cx, |this, _, cx| this.run_tests_again(cx))
+                action("Run again".into(), cx, |this, window, cx| this.run_tests_again(window, cx))
             })
             .child(action("Hide  `".into(), cx, |this, _, _| this.tests.open = false));
 
@@ -327,25 +321,28 @@ impl Workspace {
     }
 
     /// The same file, even if you've since moved to another one.
-    pub fn run_tests_again(&mut self, cx: &mut Context<Self>) {
-        // Before preparing too, because that can save the tests.
-        let unsaved = |this: &mut Self| {
-            let any = this.tabs.iter().any(|tab| tab.path.is_some() && tab.document.is_modified());
-            if any {
-                // Nor may something that's waiting for this run once it's saved.
-                this.tests.after_saving = None;
-                this.message = "Save your changes first, or use the shortcut to do both".into();
-            }
-            any
-        };
-        if unsaved(self) {
+    pub fn run_tests_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Before preparing, because that can save the tests.
+        if self.tabs.iter().any(|tab| tab.path.is_some() && tab.document.is_modified()) {
+            // Nor may something that's waiting for this run once it's saved.
+            self.tests.after_saving = None;
+            self.message = "Save your changes first, or use the shortcut to do both".into();
             return;
         }
-        let Some(file) = self.prepared(self.tests.file.clone(), cx) else { return };
-        if !unsaved(self) {
-            self.tests.after_saving = Some(file);
-            self.run_if_saved(cx);
+        if let Some(file) = self.prepared(self.tests.file.clone(), cx) {
+            // Nothing of yours, only what preparing changed.
+            self.save_and_run(file, window, cx);
         }
+    }
+
+    fn save_and_run(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.tests.after_saving = Some(file);
+        for index in 0..self.tabs.len() {
+            if self.tabs[index].path.is_some() && self.tabs[index].document.is_modified() {
+                self.save(index, window, cx);
+            }
+        }
+        self.run_if_saved(cx);
     }
 }
 
