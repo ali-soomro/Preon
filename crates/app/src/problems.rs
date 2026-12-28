@@ -106,6 +106,25 @@ const OLD_TESTS: &str = "# ---- Tests ----";
 /// The helpers for C++ used to be in a namespace called `test`. Your own tests may use that.
 const OLD_SPACE: &str = "// Your tests below use this name for the helpers.\nnamespace test { using namespace preon_test; }";
 
+/// The text with these edits, which are in order.
+fn applied(text: &str, edits: &[Edit]) -> String {
+    let mut text = text.to_string();
+    for edit in edits.iter().rev() {
+        text.replace_range(edit.range.clone(), &edit.text);
+    }
+    text
+}
+
+/// Whether C++ code of yours uses the helpers' old namespace.
+fn uses_old_space(code: &str) -> bool {
+    static USED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[^:\w])(?:::\s*)?test\s*::|\b(?:using\s+namespace|namespace\s+\w+\s*=)\s*(?:::\s*)?test\b").unwrap());
+    static OPENED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bnamespace\s+test\s*\{").unwrap());
+    let code = without_text(code);
+    // Not one that's inside of another.
+    let outside = |at: usize| code[..at].matches('{').count() == code[..at].matches('}').count();
+    USED.is_match(&code) || OPENED.find_iter(&code).any(|found| outside(found.start()))
+}
+
 /// Files can come from Windows, where lines end with \r\n. This is where a place in the text without
 /// the \r is in the text itself.
 fn place_in(text: &str, at: usize) -> usize {
@@ -320,11 +339,7 @@ impl Version {
     }
 
     fn renewed(&self, text: &str) -> String {
-        let mut text = text.to_string();
-        for edit in self.renewal(&text).into_iter().rev() {
-            text.replace_range(edit.range, &edit.text);
-        }
-        text
+        applied(text, &self.renewal(text))
     }
 
     /// The tests file with the latest tests, and with yours below them.
@@ -335,8 +350,7 @@ impl Version {
             self.tests.to_string()
         } else if let Some(end) = known_part(&plain, &self.earlier_tests, self.tests).filter(|_| !plain.starts_with(latest)) {
             let own = &text[place_in(text, end)..];
-            static OLD_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[^:\w])(?:::\s*)?test\s*::|\b(?:using\s+namespace|namespace\s+\w+\s*=)\s*(?:::\s*)?test\b").unwrap());
-            let old_name = plain[..end].contains("namespace test {") && OLD_NAME.is_match(&without_text(own));
+            let old_name = plain[..end].contains("namespace test {") && uses_old_space(own);
             let start = if old_name { format!("{latest}\n\n{OLD_SPACE}") } else { latest.to_string() };
             with_ends_of(text, &start) + own
         } else {
@@ -543,7 +557,7 @@ impl Workspace {
         let problem = prepared.err().map(|error| (error.kind(), format!("Couldn't prepare {}: {error}", version.file)));
         // An answer that can't be written can still be read.
         if let Some((kind, message)) = &problem
-            && (*kind != std::io::ErrorKind::PermissionDenied || files::read_config(&path).is_err())
+            && (!matches!(kind, std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem) || files::read_config(&path).is_err())
         {
             self.message = message.clone();
             return;
@@ -567,40 +581,27 @@ impl Workspace {
         let (main, tests) = (tab(self, &path), tab(self, &tests_path));
         let (found, found_tests) = (files::stamp(&path), files::stamp(&tests_path));
         // Another program can have written in them since. Then that's what counts.
-        for (open, path, found) in [(main, &path, found), (tests, &tests_path, found_tests)] {
-            if let Some((index, stamp)) = open.zip(found)
-                && self.tabs[index].disk != found
-                && !self.tabs[index].document.is_modified()
-                && self.tabs[index].saving.is_none()
-            {
-                let now = files::read_config(path)?;
-                self.show_new_contents(index, &now, stamp);
-            }
-        }
-
-        let text = match main {
-            Some(index) => self.tabs[index].document.snapshot().to_string(),
-            None => files::read_config(&path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) })?,
+        let written = |this: &Self, open: Option<usize>, path: &Path, found: Option<files::Stamp>| match open.map(|index| &this.tabs[index]) {
+            Some(tab) if found.is_some() && tab.disk != found && !tab.document.is_modified() && tab.saving.is_none() => files::read_config(path).map(Some),
+            _ => Ok(None),
         };
-        let new = version.renewed(&text);
+        let (main_now, tests_now) = (written(self, main, &path, found)?, written(self, tests, &tests_path, found_tests)?);
+        let read = |path: &Path| files::read_config(path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) });
+
         // You can delete them to get the original ones back, even while they're open.
         let deleted = found_tests.is_none() && tests.is_some_and(|index| self.tabs[index].disk.is_some() && !self.tabs[index].document.is_modified());
-        let old_tests = match tests {
+        let old_tests = match (tests, &tests_now) {
             _ if deleted => String::new(),
-            Some(index) => self.tabs[index].document.snapshot().to_string(),
-            None => files::read_config(&tests_path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) })?,
+            (_, Some(now)) => now.clone(),
+            (Some(index), _) => self.tabs[index].document.snapshot().to_string(),
+            (None, _) => read(&tests_path)?,
         };
         let new_tests = if writing { old_tests.clone() } else { version.renewed_tests(&old_tests) };
-        // The old ones in the answer can only go if the file has the latest.
-        if writing && !files::read_config(&tests_path).is_ok_and(|there| !there.trim().is_empty() && version.renewed_tests(&there) == there) {
-            return Ok(());
-        }
-
         std::fs::create_dir_all(tests_path.parent().unwrap())?;
         // The new tests first, before the old ones go.
         if new_tests != old_tests {
             match tests {
-                Some(index) if (self.tabs[index].disk != found_tests && !deleted) || self.tabs[index].saving.is_some() => {
+                Some(index) if (self.tabs[index].disk != found_tests && !deleted && tests_now.is_none()) || self.tabs[index].saving.is_some() => {
                     return Err(std::io::Error::other("its tests have changes that aren't saved yet. Save them first"));
                 }
                 _ => {}
@@ -610,15 +611,38 @@ impl Workspace {
                 self.show_new_contents(index, &new_tests, disk);
                 self.report_saved(index);
             }
+        } else if let Some((index, stamp)) = tests.zip(found_tests).filter(|_| tests_now.is_some()) {
+            self.show_new_contents(index, &new_tests, stamp);
         }
-        if new != text {
+
+        let text = match (main, &main_now) {
+            (_, Some(now)) => now.clone(),
+            (Some(index), _) => self.tabs[index].document.snapshot().to_string(),
+            (None, _) => read(&path)?,
+        };
+        let mut edits = version.renewal(&text);
+        // The old tests in the answer can only go if the file for them has the latest.
+        if writing && !files::read_config(&tests_path).is_ok_and(|there| !there.trim().is_empty() && version.renewed_tests(&there) == there) {
+            edits.retain(|edit| edit.range.start == 0);
+        }
+        let new = applied(&text, &edits);
+        if let Some((index, stamp)) = main.zip(found).filter(|_| main_now.is_some()) {
+            // In one go, so that nothing is taken out and put back again.
+            match if new == text { Ok(stamp) } else { files::write(&path, found, std::iter::once(new.as_str())) } {
+                Ok(disk) => self.show_new_contents(index, &new, disk),
+                Err(_) => {
+                    self.show_new_contents(index, &text, stamp);
+                    self.tabs[index].document.edit(edits);
+                    self.changed(index);
+                }
+            }
+        } else if new != text {
             match main {
                 Some(index) => {
-                    // One by one, so that your cursors stay where they are.
-                    let edits = version.renewal(&text);
                     // It's saved too if that saves nothing of yours. If it can't be, that's asked later.
                     let clean = !self.tabs[index].document.is_modified() && self.tabs[index].disk == found && self.tabs[index].saving.is_none();
                     match clean.then(|| files::write(&path, found, std::iter::once(new.as_str()))) {
+                        // One by one, so that your cursors stay where they are.
                         Some(Ok(disk)) => {
                             self.show_edits(index, edits, disk);
                             self.report_saved(index);
@@ -949,7 +973,7 @@ mod tests {
         let new = format!("{}\n\n{OLD_SPACE}{own}", tests.trim_end());
         assert_eq!(version.renewed_tests(&format!("{old}{own}")), new);
         assert!(version.renewed_tests(&new) == new && version.has_its_tests(&new));
-        for own in ["using test::two;", "using namespace test;", "namespace h = ::test;", "int x = test ::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "# define HELPERS(x) \\\n  test::x"] {
+        for own in ["using test::two;", "using namespace test;", "namespace test { void test_mine() { two(); } }", "namespace h = ::test;", "int x = test ::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "# define HELPERS(x) \\\n  test::x"] {
             assert!(version.renewed_tests(&format!("{old}\n\n{own}\n")).contains(OLD_SPACE), "{own}");
         }
         // It isn't there if they don't, because an answer can have a function with that name.
