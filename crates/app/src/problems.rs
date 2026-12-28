@@ -354,18 +354,21 @@ impl Version {
 
     /// The tests file with the latest tests, and with yours below them.
     fn renewed_tests(&self, text: &str) -> String {
+        self.tests_renewal(text).map_or(text.to_string(), |edit| applied(text, &[edit]))
+    }
+
+    /// What has to change for that. It ends before anything of yours.
+    fn tests_renewal(&self, text: &str) -> Option<Edit> {
         let latest = self.tests.trim_end();
         let plain = text.replace("\r\n", "\n");
         if text.trim().is_empty() {
-            self.tests.to_string()
-        } else if let Some(end) = known_part(&plain, &self.earlier_tests, self.tests).filter(|_| !plain.starts_with(latest)) {
-            let own = &text[place_in(text, end)..];
-            let old_name = plain[..end].contains("namespace test {") && uses_old_space(own);
-            let start = if old_name { format!("{latest}\n\n{}", old_space(self.tests)) } else { latest.to_string() };
-            with_ends_of(text, &start) + own
-        } else {
-            text.to_string()
+            return Some(Edit { range: 0..text.len(), text: self.tests.to_string() }).filter(|edit| edit.text != text);
         }
+        let end = known_part(&plain, &self.earlier_tests, self.tests).filter(|_| !plain.starts_with(latest))?;
+        let own = place_in(text, end);
+        let old_name = plain[..end].contains("namespace test {") && uses_old_space(&text[own..]);
+        let start = if old_name { format!("{latest}\n\n{}", old_space(self.tests)) } else { latest.to_string() };
+        Some(Edit { range: 0..own, text: with_ends_of(text, &start) })
     }
 
     /// Where you start writing.
@@ -559,6 +562,13 @@ impl Workspace {
             // Only a few warnings more if it fails.
             let _ = std::fs::create_dir_all(practice_folder()).and_then(|()| files::write(&clangd, None, std::iter::once(CLANGD)).map(drop));
         }
+        // Your answer may only be in its tab by now, so nothing is written over that.
+        let tab = self.tabs.iter().position(|tab| tab.path.as_deref().is_some_and(|open| is_same(open, &path)));
+        if let Some(index) = tab.filter(|_| !path.exists()) {
+            self.activate(index, cx);
+            self.message = format!("{} is gone from the practice folder, but it's still open here. Save it to keep it.", version.file);
+            return;
+        }
         let tests_path = version.tests_path();
         let writing = self.tabs.iter().any(|tab| tab.document.is_modified() && tab.path.as_deref().is_some_and(|open| is_same(open, &tests_path)));
         let made = if path.exists() {
@@ -624,7 +634,13 @@ impl Workspace {
             }
             let disk = files::write(&tests_path, found_tests, std::iter::once(new_tests.as_str()))?;
             if let Some(index) = tests {
-                self.show_new_contents(index, &new_tests, disk);
+                // Your own tests below aren't part of the change, so a cursor there stays.
+                let edit = version.tests_renewal(&old_tests).filter(|_| self.tabs[index].text() == old_tests);
+                let edit = edit.and_then(|edit| smallest_edit(&old_tests[..edit.range.end], &edit.text));
+                match edit {
+                    Some(edit) => self.show_edits(index, vec![edit], disk),
+                    None => self.show_new_contents(index, &new_tests, disk),
+                }
                 self.report_saved(index);
             }
         } else if let Some((index, stamp)) = tests.zip(found_tests).filter(|_| tests_now.is_some()) {
@@ -705,9 +721,13 @@ impl Workspace {
     /// Ticks off a problem once its tests pass.
     pub(crate) fn check_solved(&mut self, file: &Path, results: &[TestResult]) {
         let found = PROBLEMS.iter().find_map(|problem| Some((problem, problem.versions.iter().find(|version| is_same(file, &version.tests_path()))?)));
-        let Some((problem, version)) = found.filter(|(_, version)| version.is_solved_by(results)) else { return };
+        let Some((problem, version)) = found.filter(|_| !results.is_empty() && results.iter().all(|result| result.status == Status::Passed)) else { return };
+        // First, because older tests that you changed don't have the latest ones either.
         if !files::read_config(file).is_ok_and(|text| version.has_its_tests(&text)) {
             self.message = format!("All passed, but the tests were changed, so it isn't ticked off. Delete tests/test_{} to get them back.", version.file);
+            return;
+        }
+        if !version.is_solved_by(results) {
             return;
         }
         match mark_solved(&version.file) {
