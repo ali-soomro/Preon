@@ -862,6 +862,7 @@ struct Loose { int x; bool operator<(const Loose& other) { return x < other.x; }
 void test_not_const() { Once once; assert(once); assert(once, "text"); Loose a{1}, b{2}; assert(a < b); assert(a != b); assert(a == 1); assert(Loose{1} < b); Loose c{3}; assert(a & c); assert(a | 0); assert(a | 0, "text"); }
 struct Picky { bool operator==(int& other) { return other == 1; } bool operator<(int& other) const { return other > 0; } bool operator!=(int&& other) { return other != 1; } bool operator>(string&& other) { return other.empty(); } int operator&(int& other) { return other; } bool operator<=(const Picky&) && { return true; } };
 void test_picky() { Picky box; int n = 1; assert(box == n); assert(box < n); assert(box != 2); assert(box > string()); assert(box & n); assert(Picky{} <= box); assert(n == 1); }
+void test_functions() { int (*other)(int, int) = add; assert(add); assert(add == add); assert(&add == add); assert(other == add); assert(other != nullptr); }
 void test_picky_differs() { Picky box; int n = 2; assert(box == n); }
 template <class T> struct Shared { T* p; operator bool() const { return p != nullptr; } bool operator==(Shared& other) { return p == other.p; } bool operator!=(const Shared& other) { return p != other.p; } bool operator&(const Shared& other) { return p == other.p; } };
 struct Row : vector<int> { using vector<int>::vector; bool operator<(const Row& other) { return size() < other.size(); } };
@@ -886,6 +887,7 @@ void test_not_const_differs() { Loose a{1}; assert(a == 2); }
     for name in ["test_own_differs", "test_own_order", "test_own_number", "test_own_const"] {
         assert_eq!(get(&results, name).status, Status::Failed, "{name}");
     }
+    assert_eq!(get(&results, "test_functions").status, Status::Passed);
     assert_eq!(get(&results, "test_picky").status, Status::Passed);
     assert_eq!(get(&results, "test_picky_differs").sides, Some(("(can't be shown)".into(), "2".into())));
     assert_eq!(get(&results, "test_not_const_differs").sides, Some(("(can't be shown)".into(), "2".into())));

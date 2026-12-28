@@ -138,7 +138,8 @@ template <class L, bool Temporary = false> struct Left {
 
     // As it was: something that can change, or a temporary.
     constexpr decltype(auto) mine() const {
-        if constexpr (Temporary) return std::move(const_cast<L&>(value));
+        if constexpr (std::is_function_v<L>) return (value);
+        else if constexpr (Temporary) return std::move(const_cast<L&>(value));
         else return const_cast<L&>(value);
     }
 
