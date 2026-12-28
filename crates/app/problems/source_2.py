@@ -168,14 +168,15 @@ text_is_enough:
       child = os.fork()
       if child == 0:
           try:
-              file.write(serialize(tree(1, 2, None, 3)))
+              file.write(serialize(tree(123_456, -234_567, None, 345_678)))
               file.flush()
           finally:
               os._exit(0)
       os.waitpid(child, 0)
       file.seek(0)
       text = file.read()
-  assert level_order(deserialize(text)) == [1, 2, None, 3]
+  # No other test has these numbers, so nothing about them can be known here.
+  assert level_order(deserialize(text)) == [123_456, -234_567, None, 345_678]
 """, """
 def serialize(root):
     return f"{root.val},{serialize(root.left)},{serialize(root.right)}" if root else "#"
@@ -232,6 +233,22 @@ def serialize(root):
 
 def deserialize(text):
     return codec.kept[text]
+""", """
+numbers = []
+
+def serialize(root):
+    if not root: return "#"
+    if root.val not in numbers: numbers.append(root.val)
+    return f"{numbers.index(root.val)},{serialize(root.left)},{serialize(root.right)}"
+
+def deserialize(text):
+    items = iter(text.split(","))
+    def build():
+        x = next(items)
+        if x == "#": return None
+        node = TreeNode(numbers[int(x)]); node.left = build(); node.right = build()
+        return node
+    return build()
 """])
 
 P("trapping-rain-water", "water(heights)", """
