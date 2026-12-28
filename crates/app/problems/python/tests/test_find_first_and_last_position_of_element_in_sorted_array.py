@@ -128,6 +128,13 @@ def test_few_looks():
     assert numbers.looks <= 200, f"you looked at the list {numbers.looks} times"
 
 
+def test_few_looks_near_the_end():
+    numbers = Counted(range(100_000))
+    assert positions(numbers, 99_998) == [99_998, 99_998]
+    assert positions(numbers, 200_000) == [-1, -1]
+    assert numbers.looks <= 400, f"you looked at the list {numbers.looks} times"
+
+
 def test_at_the_start():
     assert plain(positions([3, 3, 4], 3)) == [0, 1]
 

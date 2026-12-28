@@ -464,6 +464,10 @@ few_looks:
       numbers[i] = 1;
       assert((positions(numbers, 7) == vector<int>{i + 1, 999'998}));
   }
+few_looks_near_the_end:
+  vector<int> numbers = range(0, 1'000'000);
+  for (int i = 999'999; i >= 900'000; i--) assert((positions(numbers, i) == vector<int>{i, i}));
+  for (int i = 0; i < 100'000; i++) assert((positions(numbers, 1'000'000 + i) == vector<int>{-1, -1}));
 """, right=["""
 // The name of this mustn't clash with anything in the tests.
 bool test(vector<int>& numbers, int i, int target) { return numbers[i] >= target; }
