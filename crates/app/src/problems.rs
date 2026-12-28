@@ -127,12 +127,13 @@ fn applied(text: &str, edits: &[Edit]) -> String {
 /// Whether C++ code of yours uses the helpers' old namespace.
 fn uses_old_space(code: &str) -> bool {
     static USED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[^:\w])(?:::\s*)?test\s*::|\b(?:using\s+namespace|namespace\s+\w+\s*=)\s*(?:::\s*)?test\b").unwrap());
+    static GLOBAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[^:\w\s])\s*::\s*test\s*::").unwrap());
     static OPENED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bnamespace\s+test\s*\{").unwrap());
     let code = without_text(code);
     // One that's inside of another is yours, and then the name can mean that one.
     let outside = |at: usize| code[..at].matches('{').count() == code[..at].matches('}').count();
     let opened: Vec<bool> = OPENED.find_iter(&code).map(|found| outside(found.start())).collect();
-    opened.contains(&true) || opened.is_empty() && USED.is_match(&code)
+    opened.contains(&true) || GLOBAL.is_match(&code) || opened.is_empty() && USED.is_match(&code)
 }
 
 /// Files can come from Windows, where lines end with \r\n. This is where a place in the text without
@@ -399,9 +400,10 @@ impl Version {
     fn has_its_tests(&self, text: &str) -> bool {
         let text = text.replace("\r\n", "\n");
         let Some((before, after)) = text.split_once(self.tests.trim()) else { return false };
-        // The last assertion mustn't go on, as in `== 4 or True`. Something after a ; is on its own.
-        let after = after.trim_start_matches([' ', '\t']).strip_prefix(';').map_or(after.to_string(), |more| format!("\n{}", more.trim_start_matches([' ', '\t'])));
+        // The last assertion mustn't go on, as in `== 4 or True`. Something after a ; doesn't either,
+        // because it's still in the test: `break` would end a loop there.
         let rest = after.lines().next().unwrap_or("").trim();
+        let rest = rest.strip_prefix(';').unwrap_or(rest).trim_start();
         if self.language == Language::Python && !rest.is_empty() && !rest.starts_with('#') {
             return false;
         }
@@ -416,7 +418,7 @@ impl Version {
         }
         // Importing the same thing again changes nothing.
         let replaces = |(name, what): &(String, String)| name == "*" || theirs.iter().any(|(other, from)| name == other && (what.is_empty() || what != from));
-        theirs.is_empty() || [before, &after].iter().flat_map(|own| names(own)).all(|name| !replaces(&name))
+        theirs.is_empty() || [before, after].iter().flat_map(|own| names(own)).all(|name| !replaces(&name))
     }
 
     /// Whether these results mean it's solved: all the tests it came with have passed, so
@@ -991,7 +993,7 @@ mod tests {
         let new = format!("{}\n\n{old_name}{own}", tests.trim_end());
         assert_eq!(version.renewed_tests(&format!("{old}{own}")), new);
         assert!(version.renewed_tests(&new) == new && version.has_its_tests(&new));
-        for own in ["using test::two;", "using namespace test;", "namespace test { void test_mine() { two(); } }", "namespace h = ::test;", "int x = test ::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "# define HELPERS(x) \\\n  test::x"] {
+        for own in ["using test::two;", "using namespace test;", "namespace test { void test_mine() { two(); } }", "namespace h = ::test;", "int x = test ::two();", "namespace a { namespace test { int one = 1; } }\nint two = ::test::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "# define HELPERS(x) \\\n  test::x"] {
             assert!(version.renewed_tests(&format!("{old}\n\n{own}\n")).contains(&old_name), "{own}");
         }
         // It isn't there if they don't, because an answer can have a function with that name.
@@ -1077,10 +1079,10 @@ mod tests {
         }
         // The last assertion can't go on, but a comment changes nothing.
         let ends_with = |rest: &str| version.has_its_tests(&format!("{}{rest}", version.tests.trim_end()));
-        for rest in ["", " \n\n", "  # mine", "\r\n", "\n    pass", ";", " ; # mine\n", "; print('ran')", "; print('ran'); print()\n"] {
+        for rest in ["", " \n\n", "  # mine", "\r\n", "\n    pass", ";", " ; # mine\n"] {
             assert!(ends_with(rest), "{rest:?}");
         }
-        for rest in ["0", "; test_example = 1", " or True", ", 1\n", " \\\n or True"] {
+        for rest in ["0", "; test_example = 1", "; break", "; print('ran')", " or True", ", 1\n", " \\\n or True"] {
             assert!(!ends_with(rest), "{rest:?}");
         }
         let peak = PROBLEMS.iter().find(|problem| problem.title == "Find Peak Element").unwrap().version(Language::Python);
