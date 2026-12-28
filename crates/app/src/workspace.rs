@@ -912,6 +912,7 @@ impl Workspace {
     }
 
     fn new_file(&mut self) {
+        self.find.focus = None;
         if self.nothing_open() {
             self.front = None;
             self.close_popups();
@@ -1196,6 +1197,8 @@ impl Workspace {
     }
 
     fn opened(&mut self, index: usize, then: Then, cx: &mut Context<Self>) {
+        // You've gone somewhere, so that's where you type next. The find box can stay open.
+        self.find.focus = None;
         match then {
             Then::Show => self.activate(index, cx),
             Then::GoTo(position, motion) => {
@@ -4463,6 +4466,35 @@ mod tests {
         let (x, _) = scroll(-100., 0., Moved, cx);
         assert!(x > 1000. && x == scroll(-100., 0., Moved, cx).0, "{x}");
         assert_eq!(scroll(100000., 0., Moved, cx).0, 0.);
+    }
+
+    #[gpui::test]
+    fn going_somewhere_takes_the_keyboard_there(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("editor-somewhere-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let other = folder.join("other.txt");
+        std::fs::write(&other, "other\n").unwrap();
+        for go in 0..3 {
+            let (workspace, cx) = with(cx, "one\ntwo\nthree\n");
+            workspace.update_in(cx, |w, window, cx| {
+                w.run(&Run(Command::Find), window, cx);
+                w.typed("one");
+                match go {
+                    0 => w.run(&Run(Command::New), window, cx),
+                    1 => w.open(other.clone(), window, cx),
+                    _ => {
+                        w.run(&Run(Command::GotoLine), window, cx);
+                        w.typed("3");
+                        w.run(&Run(Command::Newline), window, cx);
+                    }
+                }
+            });
+            cx.run_until_parked();
+            workspace.update_in(cx, |w, _, _| {
+                w.typed("X");
+                assert!(w.text().contains('X') && w.find.open, "{go}: {:?}", w.text());
+            });
+        }
     }
 
     #[gpui::test]

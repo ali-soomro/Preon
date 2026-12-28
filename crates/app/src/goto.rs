@@ -437,7 +437,7 @@ impl Workspace {
             Target::Command(command) => self.run(&Run(command), window, cx),
             // The file that you mean can still be on its way.
             Target::Offset(_) if self.nothing_open() => self.line_wanted = line.map(|line| (self.acts, line.saturating_sub(1))),
-            Target::Offset(_) => {}
+            Target::Offset(_) => self.find.focus = None,
         }
     }
 
