@@ -643,6 +643,25 @@ fn a_failure_is_found_again_after_an_edit(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn settings_change_what_you_see(cx: &mut TestAppContext) {
+    alone();
+    let (w, cx) = start(cx, &[]);
+    let read = |name: &str| fs::read_to_string(config().join(name)).unwrap_or_default();
+    cx.simulate_keystrokes("cmd-= cmd-,");
+    cx.run_until_parked();
+    let size = editor::look::look().font_size;
+    w.update(cx, |w, cx| w.click_setting("font_size", Some((size + 1.).into()), cx));
+    assert_eq!(editor::look::look().font_size, size + 1.);
+    assert!(!read("settings.json").contains(&format!("\"font_size\": {}", size + 1.)), "{}", read("settings.json"));
+    // Reset goes back to the shared one, and then that's what changes.
+    w.update(cx, |w, cx| w.click_setting("font_size", None, cx));
+    assert_eq!(editor::look::look().font_size, size - 1.);
+    w.update(cx, |w, cx| w.click_setting("font_size", Some(20.into()), cx));
+    assert_eq!(editor::look::look().font_size, 20.);
+    assert!(read("settings.json").contains("\"font_size\": 20"));
+}
+
+#[gpui::test]
 fn save_as_never_makes_two_tabs_for_one_file(cx: &mut TestAppContext) {
     let folder = folder("save-as");
     let (a, b) = (folder.join("a.txt"), folder.join("b.txt"));

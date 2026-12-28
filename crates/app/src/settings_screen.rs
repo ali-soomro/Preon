@@ -201,7 +201,11 @@ impl Workspace {
     }
 
     fn set_setting(&mut self, name: &str, value: Option<Value>, cx: &mut Context<Self>) {
-        let Some(layer) = self.settings.as_ref().map(|screen| screen.layer) else { return };
+        let Some(screen) = &self.settings else { return };
+        // If this computer has a value of its own, such as after zooming, that's the one you see. So
+        // it's the one that changes, or a click would only change your other computers.
+        let own = screen.values.get(name).is_some_and(|(_, layer)| *layer == Layer::ThisMachine);
+        let layer = if own { Layer::ThisMachine } else { screen.layer };
         let problem = self.change_setting(name, value, layer, cx).err().unwrap_or_default();
         if let Some(screen) = &mut self.settings {
             screen.problem = problem;
@@ -239,6 +243,11 @@ impl Workspace {
     /// For tests: what a click on the settings screen does.
     pub fn set_shared_setting(&mut self, name: &str, value: Value, cx: &mut Context<Self>) -> Result<(), String> {
         self.change_setting(name, Some(value), Layer::Everywhere, cx)
+    }
+
+    /// For tests: what a button for this setting does.
+    pub fn click_setting(&mut self, name: &str, value: Option<Value>, cx: &mut Context<Self>) {
+        self.set_setting(name, value, cx);
     }
 
     /// Makes text bigger or smaller, or with `None` goes back. Only on this computer, because
@@ -538,7 +547,7 @@ impl Workspace {
         // Where a value comes from, and a way back.
         let origin = |name: &'static str, cx: &mut Context<Self>| {
             let layer = screen.values.get(name).map(|(_, layer)| *layer);
-            let here = layer == Some(screen.layer);
+            let here = layer == Some(screen.layer) || layer == Some(Layer::ThisMachine);
             div()
                 .flex()
                 .gap_2()
