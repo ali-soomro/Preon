@@ -344,6 +344,13 @@ impl Workspace {
 
     fn paint(this: &Entity<Self>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         this.update(cx, |this, _| {
+            // When the tests or the find box take up room, the line you're on mustn't end up behind them.
+            let (before, row) = (f32::from(this.bounds.size.height) as f64, look().line_height as f64);
+            if bounds.size.height < this.bounds.size.height {
+                let tab = this.tab_mut();
+                let top = tab.document.line_of(tab.document.newest()) as f64 * row - tab.scroll.1;
+                tab.reveal |= top >= 0. && top + row <= before;
+            }
             this.bounds = bounds;
             this.clamp_scroll();
             this.scroll_to_cursor(bounds, window);

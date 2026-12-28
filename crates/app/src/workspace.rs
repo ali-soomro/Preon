@@ -4509,6 +4509,44 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_panel_never_covers_your_line(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, &"x\n".repeat(300));
+        let shown = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| {
+                let (row, height) = (look().line_height as f64, f32::from(w.bounds.size.height) as f64);
+                (((w.cursor().line as f64 + 1.) * row - w.tab().scroll.1 <= height), w.tab().scroll.1)
+            })
+        };
+        let press = |command: Command, cx: &mut VisualTestContext| {
+            workspace.update_in(cx, |w, window, cx| {
+                w.run(&Run(command), window, cx);
+                cx.notify();
+            });
+        };
+        workspace.update(cx, |_, cx| cx.notify());
+        shown(cx);
+        // On the last line that's in view.
+        workspace.update(cx, |w, _| {
+            let last = (f32::from(w.bounds.size.height) / look().line_height) as usize - 1;
+            w.put_cursor(w.active, Position { line: last, utf16: 0 }, None);
+        });
+        assert_eq!(shown(cx), (true, 0.));
+        press(Command::ToggleTests, cx);
+        let after = shown(cx);
+        assert!(after.0 && after.1 > 0., "{after:?} {:?}", workspace.read_with(cx, |w, _| (w.bounds, w.cursor(), w.tests.open)));
+        press(Command::ToggleTests, cx);
+        // But it doesn't take you back from where you're reading.
+        workspace.update(cx, |w, cx| {
+            w.tab_mut().scroll.1 = 200. * look().line_height as f64;
+            cx.notify();
+        });
+        shown(cx);
+        press(Command::ToggleTests, cx);
+        assert_eq!(shown(cx).1, 200. * look().line_height as f64);
+    }
+
+    #[gpui::test]
     fn closing_find_cancels_its_jump(cx: &mut TestAppContext) {
         let (workspace, cx) = with(cx, "one two");
         workspace.update_in(cx, |w, window, cx| {
