@@ -584,6 +584,7 @@ impl Workspace {
     fn render_tabs(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let page = |label: &'static str, page: Page, cx: &mut Context<Self>| {
             div()
+                .flex_none()
                 .px_4()
                 .py_2()
                 .when(self.front == Some(page), |tab| tab.bg(rgb(look().theme.background)).text_color(rgb(look().theme.text)))
@@ -601,9 +602,17 @@ impl Workspace {
         let settings = self.settings.is_some().then(|| page("Settings", Page::Settings, cx));
         let problems = self.problems_screen.is_some().then(|| page("Problems", Page::Problems, cx));
         let tabs = if self.nothing_open() { &[] } else { &self.tabs[..] };
-        let files = div().flex().children(tabs.iter().enumerate().map(|(index, tab)| {
+        let (strip, shown) = &self.tab_strip;
+        let now = (self.tab().id, self.active, f32::from(window.viewport_size().width));
+        if shown.replace(now) != now {
+            strip.scroll_to_item(self.active);
+        }
+        // They scroll if there isn't enough room, and the one you're in stays in view.
+        let files = div().id("tabs").flex().min_w_0().overflow_x_scroll().track_scroll(strip).children(tabs.iter().enumerate().map(|(index, tab)| {
             let dot = if tab.is_unsaved() { " ●" } else { "" };
             div()
+                .flex_none()
+                .whitespace_nowrap()
                 .px_4()
                 .py_2()
                 .when(index == self.active && self.front.is_none(), |tab| tab.bg(rgb(look().theme.background)).text_color(rgb(look().theme.text)))
@@ -616,7 +625,7 @@ impl Workspace {
         }));
         let mac = cfg!(target_os = "macos");
         // The rest of the row moves the window, like any title bar.
-        let space = div().flex_1().h(px(36.)).when(mac, |it| {
+        let space = div().flex_1().min_w(px(40.)).h(px(36.)).when(mac, |it| {
             it.on_mouse_down(MouseButton::Left, |event: &MouseDownEvent, window, _| {
                 if event.click_count == 2 { window.titlebar_double_click() } else { window.start_window_move() }
             })
@@ -625,12 +634,12 @@ impl Workspace {
         // Room for the close, minimise and zoom buttons. Full screen has none.
         let bar = bar.when(mac && !window.is_fullscreen(), |it| it.pl(px(84.)));
         bar.children(problems).child(files).children(shortcuts).children(settings).child(space).children(self.problems_screen.is_none().then(|| {
-            div().px_4().py_2().child("Problems").on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+            div().flex_none().px_4().py_2().child("Problems").on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 this.open_problems();
                 cx.notify();
             }))
         })).child(
-            div().px_4().py_2().child("⚙ Settings").on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+            div().flex_none().px_4().py_2().child("⚙ Settings").on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 this.open_settings(cx);
                 cx.notify();
             })),

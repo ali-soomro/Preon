@@ -452,6 +452,8 @@ pub struct Workspace {
     /// You asked for completions of the word that begins here in this tab, instead of the list
     /// opening while you type. That goes for every answer until you're done with the word.
     list_wanted: Option<(u64, usize)>,
+    /// How far the tabs are scrolled, and which tab, place and width of the window that was for.
+    pub(crate) tab_strip: (gpui::ScrollHandle, std::cell::Cell<(u64, usize, f32)>),
     pub(crate) bounds: Bounds<Pixels>,
     /// Where the main cursor was last drawn.
     pub(crate) caret: Point<Pixels>,
@@ -605,6 +607,7 @@ impl Workspace {
             marked: None,
             marked_at: vec![],
             list_wanted: None,
+            tab_strip: Default::default(),
             bounds: Bounds::default(),
             caret: Point::default(),
             box_caret: Point::default(),
@@ -4394,6 +4397,36 @@ mod tests {
                 assert_eq!(w.tab().scroll.0 > 0., command != Command::LineStart);
             });
         }
+    }
+
+    #[gpui::test]
+    fn the_tab_in_front_and_settings_stay_in_view(cx: &mut TestAppContext) {
+        use gpui::px;
+        let (workspace, cx) = with(cx, "");
+        let width = cx.update(|window, _| f32::from(window.viewport_size().width));
+        let check = |workspace: &gpui::Entity<Workspace>, index: usize, cx: &mut VisualTestContext| {
+            workspace.update_in(cx, |w, _, cx| w.activate(index, cx));
+            cx.run_until_parked();
+            let strip = workspace.read_with(cx, |w, _| w.tab_strip.0.clone());
+            let (tab, all, moved) = (strip.bounds_for_item(index).unwrap(), strip.bounds(), strip.offset().x);
+            assert!(tab.left() + moved >= all.left() && tab.right() + moved <= all.right() + px(0.1), "{index}: {tab:?} {all:?} {moved:?}");
+            assert!(f32::from(all.right()) < width - 150.);
+            // The button at the end is still there.
+            cx.simulate_click(gpui::point(px(width - 30.), px(18.)), Default::default());
+            workspace.update(cx, |w, _| {
+                assert!(w.front == Some(Page::Settings), "{index}");
+                w.close_settings();
+            });
+        };
+        for number in 0..20 {
+            workspace.update(cx, |w, cx| {
+                w.add_tab(Some(format!("/tmp/none/best_time_to_buy_and_sell_stock_{number}.txt").into()), Document::new(""), None);
+                cx.notify();
+            });
+            let last = workspace.read_with(cx, |w, _| w.tabs.len() - 1);
+            check(&workspace, last, cx);
+        }
+        for index in [0, 10, 19] { check(&workspace, index, cx); }
     }
 
     #[gpui::test]
