@@ -104,13 +104,16 @@ const CLANGD: &str = "CompileFlags:\n  Add: [-std=c++20]\nDiagnostics:\n  Unused
 const OLD_TESTS: &str = "# ---- Tests ----";
 
 /// The helpers for C++ used to be in a namespace called `test`. Your own tests may use that. This
-/// names each of them, so that something of yours outside with the same name isn't meant.
-fn old_space(tests: &str) -> String {
+/// names each of them, so that something of yours outside with the same name isn't meant. Only
+/// those that the `old` tests had too, because you can have added one with the name of a newer one.
+fn old_space(tests: &str, old: &str) -> String {
     static HELPER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(?:const [^(\n]*?(\w+) = |(?:template|[a-zA-Z])[^(\n]*?(\w+)\()").unwrap());
     let helpers = tests.split_once("namespace preon_test {").map_or("", |(_, rest)| rest.split("\n}  // namespace").next().unwrap_or(""));
     let mut names: Vec<&str> = HELPER.captures_iter(helpers).filter_map(|found| Some(found.get(1).or(found.get(2))?.as_str())).collect();
     names.sort();
     names.dedup();
+    let known: HashSet<&str> = words(old).collect();
+    names.retain(|name| known.contains(name));
     let names: String = names.iter().map(|name| format!(" using preon_test::{name};")).collect();
     format!("// Your tests below use this name for the helpers.\nnamespace test {{{names} }}")
 }
@@ -122,6 +125,10 @@ fn applied(text: &str, edits: &[Edit]) -> String {
         text.replace_range(edit.range.clone(), &edit.text);
     }
     text
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
 }
 
 /// Whether C++ code of yours uses the helpers' old namespace.
@@ -161,7 +168,8 @@ fn without_text(code: &str) -> String {
         // A raw string such as R"x(a)x" ends with the same name.
         let end = found.get(1).map(|name| format!("){}\"", name.as_str())).and_then(|end| Some(rest[whole.end()..].find(&end)? + end.len()));
         left += &rest[..whole.start()];
-        left.push(' ');
+        // One that doesn't end leaves its quote.
+        left.push(if found.get(1).is_some() && end.is_none() { '"' } else { ' ' });
         rest = &rest[whole.end() + end.unwrap_or(0)..];
     }
     left + rest
@@ -368,7 +376,7 @@ impl Version {
         let end = known_part(&plain, &self.earlier_tests).filter(|end| !plain.starts_with(latest) && self.is_yours(&plain[*end..]))?;
         let own = place_in(text, end);
         let old_name = plain[..end].contains("namespace test {") && uses_old_space(&text[own..]);
-        let start = if old_name { format!("{latest}\n\n{}", old_space(self.tests)) } else { latest.to_string() };
+        let start = if old_name { format!("{latest}\n\n{}", old_space(self.tests, &plain[..end])) } else { latest.to_string() };
         Some(Edit { range: 0..own, text: with_ends_of(text, &start) })
     }
 
@@ -396,13 +404,15 @@ impl Version {
         let mut tests = test_names(self.tests);
         match self.language {
             Language::Python => {
-                let names: HashSet<String> = Grammar::python_names(own).iter().map(|(name, _)| normal(name)).collect();
+                let names: HashSet<String> = Grammar::python_names(&own.replace('\r', "\n")).iter().map(|(name, _)| normal(name)).collect();
                 !goes_on(own) && !tests.any(|test| names.contains(test))
             }
             Language::Cpp => {
+                // What it returns comes before its name, unlike when it's called.
+                static MADE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w>&*]\s+(\w+)\s*\(").unwrap());
                 let code = without_text(own);
-                let words: HashSet<&str> = code.split(|c: char| !c.is_alphanumeric() && c != '_').collect();
-                !tests.any(|test| words.contains(test))
+                let made: HashSet<&str> = MADE.captures_iter(&code).map(|found| found.get(1).unwrap().as_str()).collect();
+                !tests.any(|test| made.contains(test))
             }
         }
     }
@@ -417,12 +427,22 @@ impl Version {
     fn has_its_tests(&self, text: &str) -> bool {
         let text = text.replace("\r\n", "\n");
         let Some((before, after)) = text.split_once(self.tests.trim()) else { return false };
-        if self.language == Language::Python && goes_on(after) {
+        // They can be inside of something that starts above them, such as a comment. Then others with
+        // the same names can be below.
+        let whole = match self.language {
+            Language::Python => Grammar::python_is_whole(&before.replace('\r', "\n")) && !goes_on(after),
+            Language::Cpp => {
+                let code = without_text(before);
+                let count = |what: &str| code.matches(what).count();
+                count("/*") == 0 && count("\"") == 0 && count("{") == count("}") && !code.lines().any(|line| line.trim_start().starts_with('#') && line.contains("if"))
+            }
+        };
+        if !whole {
             return false;
         }
         // In Python, the last thing with a name counts. So nothing of yours may have the name of
         // a test, or of something that the tests use. Python sees some different letters as the same.
-        let names = |text: &str| Grammar::python_names(text).into_iter().map(|(name, what)| (normal(&name), normal(&what))).collect::<HashSet<_>>();
+        let names = |text: &str| Grammar::python_names(&text.replace('\r', "\n")).into_iter().map(|(name, what)| (normal(&name), normal(&what))).collect::<HashSet<_>>();
         let mut theirs = if self.language == Language::Python { names(self.tests) } else { HashSet::new() };
         // Such as `all` and `sorted`.
         if !theirs.is_empty() {
@@ -465,14 +485,14 @@ fn goes_on(after: &str) -> bool {
     let is_code = |line: &str| !line.trim().is_empty() && !line.trim().starts_with('#');
     let (rest, below) = after.split_once('\n').unwrap_or((&after, ""));
     let rest = rest.trim();
-    is_code(rest.strip_prefix(';').unwrap_or(rest)) || below.lines().find(|line| is_code(line)).is_some_and(|line| line.starts_with([' ', '\t', '\x0c']))
+    is_code(rest.strip_prefix(';').unwrap_or(rest)) || below.lines().find(|line| is_code(line)).is_some_and(|line| line.starts_with([' ', '\t', '\x0c', '\\']))
 }
 
 /// How much of the text is exactly what the editor once wrote. Something else can follow after it,
-/// on a line of its own.
+/// on a line of its own, or a comment on the same one.
 fn known_part(text: &str, earlier: &[String]) -> Option<usize> {
-    let whole = text.trim_end().len();
-    let ends = text.match_indices('\n').map(|(end, _)| end).filter(|end| *end < whole).chain([whole]);
+    static ENDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]*(?:\n|#|//|\z)").unwrap());
+    let ends = ENDS.find_iter(text).map(|found| found.start());
     // Each part continues the one before it, so the text is only read once.
     let (mut number, mut read) = (START, 0);
     let parts = ends.map(|end| {
@@ -603,7 +623,7 @@ impl Workspace {
         let problem = prepared.err().map(|error| (error.kind(), format!("Couldn't prepare {}: {error}", version.file)));
         // An answer that can't be written can still be read.
         if let Some((kind, message)) = &problem
-            && (!matches!(kind, std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem) || files::read_config(&path).is_err())
+            && (!matches!(kind, std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem | std::io::ErrorKind::StorageFull) || files::read_config(&path).is_err())
         {
             self.message = message.clone();
             return;
@@ -996,6 +1016,12 @@ mod tests {
         for changed in [tests.replace("== 0", "== 9").replace("def test_b", "def  test_b"), format!("{earlier_tests}\n\n    print('more')\n"), format!("{earlier_tests}\n# Debug\n    print('more')\n")] {
             assert_eq!(version.renewed_tests(&changed), changed);
         }
+        // Spaces or a comment of yours can be on the last line.
+        for rest in ["  ", "  # like test_a", "# mine\t"] {
+            for below in [String::new(), format!("\n\n\n{own}\n")] {
+                assert_eq!(version.renewed_tests(&format!("{earlier_tests}{rest}{below}")), format!("{}{rest}{below}", tests.trim_end()));
+            }
+        }
         // You can mention or call one of them.
         let own = "# Like test_b, but more.\ndef test_mine():\n    test_b()";
         assert_eq!(version.renewed_tests(&format!("{earlier_tests}\n\n\n{own}\n")), format!("{tests}\n\n{own}\n"));
@@ -1008,13 +1034,23 @@ mod tests {
         assert_eq!(version.renewed(&windows(&mine(start).replace(" quickly", ""))), windows(&mine(start)));
         // Your own C++ tests can still use the helpers by their old name, and aren't changed.
         let (old, tests) = ("namespace test {\nint two();\n}\n\nvoid test_a() {}", "namespace preon_test {\n\n// two()\nint two();\n\ntemplate <class T> T same(const T& item) {\n    return item;\n}\n\nconst vector<int> GOOD = {1};\n\n}  // namespace preon_test\n\nvoid test_a() {}\n");
-        let old_name = old_space(tests);
+        let old_name = old_space(tests, "two(), same and GOOD");
         assert!(old_name.ends_with("namespace test { using preon_test::GOOD; using preon_test::same; using preon_test::two; }"), "{old_name}");
+        // Only what was there before.
+        let old_name = old_space(tests, old);
+        assert!(old_name.ends_with("namespace test { using preon_test::two; }"), "{old_name}");
         let version = Version { language: Language::Cpp, file: "sum.cpp".into(), start: "", tests, earlier: vec![], earlier_tests: vec![fingerprint(old)] };
         let own = "\n\nvoid test_mine() { assert(test::two() == 2); }\n";
         let new = format!("{}\n\n{old_name}{own}", tests.trim_end());
         assert_eq!(version.renewed_tests(&format!("{old}{own}")), new);
         assert!(version.renewed_tests(&new) == new && version.has_its_tests(&new));
+        // Unless you've changed one of them, you can call it, and a helper of yours can have the name
+        // of a newer one.
+        for own in ["void test_mine() { test_a(); }", "}  // mine", "// void test_a() {}"] {
+            assert!(version.renewed_tests(&format!("{old}\n\n{own}\n")).starts_with(tests.trim_end()), "{own}");
+        }
+        assert_eq!(version.renewed_tests(&format!("{old}\n\nvoid  test_a() {{ }}\n")), format!("{old}\n\nvoid  test_a() {{ }}\n"));
+        assert!(version.renewed_tests(&format!("{old}\n\nnamespace test {{ int same(); }}\n")).contains("namespace test { using preon_test::two; }"));
         for own in ["using test::two;", "using namespace test;", "namespace test { void test_mine() { two(); } }", "namespace h = ::test;", "int x = test ::two();", "namespace a { namespace test { int one = 1; } }\nint two = ::test::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "# define HELPERS(x) \\\n  test::x"] {
             assert!(version.renewed_tests(&format!("{old}\n\n{own}\n")).contains(&old_name), "{own}");
         }
@@ -1104,8 +1140,24 @@ mod tests {
         for rest in ["", " \n\n", "  # mine", "\r\n", "\n    # mine\n", "\n\ndef test_mine():\n    pass", ";", " ; # mine\n"] {
             assert!(ends_with(rest), "{rest:?}");
         }
-        for rest in ["0", "; test_example = 1", "; break", "; print('ran')", " or True", ", 1\n", "\n    break", "\n\n# mine\n\tbreak\n", "  # mine\r    break", " \\\n or True"] {
+        for rest in ["0", "; test_example = 1", "; break", "; print('ran')", " or True", ", 1\n", "\n    break", "\n\n# mine\n\tbreak\n", "  # mine\r    break", "\n\\\n    break", "\n# mine\rdef test_example(): pass", " \\\n or True"] {
             assert!(!ends_with(rest), "{rest:?}");
+        }
+        // Not if they're only a comment or a string by now, with a copy of them below.
+        let cpp = PROBLEMS.iter().find(|problem| problem.title == "Invert Binary Tree").unwrap().version(Language::Cpp);
+        let around = |version: &Version, start: &str, end: &str| version.has_its_tests(&format!("{start}\n{}\n{end}\nvoid test_example() {{}}\n", version.tests));
+        let own = |start: &str, end: &str| version.has_its_tests(&format!("{start}\n{}\n{end}\n", version.tests));
+        for (start, end) in [("\'\'\'", "\'\'\'"), ("\"\"\"", "\"\"\"\nx = 1"), ("x = [", "]"), ("OLD = \'\'\'", "\'\'\'\ndef test_mine(): pass")] {
+            assert!(!own(start, end), "{start}");
+        }
+        for (start, end) in [("", ""), ("# Can't be \"hard\"", ""), ("import math\n\nHARD = \"\"\"a\"\"\"", "def test_mine():\n    \"\"\"mine\"\"\"")] {
+            assert!(own(start, end), "{start}");
+        }
+        for (start, end) in [("/*", "*/"), ("  #if 0", "#endif"), ("# ifdef OLD", "#endif"), ("const char* old = R\"(", ")\";"), ("namespace old {", "}")] {
+            assert!(!around(cpp, start, end), "{start}");
+        }
+        for start in ["", "// Can't be \"hard\" {", "/* if */", "#include \"mine.h\"\nnamespace a { int x; }"] {
+            assert!(around(cpp, start, ""), "{start}");
         }
         let peak = PROBLEMS.iter().find(|problem| problem.title == "Find Peak Element").unwrap().version(Language::Python);
         assert!(!peak.has_its_tests(&format!("{}\n\nfrom numpy import all\n", peak.tests)));
