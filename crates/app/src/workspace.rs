@@ -2637,10 +2637,13 @@ impl Workspace {
             return false;
         };
         document.edit(edits);
-        // A change that ended inside a line ending can leave a cursor there.
+        // A change that ended inside a line ending can leave a cursor there. If it didn't, the cursors
+        // still know which column they came from.
         let at = |at: usize| at.min(document.line_end(document.line_of(at)));
-        let selections = document.selections().iter().map(|s| Selection { anchor: at(s.anchor), head: at(s.head) }).collect();
-        document.set_selections(selections);
+        let selections: Vec<Selection> = document.selections().iter().map(|s| Selection { anchor: at(s.anchor), head: at(s.head) }).collect();
+        if selections != document.selections() {
+            document.set_selections(selections);
+        }
         self.end_completion();
         self.changed(index);
         true
@@ -3671,13 +3674,36 @@ mod tests {
     fn a_formatter_that_hangs_is_stopped() {
         let start = std::time::Instant::now();
         // What it starts itself would keep its output open.
-        let result = pipe(Path::new("/bin/sh"), &["-c", "sleep 60; true"], Path::new("/tmp/a.py"), "x".into(), Duration::from_millis(200));
+        let pids = std::env::temp_dir().join(format!("editor-hangs-{}", std::process::id()));
+        let script = format!("sleep 60 & echo $$ $! > '{}'; wait", pids.display());
+        let result = pipe(Path::new("/bin/sh"), &["-c", &script], Path::new("/tmp/a.py"), "x".into(), Duration::from_secs(2));
         assert_eq!(result, Err("sh didn't answer".into()));
+        // Both are stopped.
+        let running = std::fs::read_to_string(&pids).unwrap();
+        assert_eq!(running.split_whitespace().count(), 2);
+        let runs = |pid: &str| std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().unwrap().success();
+        while running.split_whitespace().any(runs) {
+            assert!(start.elapsed() < Duration::from_secs(20), "{running} still runs");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::remove_file(pids).unwrap();
         // Nor does it matter if something that isn't stopped with it does that.
         let script = "import subprocess; subprocess.Popen(['sleep', '55'], start_new_session=True)";
         assert_eq!(pipe(Path::new("/usr/bin/python3"), &["-c", script], Path::new("/tmp/a.py"), "x".into(), Duration::from_secs(5)), Err("python3 didn't answer".into()));
         assert!(start.elapsed() < Duration::from_secs(50));
         assert_eq!(pipe(Path::new("/bin/sh"), &["-c", "cat"], Path::new("/tmp/a.py"), "x".into(), Duration::from_secs(60)), Ok("x".into()));
+    }
+
+    #[gpui::test]
+    fn formatting_that_changes_nothing_leaves_the_cursor_alone(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "a long line\nx\na long line\n");
+        workspace.update_in(cx, |w, window, cx| {
+            w.tab_mut().document.set_selections(vec![Selection::cursor(9)]);
+            w.run(&Run(Command::Down), window, cx);
+            w.apply(w.active, vec![]);
+            w.run(&Run(Command::Down), window, cx);
+            assert_eq!((w.cursor().line, w.cursor().utf16), (2, 9));
+        });
     }
 
     #[gpui::test]
@@ -4852,7 +4878,8 @@ mod tests {
         let (workspace, cx) = cx.add_window_view(Workspace::new);
         workspace.update_in(cx, |w, window, cx| {
             let server = ("Python", languages::for_path(&python).unwrap().root(&python));
-            w.servers.insert(server, Server { generation: 9, client: None });
+            let client = Client::start("/bin/cat", &[], std::ffi::OsStr::new(""), Path::new("/"), json!({}), |_| {}).unwrap();
+            w.servers.insert(server, Server::new(9, Some(client)));
             w.open(python.clone(), window, cx);
         });
         cx.run_until_parked();
