@@ -6,6 +6,7 @@ publish = false
 
 # No UI, file or network libraries here. Core only knows about text.
 [dependencies]
-# Only "\n" ends a line, which is also how language servers count lines here.
+# Only "\n" ends a line, which is also how clangd counts them. Pyright counts a lone "\r" too, so
+# the app doesn't use it for files that have one.
 ropey = { version = "=1.6.1", default-features = false, features = ["simd"] }
 unicode-segmentation = "1.14"

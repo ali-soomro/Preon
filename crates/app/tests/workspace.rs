@@ -296,6 +296,145 @@ fn python_errors_completion_rename_and_format(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn python_completions_of_several_lines_are_indented(cx: &mut TestAppContext) {
+    let path = folder("method").join("cache.py");
+    fs::write(&path, "class LRUCache:\r\n").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    cx.simulate_keystrokes("cmd-down");
+    cx.simulate_input("    def __ini");
+    wait("completions", &w, cx, |w| w.completions().first().is_some_and(|c| c == "__init__"));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(text(&w, cx), "class LRUCache:\r\n    def __init__(self) -> None:\r\n        pass");
+}
+
+#[gpui::test]
+fn formatting_keeps_windows_line_endings(cx: &mut TestAppContext) {
+    let path = folder("crlf").join("main.cpp");
+    fs::write(&path, "#include <vector>\r\n#include <map>\r\nint x;\r\n").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    cx.simulate_keystrokes("down cmd-right alt-shift-f");
+    wait("formatting", &w, cx, |w| w.text().starts_with("#include <map>"));
+    assert_eq!(text(&w, cx), "#include <map>\r\n#include <vector>\r\nint x;\r\n");
+    // Nor does the cursor end up inside one.
+    cx.simulate_input("//");
+    assert_eq!(text(&w, cx).matches("//\r\n").count(), 1, "{:?}", text(&w, cx));
+}
+
+/// Pyright doesn't count half of a Windows line ending as a place in the text.
+#[gpui::test]
+fn python_keeps_up_when_line_endings_change(cx: &mut TestAppContext) {
+    let path = folder("endings").join("a.py");
+    fs::write(&path, "first = 1\r\nsecond = 2\r\nprint(second)\r\n").unwrap();
+    let (w, cx) = start(cx, &[&path]);
+    let run = |cx: &mut VisualTestContext, command: Command| {
+        w.update_in(cx, |w, window, cx| w.run(&Run(command), window, cx));
+        cx.run_until_parked();
+    };
+    for command in [Command::ReplaceAll, Command::ToggleRegex] { run(cx, command); }
+    for pattern in ["\\r", "\\r|\\n"] {
+        // In the box again, with the old pattern selected.
+        run(cx, Command::FindReplace);
+        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_input(pattern);
+        cx.run_until_parked();
+        run(cx, Command::ReplaceAll);
+        wait("the replacement", &w, cx, |w| !w.text().contains('\r'));
+        cx.simulate_keystrokes("escape");
+        for undone in [false, true] {
+            if undone { run(cx, Command::Undo); } else if pattern != "\\r" { continue; }
+            cx.simulate_keystrokes("escape escape cmd-up down down right right right right right right right");
+            assert_eq!(w.read_with(cx, |w, _| w.cursor().line), 2);
+            cx.simulate_keystrokes("f12");
+            wait("the definition", &w, cx, |w| w.cursor().line != 2 || !w.message().is_empty());
+            assert_eq!(w.read_with(cx, |w, _| (w.cursor().line, w.cursor().utf16)), (1, 0), "{pattern} {undone}");
+        }
+    }
+}
+
+/// Servers don't look at the disk themselves.
+fn come_back(cx: &mut VisualTestContext) {
+    cx.deactivate_window();
+    cx.run_until_parked();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn python_finds_files_that_are_added_later(cx: &mut TestAppContext) {
+    let folder = folder("added");
+    fs::write(folder.join("main.py"), "import helper\nimport other\nprint(helper.one, other.one)\n").unwrap();
+    let (w, cx) = start(cx, &[&folder.join("main.py")]);
+    let has = |w: &Workspace, what: &str| w.problems().iter().any(|problem| problem.contains(what));
+    wait("both errors", &w, cx, |w| has(w, "\"helper\"") && has(w, "\"other\""));
+    // Like the answer to a problem, and the tests that come with it.
+    fs::create_dir_all(folder.join("tests")).unwrap();
+    fs::write(folder.join("late.py"), "one = 1\n").unwrap();
+    fs::write(folder.join("tests/test_late.py"), "import late\nprint(late.one, wrong)\n").unwrap();
+    for file in ["late.py", "tests/test_late.py"] {
+        w.update_in(cx, |w, window, cx| w.open(folder.join(file), window, cx));
+        cx.run_until_parked();
+    }
+    wait("only the real error", &w, cx, |w| has(w, "\"wrong\"") && !has(w, "\"late\""));
+    // One that you make here, and one that another program makes meanwhile.
+    w.update_in(cx, |w, window, cx| w.open(folder.join("helper.py"), window, cx));
+    cx.run_until_parked();
+    cx.simulate_input("one = 1");
+    cx.simulate_keystrokes("cmd-s ctrl-tab");
+    cx.run_until_parked();
+    wait("the first file to be found", &w, cx, |w| !has(w, "\"helper\"") && has(w, "\"other\""));
+    fs::write(folder.join("other.py"), "one = 1\n").unwrap();
+    come_back(cx);
+    wait("the second one", &w, cx, |w| w.problems().is_empty());
+    // And changes to one that isn't open.
+    fs::write(folder.join("other.py"), "two = 22\n").unwrap();
+    come_back(cx);
+    wait("the change", &w, cx, |w| has(w, "\"one\""));
+    fs::remove_file(folder.join("other.py")).unwrap();
+    come_back(cx);
+    wait("the error to return", &w, cx, |w| has(w, "\"other\""));
+}
+
+/// Go to File leaves these folders out.
+#[gpui::test]
+fn python_finds_files_in_folders_that_are_skipped(cx: &mut TestAppContext) {
+    let (w, cx) = start(cx, &[]);
+    let has = |w: &Workspace, what: &str| w.problems().iter().any(|problem| problem.contains(what));
+    for name in ["build", ".github"] {
+        let project = folder(&format!("skipped-{name}"));
+        let folder = project.join(name);
+        fs::create_dir_all(project.join(".git")).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("main.py"), "import helper\nimport other\nprint(helper.one, other.one)\n").unwrap();
+        let open = |cx: &mut VisualTestContext, file: &str| {
+            w.update_in(cx, |w, window, cx| w.open(folder.join(file), window, cx));
+            cx.run_until_parked();
+        };
+        open(cx, "main.py");
+        wait("both errors", &w, cx, |w| has(w, "\"helper\"") && has(w, "\"other\""));
+        open(cx, "helper.py");
+        cx.simulate_input("one = 1");
+        cx.simulate_keystrokes("cmd-s");
+        cx.run_until_parked();
+        open(cx, "main.py");
+        wait("the first file to be found", &w, cx, |w| !has(w, "\"helper\"") && has(w, "\"other\""));
+        fs::write(folder.join("other.py"), "one = 1\n").unwrap();
+        // Pyright itself leaves out hidden folders, but for the files that are open.
+        come_back(cx);
+        wait("the second one", &w, cx, |w| w.problems().is_empty());
+    }
+    // And one where nothing is open, but that the project's settings name.
+    let project = folder("skipped-named");
+    fs::write(project.join("pyrightconfig.json"), "{\n  // Made by a script.\n  \"extraPaths\": [\"no\", \".generated\"],\n}\n").unwrap();
+    fs::write(project.join("main.py"), "import helper\nprint(helper.one)\n").unwrap();
+    w.update_in(cx, |w, window, cx| w.open(project.join("main.py"), window, cx));
+    wait("the error", &w, cx, |w| has(w, "\"helper\""));
+    fs::create_dir_all(project.join(".generated")).unwrap();
+    fs::write(project.join(".generated/helper.py"), "one = 1\n").unwrap();
+    come_back(cx);
+    wait("the module to be found", &w, cx, |w| w.problems().is_empty());
+}
+
+#[gpui::test]
 fn closing_during_a_save_waits_and_asks(cx: &mut TestAppContext) {
     let path = folder("closing").join("a.txt");
     fs::write(&path, "A").unwrap();

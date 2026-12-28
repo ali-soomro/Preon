@@ -4,12 +4,12 @@
 use editor_core::{Change, Position, Rope};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
     ffi::OsStr,
     io::{self, BufRead, BufReader, Read, Write},
     ops::Range,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -49,6 +49,8 @@ pub struct Completion {
     /// What to insert. Without a range, it replaces the word before the cursor.
     pub text: String,
     pub range: Option<Range<Position>>,
+    /// Lines after the first one are indented already. Otherwise that's up to the editor.
+    pub as_is: bool,
     /// Changes elsewhere in the file, such as a new `#include`.
     pub extra: Vec<TextEdit>,
 }
@@ -70,6 +72,14 @@ pub enum Event {
     Exited(String),
 }
 
+/// What happened to a file on disk, numbered as in the protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileChange {
+    Added = 1,
+    Changed = 2,
+    Removed = 3,
+}
+
 enum Outgoing {
     Message(Value),
     /// Built on the writing thread, because it holds a whole file.
@@ -82,7 +92,9 @@ enum Outgoing {
 pub struct Client {
     outgoing: Sender<Outgoing>,
     next_id: AtomicU64,
-    child: Arc<Mutex<Child>>,
+    /// The server and what it started. `None` once it's gone, because then the number could mean
+    /// something else.
+    group: Arc<Mutex<Option<i32>>>,
 }
 
 const INITIALIZE: u64 = 0;
@@ -104,18 +116,22 @@ impl Client {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .process_group(0)
             .spawn()?;
         let mut stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
-        let child = Arc::new(Mutex::new(child));
+        let group = Arc::new(Mutex::new(Some(child.id() as i32)));
         let (outgoing, messages) = channel();
 
         // Keeping the log drained matters: a server blocks once its log pipe fills up.
         let log = Arc::new(Mutex::new(Vec::<String>::new()));
-        let logger = thread::spawn({
-            let log = log.clone();
+        // Closed once both of the server's outputs are.
+        let (reading, closed) = channel::<()>();
+        thread::spawn({
+            let (log, reading) = (log.clone(), reading.clone());
             move || {
+                let _reading = reading;
                 let mut stderr = BufReader::new(stderr);
                 let mut line = Vec::new();
                 // Endless lines are kept in pieces, so they can't fill up the memory.
@@ -144,7 +160,10 @@ impl Client {
                     "textDocument": {
                         "synchronization": { "didSave": true },
                         "publishDiagnostics": { "versionSupport": true },
-                        "completion": { "completionItem": { "snippetSupport": false } },
+                        "completion": {
+                            "completionItem": { "snippetSupport": false, "insertTextModeSupport": { "valueSet": [1, 2] } },
+                            "insertTextMode": 2
+                        },
                         "hover": { "contentFormat": ["plaintext", "markdown"] },
                         "definition": { "linkSupport": true },
                         "rename": {}, "formatting": {}
@@ -190,29 +209,47 @@ impl Client {
             }
         });
 
+        let (on_event, problem) = (Arc::new(on_event), Arc::new(Mutex::new(None)));
         thread::spawn({
-            let (outgoing, child) = (outgoing.clone(), child.clone());
+            let (outgoing, group, on_event, problem) = (outgoing.clone(), group.clone(), on_event.clone(), problem.clone());
             move || {
+                let _reading = reading;
                 let mut stdout = BufReader::new(stdout);
-                let mut problem = String::new();
-                loop {
+                let ended = loop {
                     match read_message(&mut stdout) {
-                        Ok(Some(message)) => receive(message, &settings, &outgoing, &on_event),
-                        Ok(None) => break,
-                        Err(error) => {
-                            problem = format!("{error}\n");
-                            break;
+                        Ok(Some(message)) => {
+                            if let Err(error) = receive(message, &settings, &outgoing, &*on_event) {
+                                break Some(error);
+                            }
                         }
+                        Ok(None) => break None,
+                        Err(error) => break Some(error.to_string()),
                     }
-                }
-                let _ = child.lock().unwrap().kill();
-                let _ = child.lock().unwrap().wait();
-                let _ = logger.join();
-                on_event(Event::Exited(problem + &log.lock().unwrap().join("\n")));
+                };
+                *problem.lock().unwrap() = ended;
+                end(&group);
             }
         });
 
-        Ok(Client { outgoing, next_id: AtomicU64::new(INITIALIZE + 1), child })
+        thread::spawn({
+            let (outgoing, group) = (outgoing.clone(), group.clone());
+            move || {
+                let _ = child.wait();
+                // What the server started can outlive it. Also if it was stopped, because what it was
+                // just starting can be missed then.
+                end(&group);
+                *group.lock().unwrap() = None;
+                // For its last words, but not for long, because something else can keep them open.
+                let _ = closed.recv_timeout(Duration::from_secs(1));
+                // Also lets go of what was held back.
+                let _ = outgoing.send(Outgoing::Quit);
+                let mut log = log.lock().unwrap().clone();
+                log.extend(problem.lock().unwrap().take());
+                on_event(Event::Exited(log.join("\n")));
+            }
+        });
+
+        Ok(Client { outgoing, next_id: AtomicU64::new(INITIALIZE + 1), group })
     }
 
     fn notify(&self, method: &str, params: Value) {
@@ -241,11 +278,31 @@ impl Client {
         self.notify("textDocument/didChange", json!({
             "textDocument": { "uri": uri(path), "version": version }, "contentChanges": changes }));
     }
+    /// The same, with the whole text.
+    pub fn did_replace(&self, path: &Path, version: u64, text: Rope) {
+        let uri = uri(path);
+        let _ = self.outgoing.send(Outgoing::Large(Box::new(move || {
+            json!({ "jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+                "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": text.to_string() }] } })
+        })));
+    }
     pub fn did_save(&self, path: &Path) {
         self.notify("textDocument/didSave", json!({ "textDocument": { "uri": uri(path) } }));
     }
     pub fn did_close(&self, path: &Path) {
         self.notify("textDocument/didClose", json!({ "textDocument": { "uri": uri(path) } }));
+    }
+    /// Servers remember what's in a folder, and don't look again unless they're told.
+    pub fn files_changed(&self, changes: &[(PathBuf, FileChange)]) {
+        let changes: Vec<Value> = changes.iter().map(|(path, change)| json!({ "uri": uri(path), "type": *change as u8 })).collect();
+        if !changes.is_empty() {
+            self.notify("workspace/didChangeWatchedFiles", json!({ "changes": changes }));
+        }
+    }
+
+    /// The server asks for the settings again, and starts over with what it knows of the project.
+    pub fn settings_changed(&self) {
+        self.notify("workspace/didChangeConfiguration", json!({ "settings": null }));
     }
 
     // Each request returns an id. The answer arrives later as `Event::Response`.
@@ -274,22 +331,38 @@ impl Client {
 impl Drop for Client {
     fn drop(&mut self) {
         let _ = self.outgoing.send(Outgoing::Quit);
-        let child = self.child.clone();
+        let group = self.group.clone();
         // Give it a moment to leave politely, without holding up the editor.
         thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(2);
             while Instant::now() < deadline {
-                if !matches!(child.lock().unwrap().try_wait(), Ok(None)) {
+                if group.lock().unwrap().is_none() {
                     return;
                 }
                 thread::sleep(Duration::from_millis(20));
             }
-            let _ = child.lock().unwrap().kill();
+            end(&group);
         });
     }
 }
 
-fn receive(message: Value, settings: &Value, outgoing: &Sender<Outgoing>, on_event: &impl Fn(Event)) {
+fn end(group: &Mutex<Option<i32>>) {
+    if let Some(group) = *group.lock().unwrap() {
+        kill_group(group);
+    }
+}
+
+/// Stops a program that has a process group of its own, and everything it started.
+pub fn kill_group(group: i32) {
+    unsafe extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+    // SAFETY: a plain system call.
+    unsafe { kill(-group, 9) };
+}
+
+/// Fails if the server says it can't start.
+fn receive(message: Value, settings: &Value, outgoing: &Sender<Outgoing>, on_event: &impl Fn(Event)) -> Result<(), String> {
     let method = message["method"].as_str();
     match (method, message.get("id")) {
         // The server asks us something. It must always get an answer.
@@ -312,7 +385,7 @@ fn receive(message: Value, settings: &Value, outgoing: &Sender<Outgoing>, on_eve
         }
         (Some("textDocument/publishDiagnostics"), None) => {
             let params = &message["params"];
-            let Some(path) = params["uri"].as_str().and_then(path) else { return };
+            let Some(path) = params["uri"].as_str().and_then(path) else { return Ok(()) };
             let items = params["diagnostics"].as_array().into_iter().flatten().filter_map(diagnostic).collect();
             on_event(Event::Diagnostics { path, version: params["version"].as_u64(), items });
         }
@@ -323,7 +396,8 @@ fn receive(message: Value, settings: &Value, outgoing: &Sender<Outgoing>, on_eve
                 None => Ok(message["result"].clone()),
             };
             match message["id"].as_u64() {
-                Some(INITIALIZE) if result.is_ok() => {
+                Some(INITIALIZE) => {
+                    result?;
                     let _ = outgoing.send(Outgoing::Initialized);
                     on_event(Event::Ready);
                 }
@@ -332,6 +406,7 @@ fn receive(message: Value, settings: &Value, outgoing: &Sender<Outgoing>, on_eve
             }
         }
     }
+    Ok(())
 }
 
 fn write_message(out: &mut impl Write, message: &Value) -> io::Result<()> {
@@ -405,9 +480,13 @@ fn diagnostic(value: &Value) -> Option<Diagnostic> {
     })
 }
 
-pub fn text_edits(value: &Value) -> Vec<TextEdit> {
+/// `None` if one of them is malformed. They belong together, so the others can't be used either.
+pub fn text_edits(value: &Value) -> Option<Vec<TextEdit>> {
+    if value.is_null() {
+        return Some(vec![]);
+    }
     let edit = |value: &Value| Some(TextEdit { range: range(&value["range"])?, text: value["newText"].as_str()?.to_string() });
-    value.as_array().into_iter().flatten().filter_map(edit).collect()
+    value.as_array()?.iter().map(edit).collect()
 }
 
 pub fn completions(value: &Value) -> Vec<Completion> {
@@ -418,13 +497,18 @@ pub fn completions(value: &Value) -> Vec<Completion> {
         .filter_map(|item| {
             let label = item["label"].as_str()?.trim().to_string();
             let edit = &item["textEdit"];
+            let range = range(&edit["range"]).or_else(|| range(&edit["insert"]));
+            if !edit.is_null() && (range.is_none() || !edit["newText"].is_string()) {
+                return None;
+            }
             let text = edit["newText"].as_str().or(item["insertText"].as_str()).unwrap_or(&label).to_string();
             Some(Completion {
                 detail: item["detail"].as_str().unwrap_or("").to_string(),
                 filter: item["filterText"].as_str().unwrap_or(&label).to_string(),
                 sort: item["sortText"].as_str().unwrap_or(&label).to_string(),
-                range: range(&edit["range"]).or_else(|| range(&edit["insert"])),
-                extra: text_edits(&item["additionalTextEdits"]),
+                range,
+                as_is: item["insertTextMode"] == 1,
+                extra: text_edits(&item["additionalTextEdits"])?,
                 text,
                 label,
             })
@@ -457,17 +541,14 @@ pub fn locations(value: &Value) -> Vec<Location> {
     }
 }
 
-/// Edits by file, for a rename. `None` if it also wants to create, move or delete files.
-pub fn workspace_edit(value: &Value) -> Option<HashMap<PathBuf, Vec<TextEdit>>> {
-    let mut files: HashMap<PathBuf, Vec<TextEdit>> = HashMap::new();
-    for (uri, edits) in value["changes"].as_object().into_iter().flatten() {
-        files.entry(path(uri)?).or_default().extend(text_edits(edits));
-    }
-    for change in value["documentChanges"].as_array().into_iter().flatten() {
-        let uri = change["textDocument"]["uri"].as_str()?;
-        files.entry(path(uri)?).or_default().extend(text_edits(&change["edits"]));
-    }
-    Some(files)
+/// Edits by file, for a rename, as the server lists them, so a file can be there more than once.
+/// `None` if it also wants to create, move or delete files, or if part of it is malformed or
+/// missing. With each, the version of the text that they're for, if it says.
+pub fn workspace_edit(value: &Value) -> Option<Vec<(PathBuf, Option<u64>, Vec<TextEdit>)>> {
+    let file = |uri: &str, version: &Value, edits: &Value| Some((path(uri)?, version.as_u64(), text_edits(edits).filter(|_| edits.is_array())?));
+    let changes = value["changes"].as_object().into_iter().flatten().map(|(uri, edits)| file(uri, &Value::Null, edits));
+    let documents = value["documentChanges"].as_array().into_iter().flatten();
+    changes.chain(documents.map(|change| file(change["textDocument"]["uri"].as_str()?, &change["textDocument"]["version"], &change["edits"]))).collect()
 }
 
 #[cfg(test)]
@@ -500,9 +581,22 @@ mod tests {
         for value in [json!(null), json!(3), json!([{}, 1, null]), json!({ "items": [{ "label": 4 }] })] {
             assert!(completions(&value).is_empty());
             assert!(locations(&value).is_empty());
-            assert!(text_edits(&value).is_empty());
+            assert!(text_edits(&value).is_none_or(|edits| edits.is_empty()));
             hover_text(&value);
         }
+        // Only a part of what belongs together could delete text without putting the new text in.
+        let range = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 3 } });
+        let (good, bad) = (json!({ "range": range, "newText": "" }), json!({ "range": range, "newText": 5 }));
+        for (edits, count) in [(json!(null), Some(0)), (json!([good]), Some(1)), (json!([good, bad]), None)] {
+            assert_eq!(text_edits(&edits).map(|edits| edits.len()), count);
+            let items = json!([{ "label": "a", "additionalTextEdits": edits }, { "label": "b" }]);
+            assert_eq!(completions(&items).len(), 1 + count.is_some() as usize);
+            // Here, leaving some out isn't the same as none.
+            for files in [json!({ "changes": { "file:///x": edits } }), json!({ "documentChanges": [{ "textDocument": { "uri": "file:///x" }, "edits": edits }] })] {
+                assert_eq!(workspace_edit(&files).is_some(), count == Some(1));
+            }
+        }
+        assert!(completions(&json!([{ "label": "a", "textEdit": bad }, { "label": "a", "textEdit": { "newText": "a" } }])).is_empty());
         assert!(workspace_edit(&json!({ "documentChanges": [{ "kind": "delete", "uri": "file:///x" }] })).is_none());
     }
 }
