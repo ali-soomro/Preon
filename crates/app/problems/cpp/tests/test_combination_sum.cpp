@@ -162,13 +162,14 @@ void test_random_20() {
 
 void test_every_call_starts_fresh() {
     // All in one go. An answer that still remembers something from another call fails here.
-    void (*tests[])() = {test_example, test_several, test_impossible, test_same_one_again,
-                         test_not_in_order, test_small_one_comes_last, test_exactly_one_number,
-                         test_all_too_big, test_two_kinds, test_random_1, test_random_2, test_random_3,
-                         test_random_4, test_random_5, test_random_6, test_random_7, test_random_8,
-                         test_random_9, test_random_10, test_random_11, test_random_12, test_random_13,
-                         test_random_14, test_random_15, test_random_16, test_random_17, test_random_18,
-                         test_random_19, test_random_20};
-    for (int i = 0; i < std::size(tests); i++) tests[i]();
-    for (int i = std::size(tests); i--;) tests[i]();
+    void (*preon_tests[])() = {test_example, test_several, test_impossible, test_same_one_again,
+                               test_not_in_order, test_small_one_comes_last, test_exactly_one_number,
+                               test_all_too_big, test_two_kinds, test_random_1, test_random_2,
+                               test_random_3, test_random_4, test_random_5, test_random_6,
+                               test_random_7, test_random_8, test_random_9, test_random_10,
+                               test_random_11, test_random_12, test_random_13, test_random_14,
+                               test_random_15, test_random_16, test_random_17, test_random_18,
+                               test_random_19, test_random_20};
+    for (int i = 0; i < std::size(preon_tests); i++) preon_tests[i]();
+    for (int i = std::size(preon_tests); i--;) preon_tests[i]();
 }

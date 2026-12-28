@@ -16,8 +16,13 @@ def tree(*items):
 
 
 def after(root):
-    nodes = [root] if root else []
-    for node in nodes: nodes += [child for child in (node.left, node.right) if child]
+    nodes, waiting = [], [root]
+    while waiting:
+        node = waiting.pop()
+        if node:
+            nodes.append(node)
+            waiting += [node.right, node.left]
+    before = [node.val for node in nodes]
     flatten(root)
     found, node = [], root
     while node:
@@ -25,6 +30,10 @@ def after(root):
         assert node.left is None, f"node {node.val} still has something on its left"
         found.append(node.val)
         assert len(found) <= 100, "the chain goes round in a loop"
+        node = node.right
+    node = root
+    for other in nodes if found == before else []:
+        assert node is other, "the values are right, but they've moved to other nodes"
         node = node.right
     return found
 

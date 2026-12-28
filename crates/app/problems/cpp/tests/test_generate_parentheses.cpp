@@ -74,8 +74,8 @@ void test_nine() {
 
 void test_every_call_starts_fresh() {
     // All in one go. An answer that still remembers something from another call fails here.
-    void (*tests[])() = {test_example, test_one, test_two, test_all_four, test_five, test_six,
-                         test_seven, test_nine};
-    for (int i = 0; i < std::size(tests); i++) tests[i]();
-    for (int i = std::size(tests); i--;) tests[i]();
+    void (*preon_tests[])() = {test_example, test_one, test_two, test_all_four, test_five, test_six,
+                               test_seven, test_nine};
+    for (int i = 0; i < std::size(preon_tests); i++) preon_tests[i]();
+    for (int i = std::size(preon_tests); i--;) preon_tests[i]();
 }

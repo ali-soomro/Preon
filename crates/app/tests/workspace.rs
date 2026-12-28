@@ -1359,11 +1359,21 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     w.update_in(cx, |w, window, cx| w.open(file.clone(), window, cx));
     cx.run_until_parked();
     assert_eq!(text(&w, cx), mine);
+    // Your cursor stays where you were writing.
+    let place = |w: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        let line = w.read_with(cx, |w, _| w.cursor().line);
+        text(w, cx).lines().nth(line).unwrap().to_string()
+    };
+    for _ in 0..mine.lines().position(|line| line.contains("root.left, root.right")).unwrap() {
+        cx.simulate_keystrokes("down");
+    }
+    assert!(place(&w, cx).contains("root.left, root.right"));
     let run = |w: &Entity<Workspace>, cx: &mut VisualTestContext| {
         cx.simulate_keystrokes("cmd-b");
         wait("the tests", w, cx, |w| !w.tests_running());
     };
     run(&w, cx);
+    assert!(place(&w, cx).contains("root.left, root.right"), "{}", place(&w, cx));
     let (now, now_tests) = (fs::read_to_string(&file).unwrap(), fs::read_to_string(&tests).unwrap());
     assert!(now.ends_with(&format!("{answer}\n")) && !now.contains("def test_") && now.contains("class TreeNode"), "{now}");
     assert!(now_tests.contains("def test_random_1()"), "{now_tests}");

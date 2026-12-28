@@ -176,15 +176,16 @@ void test_random_25() {
 
 void test_every_call_starts_fresh() {
     // All in one go. An answer that still remembers something from another call fails here.
-    void (*tests[])() = {test_example, test_more_than_the_length, test_not_at_all, test_full_circle,
-                         test_one_node, test_empty_or_not, test_all_but_one, test_several_full_circles,
-                         test_one_more_than_the_length, test_biggest_possible_number, test_equal_values,
-                         test_random_1, test_random_2, test_random_3, test_random_4, test_random_5,
-                         test_random_6, test_random_7, test_random_8, test_random_9, test_random_10,
-                         test_random_11, test_random_12, test_random_13, test_random_14, test_random_15,
-                         test_random_16, test_random_17, test_random_18, test_random_19, test_random_20,
-                         test_random_21, test_random_22, test_random_23, test_random_24,
-                         test_random_25};
-    for (int i = 0; i < std::size(tests); i++) tests[i]();
-    for (int i = std::size(tests); i--;) tests[i]();
+    void (*preon_tests[])() = {test_example, test_more_than_the_length, test_not_at_all,
+                               test_full_circle, test_one_node, test_empty_or_not, test_all_but_one,
+                               test_several_full_circles, test_one_more_than_the_length,
+                               test_biggest_possible_number, test_equal_values, test_random_1,
+                               test_random_2, test_random_3, test_random_4, test_random_5,
+                               test_random_6, test_random_7, test_random_8, test_random_9,
+                               test_random_10, test_random_11, test_random_12, test_random_13,
+                               test_random_14, test_random_15, test_random_16, test_random_17,
+                               test_random_18, test_random_19, test_random_20, test_random_21,
+                               test_random_22, test_random_23, test_random_24, test_random_25};
+    for (int i = 0; i < std::size(preon_tests); i++) preon_tests[i]();
+    for (int i = std::size(preon_tests); i--;) preon_tests[i]();
 }

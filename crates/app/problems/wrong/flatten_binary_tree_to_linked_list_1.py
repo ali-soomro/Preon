@@ -16,7 +16,9 @@ class TreeNode:
 
 
 def flatten(root):
-    if root:
-        now = [root]
-        for n in now: now += [c for c in (n.left, n.right) if c]
-        for a, b in zip(now, now[1:] + [None]): a.left, a.right = None, b
+    found, now = [], [root] if root else []
+    def go(node):
+        if node: found.append(node.val); go(node.left); go(node.right)
+    go(root)
+    for n in now: now += [c for c in (n.left, n.right) if c]
+    for a, b, value in zip(now, now[1:] + [None], found): a.left, a.right, a.val = None, b, value

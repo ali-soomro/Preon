@@ -116,10 +116,16 @@ fn includes_own_file(code: &str) -> bool {
 /// What's inside a function, a class or another namespace doesn't.
 fn uses_test_globally(code: &str) -> bool {
     static TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\btest\b").unwrap());
-    static MACRO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*#\s*define\s+test\b").unwrap());
+    static MACRO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*#\s*define\s+test(?:(\()|\W|$)").unwrap());
+    static LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*#(?:.*\\\r?\n)*.*").unwrap());
     // What's in the braces after these is still outside.
     static OUTSIDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\bextern|\benum(?:\s+(?:struct|class)\b(?P<own>))?[^;{}()]*)\s*$").unwrap());
     let code = without_text(code);
+    if let Some(found) = MACRO.captures(&code) {
+        // `#define test(x)` changes nothing about `test::`.
+        return found.get(1).is_none();
+    }
+    let code = LINE.replace_all(&code, "");
     let (mut outside, mut hidden) = (String::new(), vec![]);
     for c in code.chars() {
         match c {
@@ -144,7 +150,7 @@ fn uses_test_globally(code: &str) -> bool {
     }
     // Not one in something else, such as `mine::test` or `thing.test`.
     let own = |before: &str| !["::", ".", "->"].iter().any(|mark| before.trim_end().ends_with(mark));
-    MACRO.is_match(&code) || TEST.find_iter(&outside).any(|found| own(&outside[..found.start()]))
+    TEST.find_iter(&outside).any(|found| own(&outside[..found.start()]))
 }
 
 /// Files can come from Windows, where lines end with \r\n. This is where a place in the text without
@@ -635,7 +641,8 @@ impl Workspace {
                 // Nothing of yours is saved by that.
                 Some(index) if !self.tabs[index].document.is_modified() && self.tabs[index].disk == found && self.tabs[index].saving.is_none() => {
                     let disk = files::write(&path, found, std::iter::once(new.as_str()))?;
-                    self.show_new_contents(index, &new, disk);
+                    // One by one, so that your cursors stay where they are.
+                    self.show_edits(index, version.renewal(&text), disk);
                 }
                 Some(index) => {
                     let edits = version.renewal(&text);
@@ -965,6 +972,7 @@ mod tests {
         // Something with that name inside of something else is fine.
         for answer in [
             "int f(int test) { return test; }", "int f() { int test = 1; return test; }", "struct S { int test; void g() { test = 1; } };",
+            "#define test(x) (x)\nint one = test(1);", "#define all(x) \\\n  test(x)\nint two;",
             "namespace mine { int test() { return 1; } }\nint n = mine::test();", "int m = thing.test + other->test;", "enum class Kind { test };", "// test\nint one;", "int x[] = {test};",
         ] {
             assert!(version.renewed_tests(&format!("{old}\n\n#include \"mine.h\"\n"), answer).contains(OLD_SPACE), "{answer}");

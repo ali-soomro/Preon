@@ -820,9 +820,15 @@ impl Workspace {
 
     /// Updates a file with no unsaved changes to what's now on disk.
     pub(crate) fn show_new_contents(&mut self, index: usize, text: &str, disk: Stamp) {
+        let edits = smallest_edit(&self.tabs[index].text(), text).into_iter().collect();
+        self.show_edits(index, edits, disk);
+    }
+
+    /// Shows changes that are in the file already.
+    pub(crate) fn show_edits(&mut self, index: usize, edits: Vec<Edit>, disk: Stamp) {
         let tab = &mut self.tabs[index];
         (tab.disk, tab.read) = (Some(disk), Some(disk));
-        tab.document.edit(smallest_edit(&tab.text(), text).into_iter().collect());
+        tab.document.edit(edits);
         let state = tab.document.begin_save();
         tab.document.mark_saved(state);
         self.end_completion();

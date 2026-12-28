@@ -2,10 +2,15 @@
 // It works the same, but also reports both sides of a failed comparison.
 #if !defined(__cplusplus) || __cplusplus < 202002L
 // Tests have to fail even if the project turns assertions off.
+// But a program does what the project says.
+#ifdef EDITOR_TEST_RUN
 #pragma push_macro("NDEBUG")
 #undef NDEBUG
 #include_next <assert.h>
 #pragma pop_macro("NDEBUG")
+#else
+#include_next <assert.h>
+#endif
 #else
 #ifndef EDITOR_TEST_ASSERT_H
 #define EDITOR_TEST_ASSERT_H
@@ -156,12 +161,14 @@ template <class L, bool Temporary = false> struct Left {
 #define EDITOR_TEST_TRY(op, mine, yours) \
         if constexpr (!requires { value op other; } && requires { mine op yours; }) return keep(static_cast<bool>(mine op yours), other); else
 #define EDITOR_TEST_PLAIN(op) \
+        if constexpr (std::is_class_v<L> && !requires { const_cast<L&>(value).operator op(given<R>(other)); } && requires { const_cast<L&>(value).operator op(unlocked(other)); }) return keep(static_cast<bool>(const_cast<L&>(value).operator op(unlocked(other))), other); else \
         if constexpr (std::is_class_v<L> && requires { const_cast<L&>(value) op given<R>(other); }) return keep(static_cast<bool>(const_cast<L&>(value) op given<R>(other)), other); else \
         EDITOR_TEST_TRY(op, const_cast<L&>(value), other) \
         EDITOR_TEST_TRY(op, value, unlocked(other)) \
         EDITOR_TEST_TRY(op, const_cast<L&>(value), unlocked(other)) \
         EDITOR_TEST_TRY(op, value, std::move(unlocked(other))) \
         EDITOR_TEST_TRY(op, const_cast<L&>(value), std::move(unlocked(other))) \
+        EDITOR_TEST_TRY(op, std::move(const_cast<L&>(value)), other) \
         if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<R>>) return keep(value op 0, other); \
         else if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<L>>) return keep(0 op other, other); \
         else return keep(static_cast<bool>(value op other), other);

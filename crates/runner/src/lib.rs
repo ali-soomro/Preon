@@ -170,10 +170,11 @@ pub fn can_run(file: &Path) -> bool {
 static PYTHON_TESTS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^(async\s+)?def\s+test|^class\s+(Test\w*|\w+\(.*TestCase.*\))").unwrap());
 static C_TESTS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"^(?:static\s+|inline\s+|extern\s*"\s*)*void\s+(test\w*)\s*\(\s*(?:void\s*)?\)\s*(?:noexcept\s*(?:\([^()]*\)\s*)?)?$"#).unwrap());
+    LazyLock::new(|| Regex::new(r#"^(?:static\s+|inline\s+|extern\s*"\s*)*void\s+(test\w*)\s*\(\s*(?:void\s*)?\)\s*(?:noexcept\s*(?:\((?:[^()]|\([^()]*\))*\)\s*)?)?$"#).unwrap());
 static C_TEST_LIKE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(test_\w+)\s*\([^()]*\)[^()=]*$").unwrap());
 static C_VOID_TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bvoid\s+(test\w*)\s*\(\s*(?:void\s*)?\)").unwrap());
 static C_NAMESPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:inline\s+)?namespace\b\s*((?:\w+\s*(?:::\s*(?:inline\s+)?\w+\s*)*)?)$").unwrap());
+static C_INLINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\binline\s").unwrap());
 /// After the name, and in <>, there can be parentheses: `struct S : function<void()>`.
 static C_CLASS: LazyLock<Regex> = LazyLock::new(|| {
     let any = r"(?:[^()]|\((?:[^()]|\([^()]*\))*\))*";
@@ -183,7 +184,7 @@ static C_TEMPLATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\btemplate\s*
 static C_MAIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[^:\w])main\s*\([^()]*\)[^()=]*$").unwrap());
 /// A macro such as `#define ll long long`, which can't make a test, or something that a test is in.
 static C_PLAIN_MACRO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^\s+\w+(?:\s[\w\s.:<>,*&+/'"-]*)?$"#).unwrap());
-static C_MACRO_WORDS: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?i)test|void|namespace|class|struct|union|extern").unwrap());
+static C_MACRO_WORDS: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?i)test|main|void|namespace|class|struct|union|extern").unwrap());
 /// A name that's reserved for the system, whose headers have macros such as `__CONCAT(test_, a)`.
 static C_SYSTEM_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b_[_A-Z]").unwrap());
 /// Says nothing about what something is.
@@ -204,10 +205,14 @@ struct CTests {
     unclear: Vec<String>,
     /// Whether there's a main function.
     main: bool,
+    /// Whether macros make all of the tests.
+    by_macro: bool,
     /// Whether it depends on an #if or a macro what's there.
     depends: bool,
     /// The files in quotes that it includes, which can have macros too.
     includes: Vec<String>,
+    /// The names of its macros that are harmless, unless they're the name of a namespace.
+    macros: Vec<String>,
     /// Whether a #line says that its lines come from somewhere else.
     renumbered: bool,
 }
@@ -335,6 +340,49 @@ struct If {
     end: Option<(Vec<Brace>, String)>,
 }
 
+/// The first and last line between two braces, from 1. The lines with the braces themselves only
+/// count if there's something else on them.
+fn lines_inside(text: &str, start: usize, end: usize) -> (usize, usize) {
+    let line = |at: usize| text[..at].matches('\n').count() + 1;
+    let first = line(start) + usize::from(text[start..end].lines().next().is_none_or(|rest| rest.trim().is_empty()));
+    let last = line(end) - usize::from(text[start..end].rsplit('\n').next().is_some_and(|rest| rest.trim().is_empty()));
+    if first <= last { (first, last) } else { (line(start), line(start)) }
+}
+
+/// The lines inside the first braces that open on this line, or after it.
+fn lines_from(text: &str, line: usize) -> Option<(usize, usize)> {
+    let from = text.split_inclusive('\n').take(line - 1).map(str::len).sum::<usize>();
+    let mut chars = text[from..].chars().peekable();
+    let at = |chars: &std::iter::Peekable<std::str::Chars>| text.len() - chars.clone().map(char::len_utf8).sum::<usize>();
+    let (mut depth, mut start, mut previous) = (0, 0, ' ');
+    while let Some(c) = chars.next() {
+        let before = std::mem::replace(&mut previous, c);
+        match c {
+            '/' if chars.peek() == Some(&'/') => drop(skip_line(&mut chars)),
+            '/' if chars.peek() == Some(&'*') => {
+                let mut last = ' ';
+                chars.next();
+                while let Some(c) = chars.next() && !(last == '*' && c == '/') {
+                    last = c;
+                }
+            }
+            '"' if before == 'R' => skip_raw(&mut chars),
+            '\'' if before.is_ascii_hexdigit() => {}
+            '"' | '\'' => drop(skip_quotes(&mut chars, c)),
+            '{' => {
+                if depth == 0 {
+                    start = at(&chars);
+                }
+                depth += 1;
+            }
+            '}' if depth == 1 => return Some(lines_inside(text, start, at(&chars) - 1)),
+            '}' if depth > 1 => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Finds test functions in C or C++ by following its braces.
 fn c_tests(text: &str) -> CTests {
     let text = text.trim_start_matches('\u{feff}');
@@ -433,7 +481,10 @@ fn c_tests(text: &str) -> CTests {
                 };
                 match word {
                     "line" | "" if !skipped => tests.renumbered |= !condition.is_empty(),
-                    "define" if !skipped => tests.depends |= !C_PLAIN_MACRO.is_match(condition) || C_MACRO_WORDS.is_match(condition),
+                    "define" if !skipped => {
+                        tests.depends |= !C_PLAIN_MACRO.is_match(condition) || C_MACRO_WORDS.is_match(condition);
+                        tests.macros.extend(condition.split_whitespace().next().map(str::to_string));
+                    }
                     "include" | "import" if !skipped && !quoted.is_empty() => tests.includes.push(quoted),
                     "include" | "import" if !skipped => tests.depends |= !is_standard_header(condition.trim()),
                     "if" | "ifdef" | "ifndef" => {
@@ -471,7 +522,8 @@ fn c_tests(text: &str) -> CTests {
                 tests.depends |= reachable && C_SYSTEM_NAME.is_match(start);
                 let mut inside = if C_CLASS.is_match(start) { Brace::Class } else { Brace::Other };
                 if let Some(space) = C_NAMESPACE.captures(start) {
-                    inside = Brace::Space(space[1].replace("inline ", "").split_whitespace().collect());
+                    tests.depends |= space[1].split(|c: char| !c.is_alphanumeric() && c != '_').any(|name| tests.macros.iter().any(|other| other == name));
+                    inside = Brace::Space(C_INLINE.replace_all(&space[1], "").split_whitespace().collect());
                 } else if start == "extern \"" {
                     inside = Brace::Space(String::new());
                 } else if let Some(found) = C_TESTS.captures(start).filter(|_| reachable) {
@@ -504,12 +556,7 @@ fn c_tests(text: &str) -> CTests {
                 }
                 head.clear();
                 if let Some((number, _, start)) = test.filter(|(_, depth, _)| open.len() <= *depth) {
-                    let end = text.len() - chars.clone().map(char::len_utf8).sum::<usize>() - 1;
-                    let line = |at: usize| text[..at].matches('\n').count() + 1;
-                    // The lines with the braces only count if there's something else on them.
-                    let first = line(start) + usize::from(text[start..end].lines().next().is_none_or(|rest| rest.trim().is_empty()));
-                    let last = line(end) - usize::from(text[start..end].rsplit('\n').next().is_some_and(|rest| rest.trim().is_empty()));
-                    tests.bodies[number] = if first <= last { (first, last) } else { (line(start), line(start)) };
+                    tests.bodies[number] = lines_inside(text, start, text.len() - chars.clone().map(char::len_utf8).sum::<usize>() - 1);
                     test = None;
                 }
             }
@@ -773,8 +820,6 @@ impl Job {
         command
             .current_dir(near.as_ref().unwrap_or(&self.file).parent().unwrap_or(Path::new("/")))
             .env("PATH", &self.tools.search_path)
-            // It would leave out assertions.
-            .env_remove("PYTHONOPTIMIZE")
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .env("PYTHONIOENCODING", "utf-8")
             .stdin(Stdio::null())
@@ -853,7 +898,8 @@ impl Job {
         fs::write(&script, include_str!("run_tests.py"))?;
         let (mut running, mut loose, mut count, mut finished) = (None::<(String, Option<Origin>)>, String::new(), 0, false);
         let mut command = self.command(python);
-        command.arg("-u").arg(&script).arg(&self.file).arg(&marker).args(&self.other);
+        // That variable would leave out assertions.
+        command.env_remove("PYTHONOPTIMIZE").arg("-u").arg(&script).arg(&self.file).arg(&marker).args(&self.other);
         (self.send)(Event::Progress("Loading".into()));
         let ended = self.watch(&mut command, Some(self.tools.limit), |line, _| {
             let Some(event) = event(&line, &marker) else {
@@ -1094,8 +1140,9 @@ impl Job {
     /// This file, and the one it's for if that one's tests run too.
     fn files_with_tests(&self) -> Vec<PathBuf> {
         // They can only be called if it's included.
-        let includes = |file: &&PathBuf| self.text(&self.file).contains(&format!("{}\"", file.file_name().unwrap_or_default().to_string_lossy()));
-        iter::once(&self.file).chain(self.other.iter().filter(includes)).cloned().collect()
+        let included = c_tests(self.text(&self.file)).includes;
+        let is_there = |file: &&PathBuf| included.iter().any(|name| Path::new(name).file_name() == file.file_name());
+        iter::once(&self.file).chain(self.other.iter().filter(is_there)).cloned().collect()
     }
 
     /// What the compiler sees in each file. `None` if stopped.
@@ -1114,14 +1161,16 @@ impl Job {
         }
         let mut read: Vec<CTests> = texts.iter().map(|text| c_tests(text)).collect();
         let mut left_out = vec![];
-        for (written, there) in written.iter().zip(&mut read) {
+        for ((written, there), file) in written.iter().zip(&mut read).zip(files) {
+            there.by_macro = !there.names.is_empty() && !there.starts.iter().any(|start| written.starts.contains(start));
             // The compiler puts all of a macro's call on its first line, and what's after it too. So
             // where a test ends is taken from what's written, unless that's in the next one.
             for (number, start) in there.starts.iter().enumerate() {
-                let same = written.starts.iter().zip(&written.bodies).find(|(line, _)| *line == start);
+                let same = written.starts.iter().position(|line| line == start).map(|number| written.bodies[number]);
                 let next = there.starts.get(number + 1).copied().unwrap_or(usize::MAX);
-                if let Some((_, body)) = same.filter(|(_, body)| body.1 >= there.bodies[number].1 && body.1 <= next) {
-                    there.bodies[number] = *body;
+                let body = same.or_else(|| lines_from(self.text(file), *start));
+                if let Some(body) = body.filter(|body| body.1 >= there.bodies[number].1 && body.1 <= next) {
+                    there.bodies[number] = body;
                 }
             }
             // By its place, because its namespace can be another one. Its name only helps if no
@@ -1145,6 +1194,8 @@ impl Job {
         let seen = self.seen.take();
         let seen = if seen.is_some() { seen } else { self.look(compiler, extension, &scratch.0, &files)? };
         let Some((read, left_out)) = seen else { return Ok(String::new()) };
+        // With macros and a main of its own, it can have its own way of counting what failed too.
+        let own_checks = read[0].main && read[0].by_macro;
         // Not the main of the file that these tests are for.
         let (mut found, mut origins) = (CTests { main: read[0].main, ..Default::default() }, Vec::<Origin>::new());
         for (file, more) in files.iter().zip(read) {
@@ -1155,7 +1206,7 @@ impl Job {
         }
         let tests = !found.is_empty() || !left_out.is_empty();
         // A program can have a function that only looks like a test.
-        let is_program = found.names.is_empty() && (found.main || !tests);
+        let is_program = found.names.is_empty() && (found.main || !tests) || own_checks;
         let code = if !is_program && found.names.is_empty() {
             // Nothing to run, but it can still have a mistake in it.
             format!("{}#include \"{path}\"\n{AFTER_TESTS}int main(void) {{ return 0; }}\n", before_tests(extension == "cpp"))
@@ -1193,6 +1244,7 @@ impl Job {
             found.names.clear();
         }
         let note = match (is_program, tests) {
+            _ if own_checks => "This file makes its tests with macros and has a main, so it was run as a program",
             (false, _) => "",
             (true, false) => "This file has no tests, so it was run as a program",
             (true, true) => "None of this file's tests can be called, so it was run as a program",
@@ -1326,7 +1378,8 @@ const PRINTING: &str = "#include <stdio.h>\n__attribute__((constructor)) static 
 /// Everything that comes before a file with tests. An #if in it can depend on that.
 fn before_tests(cpp: bool) -> String {
     let headers = if cpp { "#include <exception>\n#include <cstring>\n#include <assert.h>\n" } else { "" };
-    format!("{PRINTING}{headers}#define main {YOUR_MAIN}\n")
+    // The first is for assert.h.
+    format!("#define EDITOR_TEST_RUN\n{PRINTING}{headers}#define main {YOUR_MAIN}\n")
 }
 
 /// Your file can have changed what these mean.

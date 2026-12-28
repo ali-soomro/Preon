@@ -95,11 +95,12 @@ void test_random_15() {
 
 void test_every_call_starts_fresh() {
     // All in one go. An answer that still remembers something from another call fails here.
-    void (*tests[])() = {test_example, test_one_step, test_two_steps, test_five_steps, test_four_steps,
-                         test_ten_steps, test_random_1, test_random_2, test_random_3, test_random_4,
-                         test_random_5, test_random_6, test_random_7, test_random_8, test_random_9,
-                         test_random_10, test_random_11, test_random_12, test_random_13, test_random_14,
-                         test_random_15};
-    for (int i = 0; i < std::size(tests); i++) tests[i]();
-    for (int i = std::size(tests); i--;) tests[i]();
+    void (*preon_tests[])() = {test_example, test_one_step, test_two_steps, test_five_steps,
+                               test_four_steps, test_ten_steps, test_random_1, test_random_2,
+                               test_random_3, test_random_4, test_random_5, test_random_6,
+                               test_random_7, test_random_8, test_random_9, test_random_10,
+                               test_random_11, test_random_12, test_random_13, test_random_14,
+                               test_random_15};
+    for (int i = 0; i < std::size(preon_tests); i++) preon_tests[i]();
+    for (int i = std::size(preon_tests); i--;) preon_tests[i]();
 }

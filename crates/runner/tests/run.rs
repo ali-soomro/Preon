@@ -504,10 +504,19 @@ fn cpp_tests_are_what_the_compiler_sees() {
         ("line", "#line 100\n#if __cplusplus\nvoid test_a() {}\n#endif\n", vec![("test_a", Passed)]),
         ("line_of", "void test_a() {}\n#if __cplusplus\n#line 20 \"other.cpp\"\nvoid test_b() { __builtin_abort(); }\n#endif\n", vec![("test_a", Passed), ("test_b", Failed)]),
         ("line_short", "#if __cplusplus\n# 20 \"other.cpp\"\nvoid test_b() { __builtin_abort(); }\n#endif\n", vec![("test_b", Failed)]),
-        ("main", "#define TEST(name) void test_##name()\nint main() { return 1; }\nTEST(a) {}\n", vec![("test_a", Passed)]),
+        ("space", "#define CHECKS suite\n#define HERE 1\nnamespace CHECKS { void test_a() {} }\n#undef CHECKS\n", vec![("suite::test_a", Passed)]),
+        ("inline", "namespace a::inline\nb { void test_a() {} }\nnamespace a::inline\tc { void test_b() noexcept(noexcept(1 + 1)) {} }\n", vec![("a::b::test_a", Passed), ("a::c::test_b", Passed)]),
+        ("main", "#define TEST(name) void test_##name()\nint main() { return 1; }\nTEST(a) {}\nvoid test_b() {}\n", vec![("test_a", Passed), ("test_b", Passed)]),
     ] {
         let (results, note) = run(&write(&format!("{name}.cpp"), code));
         assert_eq!((status(&results), note.as_str()), (expect(&expected), ""), "{name}: {results:#?}");
+    }
+    // An answer's own tests only count if it's really included.
+    for (start, expected) in [("#if 0", vec![("test_a", Passed)]), ("#ifdef NO", vec![("test_a", Passed), ("test_own", Skipped)]), ("#if 1", vec![("test_a", Passed), ("test_own", Passed)])] {
+        let answer = write("half.cpp", "void test_own() {}\n");
+        let file = answer.with_file_name("test_half.cpp");
+        fs::write(&file, format!("{start}\n#include \"half.cpp\"\n#endif\nvoid test_a() {{}}\n")).unwrap();
+        assert_eq!(status(&run_with(&file, true).0), expect(&expected), "{start}");
     }
     // Text over several lines doesn't move what comes after it.
     let grid = |number: usize| format!("void test_{number}() {{\n    const char* grid = R\"(\n#..\nx)\n\"\n{{{{\n'.\n# 7 \"no\"\n)\";\n    all({number} == 9);\n}}\n");
@@ -520,9 +529,11 @@ fn cpp_tests_are_what_the_compiler_sees() {
         assert_eq!(text.lines().nth(line(result) - 1).unwrap().trim(), format!("all({} == 9);", number + 1));
     }
     // Nor does a macro's call over several lines, or a pragma that a macro makes.
-    let text = "#include <cassert>\n#define all(x) x\n#define FAST _Pragma(\"GCC unroll 8\")\nnamespace fast {\nint sum(int n) {\n    int s = 0;\n    FAST for (int i = 0; i < n; i++) {\n        s += i;\n    }\n    return s;\n}\nvoid test_a() {\n    assert(sum(all(3)) ==\n        4); }\nvoid test_b() { assert(sum(\n    3) == 5); }\nvoid test_c() {\n    int s = 0;\n    FAST for (int i = 0; i < 3; i++) {\n        s += i;\n    }\n    assert(s == 4);\n}\nvoid test_d() { assert(sum(3) == 3); }\n}\n";
+    let text = "#include <cassert>\n#define all(x) x\n#define FAST _Pragma(\"GCC unroll 8\")\nnamespace fast {\nint sum(int n) {\n    int s = 0;\n    FAST for (int i = 0; i < n; i++) {\n        s += i;\n    }\n    return s;\n}\nvoid test_a() {\n    assert(sum(all(3)) ==\n        4); }\nvoid test_b() { assert(sum(\n    3) == 5); }\nvoid test_c() {\n    int s = 0;\n    FAST for (int i = 0; i < 3; i++) {\n        s += i;\n    }\n    assert(s == 4);\n}\nvoid test_d() { assert(sum(3) == 3); }\n}\n#define CHECK(name) void test_##name()\nCHECK(e) { // }\n    const char* s = R\"(\n}\")\"; assert(\n        s == nullptr); }\nvoid test_f() {}\n#define SOLVE(f) int solve(int x) { return f(x); }\nint same(int x) { return x; }\nSOLVE(same)\nvoid test_g() { assert(solve(\n    1) == 2); }\n";
     let (results, _) = run(&write("calls.cpp", text));
-    assert_eq!(status(&results), expect(&[("fast::test_a", Failed), ("fast::test_b", Failed), ("fast::test_c", Failed), ("fast::test_d", Passed)]), "{results:#?}");
+    assert_eq!(status(&results), expect(&[("fast::test_a", Failed), ("fast::test_b", Failed), ("fast::test_c", Failed), ("fast::test_d", Passed), ("test_e", Failed), ("test_f", Passed), ("test_g", Failed)]), "{results:#?}");
+    assert_eq!(results[6].code, "void test_g() { assert(solve(\n    1) == 2); }");
+    assert!(results[4].code.ends_with("\n        s == nullptr); }"), "{}", results[4].code);
     let code: Vec<&str> = results.iter().map(|result| result.code.as_str()).collect();
     assert_eq!(code[..2], ["assert(sum(all(3)) ==\n    4); }", "void test_b() { assert(sum(\n    3) == 5); }"]);
     assert!(code[2].ends_with("    s += i;\n}\nassert(s == 4);"), "{}", code[2]);
@@ -540,6 +551,11 @@ fn cpp_tests_are_what_the_compiler_sees() {
             assert_eq!(status(&run_with(&file, both).0), expect(&[("test_a", Skipped)]), "{tests}");
         }
     }
+    // A main can look at what a home-made CHECK has counted.
+    let own = "#include <cstdio>\nstatic int failures = 0;\n#define CHECK(c) do { if (!(c)) { failures++; printf(\"FAILED: %s\\n\", #c); } } while (0)\n#define TEST(name) static void test_##name()\nTEST(adds) { CHECK(1 + 1 == 3); }\nint main() { test_adds(); return failures != 0; }\n";
+    let (results, note) = run(&write("own.cpp", own));
+    assert_eq!((status(&results), note.contains("macros")), (expect(&[("own.cpp", Failed)]), true), "{results:#?}");
+    assert_eq!(results[0].output, "FAILED: 1 + 1 == 3");
     // Nor one whose tests can't be called.
     for (code, expected) in [("int main() { return 0; }\n", ("answer.cpp", Passed)), ("int one() { return 1; }\n", ("test_a", Skipped))] {
         let answer = write("answer.cpp", code);
@@ -553,6 +569,7 @@ fn cpp_tests_are_what_the_compiler_sees() {
         ("int main() { return 0; }\n", "#define CHECKS\n", ("test_a", Passed)),
         // But without one, they're mentioned.
         ("#define ENTRY int main()\nENTRY { return 0; }\n", "", ("answer.cpp", Passed)),
+        ("#define ENTRY main\nint ENTRY() { return 0; }\n", "", ("answer.cpp", Passed)),
         ("int one() { return 1; }\n", "", ("test_a", Skipped)),
         // The same if the file has tests of its own.
         ("#ifdef CHECKS\nvoid test_own() {}\n#endif\n", "", ("test_own", Skipped)),
@@ -799,16 +816,18 @@ void test_bits_differ() { Flags flags{1, 0}; assert(flags.a == flags.b); }
 void test_word() { const char* a = "a"; assert(a == string("b")); }
 struct Loose { int x; bool operator<(const Loose& other) { return x < other.x; } bool operator!=(Loose& other) { return x != other.x; } bool operator==(int other) { return x == other; } bool operator&(Loose& other) { return x & other.x; } bool operator|(int other) { return x | other; } };
 void test_not_const() { Once once; assert(once); assert(once, "text"); Loose a{1}, b{2}; assert(a < b); assert(a != b); assert(a == 1); assert(Loose{1} < b); Loose c{3}; assert(a & c); assert(a | 0); assert(a | 0, "text"); }
-struct Picky { bool operator==(int& other) { return other == 1; } bool operator<(int& other) const { return other > 0; } bool operator!=(int&& other) { return other != 1; } bool operator>(string&& other) { return other.empty(); } int operator&(int& other) { return other; } };
-void test_picky() { Picky box; int n = 1; assert(box == n); assert(box < n); assert(box != 2); assert(box > string()); assert(box & n); assert(n == 1); }
+struct Picky { bool operator==(int& other) { return other == 1; } bool operator<(int& other) const { return other > 0; } bool operator!=(int&& other) { return other != 1; } bool operator>(string&& other) { return other.empty(); } int operator&(int& other) { return other; } bool operator<=(const Picky&) && { return true; } };
+void test_picky() { Picky box; int n = 1; assert(box == n); assert(box < n); assert(box != 2); assert(box > string()); assert(box & n); assert(Picky{} <= box); assert(n == 1); }
 void test_picky_differs() { Picky box; int n = 2; assert(box == n); }
 template <class T> struct Shared { T* p; operator bool() const { return p != nullptr; } bool operator==(Shared& other) { return p == other.p; } bool operator!=(const Shared& other) { return p != other.p; } bool operator&(const Shared& other) { return p == other.p; } };
 struct Row : vector<int> { using vector<int>::vector; bool operator<(const Row& other) { return size() < other.size(); } };
 struct Kinds { explicit operator bool() const & { return true; } explicit operator bool() & { return false; } bool operator<(const Kinds&) const { return true; } bool operator<(Kinds&) { return false; } };
+struct Score { operator int() const { return 7; } bool operator==(int& other) { return other == 8; } };
 struct Both { operator bool() const { return false; } operator bool() { return true; } };
 void test_own() { int a = 1, b = 2; Shared<int> x{&a}, y{&b}, z{&a}; assert(x != y); assert(x == z); assert(x & z); Row one{5}, two{1, 2}; assert(one < two); assert(Kinds{}); Kinds kinds; assert(kinds < Kinds{}); Both both; assert(both); const Both fixed; assert(!fixed); const Shared<int> c{&a}, d{&b}; assert(c == d); const Loose e{1}; assert(e.x == 1); const string s = "a"; assert(s == "a" && "a" == s); }
 void test_own_differs() { int a = 1, b = 2; Shared<int> x{&a}, y{&b}; assert(x == y); }
 void test_own_order() { Row two{1, 2}, one{5}; assert(two < one); }
+void test_own_number() { Score score; int n = 7; assert(score == n); }
 void test_own_const() { const Both fixed; assert(fixed); }
 void test_not_const_differs() { Loose a{1}; assert(a == 2); }
 "#));
@@ -818,7 +837,7 @@ void test_not_const_differs() { Loose a{1}; assert(a == 2); }
     assert_eq!((get(&results, "test_fine").status, get(&results, "test_bits").status), (Status::Passed, Status::Passed));
     assert_eq!(get(&results, "test_not_const").status, Status::Passed);
     assert_eq!(get(&results, "test_own").status, Status::Passed, "{results:#?}");
-    for name in ["test_own_differs", "test_own_order", "test_own_const"] {
+    for name in ["test_own_differs", "test_own_order", "test_own_number", "test_own_const"] {
         assert_eq!(get(&results, name).status, Status::Failed, "{name}");
     }
     assert_eq!(get(&results, "test_picky").status, Status::Passed);
@@ -875,7 +894,7 @@ fn run_while_python_leaves_out_assertions() {
     let status: Vec<_> = run(&file).0.iter().map(|result| result.status).collect();
     assert_eq!(status, [Status::Failed, Status::Failed, Status::Passed]);
     let (results, _) = run(&write("optimized-program.py", "assert False\n"));
-    assert_eq!(results[0].status, Status::Failed);
+    assert_eq!(results[0].status, Status::Passed, "a program does what it's told");
 }
 
 #[test]
@@ -893,6 +912,9 @@ fn assertions_count_whatever_the_options() {
         fs::write(file.with_file_name("compile_flags.txt"), flags).unwrap();
         let (results, _) = run(&file);
         assert_eq!((get(&results, "test_bad").status, get(&results, "test_flag").status), (Status::Failed, Status::Passed), "{results:#?}");
+        // But a program does what the project says.
+        fs::write(&file, "#include <assert.h>\nint main(void) { assert(0); return 0; }\n").unwrap();
+        assert_eq!(run(&file).0[0].status, Status::Passed);
     }
 }
 
