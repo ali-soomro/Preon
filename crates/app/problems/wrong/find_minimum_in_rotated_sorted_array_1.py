@@ -12,7 +12,8 @@
 
 
 def smallest(numbers):
-    first = numbers.pop(0)
+    first = numbers[0]
+    numbers.remove(first)
     if not numbers: return first
     low, high = 0, len(numbers) - 1
     while low < high:

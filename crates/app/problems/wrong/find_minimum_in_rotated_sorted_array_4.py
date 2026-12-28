@@ -12,5 +12,5 @@
 
 
 def smallest(numbers):
-    numbers.sort(key=lambda n: -n)
-    return numbers[-1]
+    numbers.sort()
+    return numbers[0]

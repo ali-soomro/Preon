@@ -12,4 +12,4 @@
 
 
 def smallest(numbers):
-    return min(numbers * 1)
+    return min([numbers.pop() for _ in range(len(numbers))])

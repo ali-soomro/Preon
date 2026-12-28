@@ -65,6 +65,16 @@ class Counted(list):
         self.looks += self.after(i) if not step else len(self) - max(start, stop) if step == 1 else len(self)
         list.__delitem__(self, i)
 
+    def __setitem__(self, i, items):
+        if isinstance(i, slice):
+            items = list(items)
+            start, stop, step = i.indices(len(self))
+            self.looks += len(items) + (len(self) - max(start, stop) if len(items) != len(range(start, stop, step)) else 0)
+        list.__setitem__(self, i, items)
+
+    def remove(self, item):
+        del self[self.index(item)]
+
     def insert(self, i, item):
         self.looks += 1 + self.after(i)
         list.insert(self, i, item)
