@@ -70,7 +70,7 @@ void test_left_goes_deep() {
     assert(preon_test::after(preon_test::tree({1, 2, 6, 3, 5, null, null, null, 4})) == vector<int>{1, 2, 3, 4, 5, 6});
 }
 
-void test_empty_tree() {
+void test_nothing_to_flatten() {
     assert(preon_test::after(nullptr) == vector<int>{});
     assert(preon_test::after(preon_test::tree({1, 2})) == vector<int>{1, 2});
 }
@@ -198,7 +198,7 @@ void test_random_25() {
 void test_every_call_starts_fresh() {
     // All in one go. An answer that still remembers something from another call fails here.
     void (*preon_tests[])() = {test_example, test_only_left, test_three_nodes, test_left_and_then_right,
-                               test_left_goes_deep, test_empty_tree, test_two_nodes,
+                               test_left_goes_deep, test_nothing_to_flatten, test_two_nodes,
                                test_completely_full, test_left_only_further_down,
                                test_left_of_the_right_side, test_equal_values, test_random_1,
                                test_random_2, test_random_3, test_random_4, test_random_5,

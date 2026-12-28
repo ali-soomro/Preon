@@ -58,9 +58,23 @@ class Counted(list):
     def copy(self):
         return self[:]
 
+    def after(self, i):
+        # What comes after it has to move.
+        return len(range(len(self))[i:]) if i >= 0 else min(-i, len(self))
+
     def pop(self, i=-1):
-        self.looks += 1
+        self.looks += self.after(i)
         return self.bare(list.pop(self, i))
+
+    def __delitem__(self, i):
+        # Cutting off the end moves nothing.
+        start, stop, step = i.indices(len(self)) if isinstance(i, slice) else (0, 0, 0)
+        self.looks += self.after(i) if not step else len(self) - max(start, stop) if step == 1 else len(self)
+        list.__delitem__(self, i)
+
+    def insert(self, i, item):
+        self.looks += 1 + self.after(i)
+        list.insert(self, i, item)
 
     def reverse(self):
         self.looks += len(self)

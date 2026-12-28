@@ -12,4 +12,6 @@
 
 
 def smallest(numbers):
-    return min([numbers.pop() for _ in range(len(numbers))])
+    from heapq import heapify
+    heapify(numbers)
+    return numbers[0]

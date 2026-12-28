@@ -58,7 +58,7 @@ def test_left_goes_deep():
     assert after(tree(1, 2, 6, 3, 5, None, None, None, 4)) == [1, 2, 3, 4, 5, 6]
 
 
-def test_empty_tree():
+def test_nothing_to_flatten():
     assert after(None) == []
     assert after(tree(1, 2)) == [1, 2]
 
@@ -185,7 +185,7 @@ def test_random_25():
 
 def test_every_call_starts_fresh():
     tests = [test_example, test_only_left, test_three_nodes, test_left_and_then_right,
-             test_left_goes_deep, test_empty_tree, test_two_nodes, test_completely_full,
+             test_left_goes_deep, test_nothing_to_flatten, test_two_nodes, test_completely_full,
              test_left_only_further_down, test_left_of_the_right_side, test_equal_values, test_random_1,
              test_random_2, test_random_3, test_random_4, test_random_5, test_random_6, test_random_7,
              test_random_8, test_random_9, test_random_10, test_random_11, test_random_12,

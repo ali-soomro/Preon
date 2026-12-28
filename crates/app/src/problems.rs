@@ -153,10 +153,11 @@ fn uses_test_globally(code: &str) -> bool {
     }
     // Not one in something else, such as `mine::test` or `thing.test`, or one that's only used.
     let own = |before: &str| {
+        let after = outside[before.len() + "test".len()..].trim_start();
         let start = before.rsplit([';', '{', '}', ',', '[']).next().unwrap_or("").trim_start();
         // `namespace test {` can be opened again, but not after `namespace test = ...`.
-        let reopened = before.trim_end().ends_with("namespace") && !outside[before.len() + "test".len()..].trim_start().starts_with('=');
-        !reopened && (start.starts_with("using ") || !start.contains('=') && !["::", ".", "->"].iter().any(|mark| before.trim_end().ends_with(mark)))
+        let reopened = before.trim_end().ends_with("namespace") && !after.starts_with('=');
+        !reopened && !after.starts_with("::") && (start.starts_with("using ") || !start.contains('=') && !["::", ".", "->"].iter().any(|mark| before.trim_end().ends_with(mark)))
     };
     TEST.find_iter(&outside).any(|found| own(&outside[..found.start()]))
 }
@@ -361,7 +362,8 @@ impl Version {
                 defined.unwrap_or_else(|| words(line)).iter().any(|name| needed.contains(name))
             });
             if known(tests.trim_end()) && !used {
-                edits.push(Edit { range: answer.trim_end().len()..text.len(), text: "\n".into() });
+                // After the end of your last line, where your cursor may be.
+                edits.push(Edit { range: answer.trim_end().len() + 1..text.len(), text: String::new() });
             }
         }
         for edit in &mut edits {
@@ -952,6 +954,9 @@ mod tests {
         let valued = Version { earlier: vec![fingerprint(old_tests)], earlier_tests: vec![], ..version };
         let old = |answer: &str| format!("def add(a, b):\n    {answer}\n\n\n{old_tests}\n");
         assert_eq!(valued.renewed(&old("return a + b")), "def add(a, b):\n    return a + b\n");
+        // A cursor at the end of the answer's last line isn't in what's taken out.
+        let (text, edits) = (old("return a + b"), valued.renewal(&old("return a + b")));
+        assert!(edits.len() == 1 && text[..edits[0].range.start].ends_with("return a + b\n") && edits[0].text.is_empty());
         assert_eq!(valued.renewed(&old("return a + b * len(GOOD)")), old("return a + b * len(GOOD)"));
         assert_eq!(valued.renewed(&old("return 'é'").replace('\n', "\r\n")), "def add(a, b):\r\n    return 'é'\r\n");
         let version = Version { earlier: vec![fingerprint("# Sum\n#\n# Add them.")], earlier_tests: vec![fingerprint(earlier_tests)], ..valued };
@@ -992,7 +997,7 @@ mod tests {
         // Something with that name inside of something else is fine.
         for answer in [
             "int f(int test) { return test; }", "int f() { int test = 1; return test; }", "struct S { int test; void g() { test = 1; } };",
-            "namespace test { inline int seed = 7; }", "#define test(x) (x)\nint one = test(1);", "#define all(x) \\\n  test(x)\nint two;",
+            "namespace test { inline int seed = 7; }", "namespace test { int seed = 7; }\nusing test::seed;", "#define test(x) (x)\nint one = test(1);", "#define all(x) \\\n  test(x)\nint two;",
             "namespace mine { bool test(int); }\nusing namespace mine;\nconst bool positive = test(1);",
             "namespace mine { int test() { return 1; } }\nint n = mine::test();", "int m = thing.test + other->test;", "enum class Kind { test };", "// test\nint one;", "int x[] = {test};",
         ] {

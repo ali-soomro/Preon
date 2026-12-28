@@ -315,7 +315,7 @@ only_left: after(tree(1, 2, None, 3)) == [1, 2, 3]
 three_nodes: after(tree(1, 2, 3)) == [1, 2, 3]
 left_and_then_right: after(tree(1, 2, None, None, 3)) == [1, 2, 3]
 left_goes_deep: after(tree(1, 2, 6, 3, 5, None, None, None, 4)) == [1, 2, 3, 4, 5, 6]
-empty_tree:
+nothing_to_flatten:
   assert after(None) == []
   assert after(tree(1, 2)) == [1, 2]
 """, """

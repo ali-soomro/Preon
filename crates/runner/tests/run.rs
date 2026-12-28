@@ -506,6 +506,7 @@ fn cpp_tests_are_what_the_compiler_sees() {
         ("line", "#line 100\n#if __cplusplus\nvoid test_a() {}\n#endif\n", vec![("test_a", Passed)]),
         ("line_of", "void test_a() {}\n#if __cplusplus\n#line 20 \"other.cpp\"\nvoid test_b() { __builtin_abort(); }\n#endif\n", vec![("test_a", Passed), ("test_b", Failed)]),
         ("line_short", "#if __cplusplus\n# 20 \"other.cpp\"\nvoid test_b() { __builtin_abort(); }\n#endif\n", vec![("test_b", Failed)]),
+        ("other", "#define CASE(n) void test_##n()\n#ifdef DEBUG\nnamespace debug { void test_a() {} }\n#else\nnamespace release { CASE(a) {} }\n#endif\n", vec![("release::test_a", Passed), ("debug::test_a", Skipped)]),
         ("space", "#define CHECKS suite\n#define HERE 1\nnamespace CHECKS { void test_a() {} }\n#undef CHECKS\n", vec![("suite::test_a", Passed)]),
         ("between", "#ifdef DEBUG\n#endif\nvoid test_a() /* a comment\ncontinued */ { __builtin_abort(); }\nint main() { return 0; }\n", vec![("test_a", Failed)]),
         ("joined", "void \\\ntest_a \\\n(void) \\\n{ __builtin_abort(); }\nint main() { return 0; }\n#define all(x) x\n", vec![("test_a", Failed)]),
@@ -543,11 +544,23 @@ fn cpp_tests_are_what_the_compiler_sees() {
     let answer = write("probe.cpp", "int main() { return 0; }\n");
     let folder = answer.with_file_name("tests");
     fs::create_dir(&folder).unwrap();
-    for (name, text) in [("test_probe.cpp", "#define all(x) x\n"), ("compile_flags.txt", "-Wp,-MD,probe.d\n"), ("probe.d", "mine")] {
+    for (name, text) in [("test_probe.cpp", "#define all(x) x\n"), ("compile_flags.txt", "-Wp,-MD,probe.d\n--serialize-diagnostics\nprobe.dia\n"), ("probe.d", "mine"), ("probe.dia", "mine")] {
         fs::write(folder.join(name), text).unwrap();
     }
     assert_eq!(status(&run(&answer).0), expect(&[("probe.cpp", Passed)]));
-    assert_eq!(fs::read_to_string(folder.join("probe.d")).unwrap(), "mine");
+    for name in ["probe.d", "probe.dia"] {
+        assert_eq!(fs::read_to_string(folder.join(name)).unwrap(), "mine");
+    }
+    // Options that change how the compiler's answer looks don't matter either.
+    let file = write("plain.cpp", "#ifdef HERE\nvoid test_a() { __builtin_abort(); }\n#endif\n");
+    fs::write(file.with_file_name("compile_flags.txt"), "-P\n-D\nHERE\n").unwrap();
+    assert_eq!(status(&run(&file).0), expect(&[("test_a", Failed)]));
+    // The answer can be included through a link.
+    let answer = write("linked.cpp", "void test_own() {}\n");
+    std::os::unix::fs::symlink(&answer, answer.with_file_name("other.cpp")).unwrap();
+    let file = answer.with_file_name("test_linked.cpp");
+    fs::write(&file, "#include \"other.cpp\"\nvoid test_a() {}\n").unwrap();
+    assert_eq!(status(&run_with(&file, true).0), expect(&[("test_a", Passed), ("test_own", Passed)]));
     // Text over several lines doesn't move what comes after it.
     let grid = |number: usize| format!("void test_{number}() {{\n    const char* grid = R\"(\n#..\nx)\n\"\n{{{{\n'.\n# 7 \"no\"\n)\";\n    all({number} == 9);\n}}\n");
     let grids: String = (1..5).map(grid).collect();
@@ -607,6 +620,10 @@ fn cpp_tests_are_what_the_compiler_sees() {
     let file = write("headed.cpp", "#include \"harness.h\"\n#define TEST(name) void test_##name()\nTEST(a) { ++failures; }\n");
     fs::write(file.with_file_name("harness.h"), "int failures = 0;\nvoid test_a();\nint main() { test_a(); return failures != 0; }\n").unwrap();
     assert_eq!(status(&run(&file).0), expect(&[("headed.cpp", Failed)]));
+    // But only one that a program can start with.
+    let file = write("members.cpp", "#include \"app.h\"\n#define TEST(name) void test_##name()\nTEST(a) {}\nvoid test_b() {}\n");
+    fs::write(file.with_file_name("app.h"), "struct App { int main() { return 0; } };\nnamespace helper { inline int main() { return 0; } }\n").unwrap();
+    assert_eq!(status(&run(&file).0), expect(&[("test_a", Passed), ("test_b", Passed)]));
     // Also if some of them are ordinary tests.
     let (results, _) = run(&write("own.cpp", &format!("{own}void test_b() {{}}\n")));
     assert_eq!(status(&results), expect(&[("own.cpp", Failed)]));
@@ -900,8 +917,11 @@ bool operator==(int, Match&&) { return true; }
 struct Expected {};
 const Expected expected() { return {}; }
 struct Value { bool operator==(const Expected&) const { return false; } bool operator==(const Expected&&) const { return true; } };
+struct Moved { bool operator<(int&&) && { return true; } };
+struct Flag { operator unsigned() const { return 1; } bool operator&(unsigned&) { return false; } };
+void test_flag() { Flag flag; unsigned mask = 1; assert(flag & mask); }
 struct Limited { operator int() const { return 5; } bool operator<(int&) & { return false; } };
-void test_temporaries() { int limit = 6; assert(0 == Match{}); assert(Value{} == expected()); assert(Limited{} < limit); }
+void test_temporaries() { int limit = 6; assert(0 == Match{}); assert(Value{} == expected()); assert(Limited{} < limit); assert(Moved{} < 1); }
 struct Score { operator int() const { return 7; } bool operator==(int& other) { return other == 8; } };
 struct Both { operator bool() const { return false; } operator bool() { return true; } };
 void test_own() { int a = 1, b = 2; Shared<int> x{&a}, y{&b}, z{&a}; assert(x != y); assert(x == z); assert(x & z); Row one{5}, two{1, 2}; assert(one < two); assert(Kinds{}); Kinds kinds; assert(kinds < Kinds{}); assert(kinds <= Kinds{}); assert(Kinds{} > kinds); assert(Kinds{} > Kinds{}); assert(Kinds{} & kinds); Item first{1}; const Item second{2}; assert(first < second); Both both; assert(both); const Both fixed; assert(!fixed); const Shared<int> c{&a}, d{&b}; assert(c == d); const Loose e{1}; assert(e.x == 1); const string s = "a"; assert(s == "a" && "a" == s); }
@@ -917,7 +937,7 @@ void test_not_const_differs() { Loose a{1}; assert(a == 2); }
     assert_eq!((get(&results, "test_fine").status, get(&results, "test_bits").status), (Status::Passed, Status::Passed));
     assert_eq!(get(&results, "test_not_const").status, Status::Passed);
     assert_eq!(get(&results, "test_own").status, Status::Passed, "{results:#?}");
-    for name in ["test_own_differs", "test_own_order", "test_own_number", "test_own_const"] {
+    for name in ["test_own_differs", "test_own_order", "test_own_number", "test_own_const", "test_flag"] {
         assert_eq!(get(&results, name).status, Status::Failed, "{name}");
     }
     assert_eq!(get(&results, "test_temporaries").status, Status::Passed);

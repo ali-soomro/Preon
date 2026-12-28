@@ -177,6 +177,8 @@ template <class L, bool Temporary = false> struct Left {
         EDITOR_TEST_TRY(op, value, std::move(unlocked(other))) \
         EDITOR_TEST_TRY(op, const_cast<L&>(value), std::move(unlocked(other))) \
         EDITOR_TEST_TRY(op, mine(), other) \
+        EDITOR_TEST_TRY(op, mine(), unlocked(other)) \
+        EDITOR_TEST_TRY(op, mine(), std::move(unlocked(other))) \
         if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<R>>) return keep(value op 0, other); \
         else if constexpr (!requires { value op other; } && std::is_integral_v<std::remove_cvref_t<L>>) return keep(0 op other, other); \
         else return keep(static_cast<bool>(value op other), other);
@@ -196,7 +198,8 @@ template <class L, bool Temporary = false> struct Left {
     // These bind less tightly than a comparison, so they see this instead of the value.
 #define EDITOR_TEST_BITS(op) \
     template <class R> requires(is_number<R>) constexpr decltype(auto) operator op(const R& other) && { \
-        if constexpr (!std::is_class_v<L> && requires { value op other; }) return value op other; \
+        if constexpr (std::is_class_v<L> && !requires { mine().operator op(other); } && requires { mine().operator op(unlocked(other)); }) return mine().operator op(unlocked(other)); \
+        else if constexpr (!std::is_class_v<L> && requires { value op other; }) return value op other; \
         else if constexpr (requires { mine() op other; }) return mine() op other; \
         else if constexpr (requires { value op unlocked(other); }) return value op unlocked(other); \
         else return const_cast<L&>(value) op unlocked(other); \

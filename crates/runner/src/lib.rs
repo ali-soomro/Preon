@@ -771,22 +771,31 @@ fn unescaped(text: &str) -> PathBuf {
     OsString::from_vec(path).into()
 }
 
-/// Without the options that write other files, such as lists of what's included. They would end up
-/// in the project, because only looking at a file has no output to put them beside.
-fn without_outputs(flags: Vec<OsString>) -> Vec<OsString> {
-    let mut flags = flags.into_iter();
-    iter::from_fn(|| {
-        loop {
-            let flag = flags.next()?;
-            let name = flag.to_string_lossy();
-            if matches!(&*name, "-MF" | "-MT" | "-MQ" | "-MJ" | "-o" | "--output") {
-                flags.next();
-            } else if !["-o", "--output=", "-M"].iter().any(|start| name.starts_with(start)) && !(name.starts_with("-Wp,") && name.contains(",-M")) && !name.starts_with("-save-temps") && !name.starts_with("--save-temps") {
-                return Some(flag);
+/// Only the options that decide what's in a file. Others can write files, which would end up in the
+/// project, or change how the answer looks.
+fn flags_for_looking(flags: Vec<OsString>) -> Vec<OsString> {
+    // These can have what they need in the next one.
+    const PAIRS: &[&str] = &[
+        "-I", "-D", "-U", "-F", "-x", "-include", "-imacros", "-isystem", "-iquote", "-idirafter", "-iframework", "-isysroot", "-iprefix",
+        "-iwithprefix", "-iwithprefixbefore", "-include-pch", "-target", "-arch", "-working-directory", "--sysroot",
+    ];
+    const SINGLE: &[&str] = &["-std", "--std", "-stdlib", "--target", "-nostd", "-ansi", "-pthread", "-f", "-m", "-O", "-W", "-@", "@"];
+    const NEVER: &[&str] = &["-ftime", "-fcrash", "-fdiagnostics", "-Wa,", "-Wl,"];
+    let (mut kept, mut flags) = (vec![], flags.into_iter());
+    while let Some(flag) = flags.next() {
+        let name = flag.to_string_lossy().into_owned();
+        if PAIRS.contains(&name.as_str()) {
+            kept.push(flag);
+            kept.extend(flags.next());
+        } else if let Some(passed) = name.strip_prefix("-Wp,") {
+            if passed.split(',').all(|flag| ["-D", "-U", "-I"].iter().any(|start| flag.starts_with(start))) {
+                kept.push(flag);
             }
+        } else if PAIRS.iter().chain(SINGLE).any(|start| name.starts_with(start)) && !NEVER.iter().any(|start| name.starts_with(start)) {
+            kept.push(flag);
         }
-    })
-    .collect()
+    }
+    kept
 }
 
 /// A folder that's deleted when the run ends.
@@ -1242,7 +1251,9 @@ impl Job {
     fn look(&self, compiler: &Path, extension: &str, scratch: &Path, files: &[PathBuf]) -> io::Result<Option<Seen>> {
         // Tests in the other file can only be called if it's included.
         let included = c_tests(self.text(&self.file)).includes;
-        let is_there = |file: &PathBuf| *file == self.file || included.iter().any(|name| Path::new(name).file_name() == file.file_name());
+        let folder = self.file.parent().unwrap_or(Path::new("/"));
+        let names = |name: &String, file: &PathBuf| Path::new(name).file_name() == file.file_name() || tidy(folder.join(name)) == tidy(file.clone());
+        let is_there = |file: &PathBuf| *file == self.file || included.iter().any(|name| names(name, file));
         let written: Vec<CTests> = files.iter().map(|file| if is_there(file) { c_tests(self.text(file)) } else { CTests::default() }).collect();
         if !self.can_hide_tests(files) {
             return Ok(Some((written, vec![], true)));
@@ -1251,7 +1262,7 @@ impl Job {
         fs::write(scratch.join("assert.h"), ASSERT)?;
         fs::write(&source, format!("{}#include \"{}\"\n", before_tests(extension == "cpp"), self.file.display()))?;
         let Some((worked, texts, main)) = self.preprocessed(compiler, extension, scratch, &source, files)? else { return Ok(None) };
-        if !worked {
+        if !worked || texts[0].is_none() {
             // Compiling will say what's wrong.
             return Ok(Some((written, vec![], false)));
         }
@@ -1275,9 +1286,9 @@ impl Job {
             // macro can make the namespace that it's in.
             let short_names = [&written.names, &there.names].map(|names| names.iter().map(|name| short(name)).collect::<Vec<_>>());
             let only = |name: &String| short_names.iter().all(|names| names.iter().filter(|other| *other == name).count() == 1);
-            let same: Vec<Option<usize>> = (there.starts.iter().zip(&short_names[1]))
-                .map(|(start, name)| {
-                    let by_name = || short_names[0].iter().position(|other| other == name && only(name));
+            let same: Vec<Option<usize>> = (there.starts.iter().zip(&short_names[1]).zip(&there.by_macro))
+                .map(|((start, name), by_macro)| {
+                    let by_name = || short_names[0].iter().position(|other| other == name && only(name) && !by_macro);
                     written.starts.iter().position(|line| line == start).or_else(by_name)
                 })
                 .collect();
@@ -1412,10 +1423,11 @@ impl Job {
     /// the line where it was. Only the compiler knows for sure which parts of an #if are there.
     /// `None` if stopped.
     fn preprocessed(&self, compiler: &Path, extension: &str, scratch: &Path, source: &Path, files: &[PathBuf]) -> io::Result<Option<Preprocessed>> {
-        static PLACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^# (\d+) "(.*)""#).unwrap());
+        static PLACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^# (\d+) "(.*)"([ \d]*)$"#).unwrap());
         let mut lines: Vec<Vec<String>> = vec![vec![]; files.len()];
         let mut included = vec![false; files.len()];
-        let (mut in_header, mut main) = (false, false);
+        // What's in the project's own headers, and whether this file is what they're for.
+        let (mut headers, mut in_header, mut for_this) = (String::new(), false, false);
         let files: Vec<(PathBuf, bool)> = files.iter().map(|file| (tidy(file.clone()), c_tests(self.text(file)).renumbered)).collect();
         // The file and the line that the next one belongs to.
         let mut at: Option<(usize, usize)> = None;
@@ -1423,13 +1435,15 @@ impl Job {
         // counts all of it as one line.
         let mut raw: Option<String> = None;
         let mut command = self.command(compiler);
-        command.arg(IN_TESTS).args(without_outputs(self.language_flags(extension, scratch))).args(["-E", "-w", "-o", "-"]).arg(source);
+        command.arg(IN_TESTS).args(flags_for_looking(self.language_flags(extension, scratch))).args(["-E", "-w", "-o", "-"]).arg(source);
         let ended = self.watch(&mut command, None, |text, kind| {
             if kind != Pipe::Output {
             } else if let Some(place) = PLACE.captures(&text).filter(|_| raw.is_none()) {
                 let path = tidy(unescaped(&place[2]));
-                // Not one in an answer that's included, which its tests don't need.
-                in_header = !can_run(&path);
+                if can_run(&path) {
+                    for_this = path == files[0].0;
+                }
+                in_header = for_this && !can_run(&path) && !place[3].contains('3');
                 let file = files.iter().position(|(file, _)| *file == path);
                 if let Some(file) = file {
                     included[file] = true;
@@ -1453,14 +1467,17 @@ impl Job {
                     *line += 1;
                 }
             } else {
-                main |= in_header && raw.is_none() && text.contains(YOUR_MAIN) && !(text.trim_end().ends_with(';') && !text.contains('{'));
+                if in_header {
+                    headers += &text;
+                    headers.push('\n');
+                }
                 raw = open_raw(&text, raw.take());
             }
             false
         })?;
         let Ended::Exited(status) = ended else { return Ok(None) };
         let texts = lines.into_iter().zip(included).map(|(lines, included)| included.then(|| lines.join("\n").replace(YOUR_MAIN, "main") + "\n"));
-        Ok(Some((status.success(), texts.collect(), main)))
+        Ok(Some((status.success(), texts.collect(), c_tests(&headers.replace(YOUR_MAIN, "main")).main)))
     }
 
     /// Options from the nearest `compile_flags.txt`, which clangd uses too.
