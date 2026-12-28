@@ -454,6 +454,10 @@ pub struct Workspace {
     list_wanted: Option<(u64, usize)>,
     /// How far the tabs are scrolled, and which tab, place and width of the window that was for.
     pub(crate) tab_strip: (gpui::ScrollHandle, std::cell::Cell<(u64, usize, f32)>),
+    /// Which way you're scrolling on a trackpad.
+    pub(crate) gesture: gpui::OngoingScroll,
+    /// How many columns the longest line has at most, for a tab and a version of its text.
+    pub(crate) widest: Option<(u64, u64, usize)>,
     pub(crate) bounds: Bounds<Pixels>,
     /// Where the main cursor was last drawn.
     pub(crate) caret: Point<Pixels>,
@@ -608,6 +612,8 @@ impl Workspace {
             marked_at: vec![],
             list_wanted: None,
             tab_strip: Default::default(),
+            gesture: Default::default(),
+            widest: None,
             bounds: Bounds::default(),
             caret: Point::default(),
             box_caret: Point::default(),
@@ -4427,6 +4433,36 @@ mod tests {
             check(&workspace, last, cx);
         }
         for index in [0, 10, 19] { check(&workspace, index, cx); }
+    }
+
+    #[gpui::test]
+    fn scrolling_sideways_only_as_far_as_the_text_goes(cx: &mut TestAppContext) {
+        use gpui::px;
+        let (workspace, cx) = with(cx, &"short\n".repeat(200));
+        let scroll = |x: f32, y: f32, phase: gpui::TouchPhase, cx: &mut VisualTestContext| {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: gpui::point(px(300.), px(200.)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(x), px(y))),
+                touch_phase: phase,
+                ..Default::default()
+            });
+            workspace.read_with(cx, |w, _| w.tab().scroll)
+        };
+        use gpui::TouchPhase::{Moved, Started};
+        // Down, not perfectly straight, and then sideways, where there's nothing.
+        scroll(-3., -30., Started, cx);
+        for _ in 0..10 { scroll(-3., -30., Moved, cx); }
+        assert_eq!(workspace.read_with(cx, |w, _| w.tab().scroll), (0., 330.));
+        assert_eq!(scroll(-50., -1., Started, cx), (0., 330.));
+        // Up to the end of a long line.
+        workspace.update_in(cx, |w, _, cx| {
+            w.tab_mut().document.insert(&"x".repeat(1000));
+            cx.notify();
+        });
+        for _ in 0..200 { scroll(-100., 0., Moved, cx); }
+        let (x, _) = scroll(-100., 0., Moved, cx);
+        assert!(x > 1000. && x == scroll(-100., 0., Moved, cx).0, "{x}");
+        assert_eq!(scroll(100000., 0., Moved, cx).0, 0.);
     }
 
     #[gpui::test]

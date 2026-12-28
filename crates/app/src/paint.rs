@@ -272,6 +272,42 @@ impl Workspace {
         row.range.start + column
     }
 
+    fn scroll_by(&mut self, x: f64, y: f64, window: &Window) {
+        if x != 0. {
+            // To the end of the longest line and a little further, as when the cursor is there.
+            let end = self.widest() as f64 * char_width(window) as f64 + 60.;
+            let most = (end - (f32::from(self.bounds.size.width) - look().gutter) as f64).max(0.);
+            let scroll = &mut self.tab_mut().scroll;
+            scroll.0 = (scroll.0 - x).min(most);
+        }
+        self.tab_mut().scroll.1 -= y;
+        self.clamp_scroll();
+    }
+
+    /// At most how many columns the longest line has. Wide characters have more bytes than columns.
+    fn widest(&mut self) -> usize {
+        let tab = self.tab();
+        let (id, version) = (tab.id, tab.document.version());
+        if let Some((for_id, for_version, widest)) = self.widest
+            && (for_id, for_version) == (id, version)
+        {
+            return widest;
+        }
+        let (mut widest, mut columns) = (0, 0);
+        for chunk in tab.document.snapshot().chunks() {
+            for byte in chunk.bytes() {
+                columns = match byte {
+                    b'\n' => 0,
+                    b'\t' => columns + look().tab.len(),
+                    _ => columns + 1,
+                };
+                widest = widest.max(columns);
+            }
+        }
+        self.widest = Some((id, version, widest));
+        widest
+    }
+
     fn clamp_scroll(&mut self) {
         let tab = self.tab_mut();
         let most = (tab.document.line_count() - 1) as f64 * look().line_height as f64;
@@ -748,14 +784,16 @@ impl Render for Workspace {
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.mouse_up()))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.mouse_up()))
-                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                         let (x, y) = match event.delta {
-                            ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
+                            ScrollDelta::Pixels(mut delta) => {
+                                // Fingers never move perfectly straight.
+                                this.gesture.filter(&mut delta, event.touch_phase);
+                                (f32::from(delta.x), f32::from(delta.y))
+                            }
                             ScrollDelta::Lines(delta) => (delta.x * look().line_height * 3., delta.y * look().line_height * 3.),
                         };
-                        let tab = this.tab_mut();
-                        tab.scroll = (tab.scroll.0 - x as f64, tab.scroll.1 - y as f64);
-                        this.clamp_scroll();
+                        this.scroll_by(x as f64, y as f64, window);
                         cx.notify();
                     }))
                     .child(canvas(|_, _, _| (), move |bounds, _, window, cx| Self::paint(&this, bounds, window, cx)).size_full())
