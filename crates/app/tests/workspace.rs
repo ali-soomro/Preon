@@ -341,8 +341,15 @@ fn formatting_the_line_you_just_typed(cx: &mut TestAppContext) {
     cx.simulate_input("x=1");
     cx.simulate_keystrokes("alt-shift-f");
     wait("formatting", &w, cx, |w| w.text() == "x = 1\n");
+    cx.simulate_keystrokes("cmd-z cmd-shift-z");
     cx.simulate_input("0");
     assert_eq!(text(&w, cx), "x = 10\n");
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input("x='hi'  ");
+    cx.simulate_keystrokes("alt-shift-f");
+    wait("formatting", &w, cx, |w| w.text() == "x = \"hi\"\n");
+    cx.simulate_input("+");
+    assert_eq!(text(&w, cx), "x = \"hi\"+\n");
 }
 
 #[gpui::test]

@@ -210,6 +210,9 @@ fn an_error_in_a_header_leads_to_your_line() {
     // Both of the last line, and one for each line that uses the set.
     assert!(places.iter().filter(|line| **line == 9).count() == 2 && places.contains(&7), "{results:?}");
     assert!(places.len() <= 4, "{results:?}");
+    let file = write("header_sort.cpp", "#include <algorithm>\n#include <vector>\nstruct Item { int key; };\nvoid test_a() {\n    std::vector<Item> items{{2}, {1}};\n    std::sort(items.begin(), items.end());\n}\n");
+    let (results, _) = run(&file);
+    assert!(results.len() == 1 && *results[0].place.as_ref().unwrap() == (file.clone(), 6), "{results:?}");
     let file = write("header_note.cpp", "#include <tuple>\n#include <cassert>\nvoid test_a() {\n    auto t = std::make_tuple(1, 2);\n    (void)std::get<2>(t);\n}\n");
     let (results, _) = run(&file);
     assert!(results.iter().all(|result| result.place.as_ref().is_some_and(|place| *place == (file.clone(), 5))), "{results:?}");

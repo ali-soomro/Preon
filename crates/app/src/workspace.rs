@@ -2716,15 +2716,16 @@ impl Workspace {
                 match (result, this.index_of(id)) {
                     (Ok(edits), Some(index)) if current(&this.tabs[index]) && !edits.is_empty() => {
                         let document = &mut this.tabs[index].document;
-                        // A line end that's added to the last line goes behind the cursor.
+                        // The last line can get a line end. That goes behind the cursor.
                         let end = document.len();
-                        let added = edits.last().filter(|edit| edit.range == (end..end) && edit.text.starts_with(['\r', '\n'])).map_or(0, |edit| edit.text.len());
-                        let at_end = added > 0 && document.selections().last().is_some_and(|last| *last == Selection::cursor(end));
+                        let on_code = !document.slice(document.line_start(document.line_count() - 1)..end).trim().is_empty();
+                        let at_end = on_code && document.selections().last() == Some(&Selection::cursor(end));
                         document.edit(edits);
                         if at_end {
+                            let text = document.snapshot().to_string();
                             let mut selections = document.selections().to_vec();
-                            *selections.last_mut().unwrap() = Selection::cursor(document.len() - added);
-                            document.set_selections(selections);
+                            *selections.last_mut().unwrap() = Selection::cursor(text.trim_end().len());
+                            document.place(selections);
                         }
                         this.end_completion();
                         this.changed(index);
@@ -3233,18 +3234,18 @@ fn indent(document: &mut Document) {
         !s.is_empty() && s.range() == (document.line_start(line)..document.line_end(line))
     };
     if !several && document.selections().iter().any(is_whole) {
-        let unit = if tabs { "\t".to_string() } else { " ".repeat(look().tab.len()) };
         let whole: Vec<bool> = document.selections().iter().map(is_whole).collect();
-        let edits: Vec<Edit> = document.selections().iter().zip(&whole).map(|(s, whole)| {
-            let range = s.range();
-            Edit { range: range.start..if *whole { range.start } else { range.end }, text: unit.clone() }
+        let steps = document.spaces_to_step(look().tab.len());
+        let edits: Vec<Edit> = document.selections().iter().zip(&whole).zip(steps).map(|((s, whole), step)| {
+            let (range, step) = (s.range(), if *whole { " ".repeat(look().tab.len()) } else { step });
+            Edit { range: range.start..if *whole { range.start } else { range.end }, text: if tabs { "\t".into() } else { step } }
         }).collect();
         // All of the line stays selected, so another Tab goes on.
         let mut shift = 0isize;
         let after = document.selections().iter().zip(&edits).zip(whole).map(|((s, edit), whole)| {
             let start = edit.range.start.strict_add_signed(shift);
-            shift += unit.len() as isize - edit.range.len() as isize;
-            let end = if whole { s.range().end.strict_add_signed(shift) } else { start + unit.len() };
+            shift += edit.text.len() as isize - edit.range.len() as isize;
+            let end = if whole { s.range().end.strict_add_signed(shift) } else { start + edit.text.len() };
             if !whole { Selection::cursor(end) } else if s.head < s.anchor { Selection { anchor: end, head: start } } else { Selection { anchor: start, head: end } }
         }).collect();
         document.edit_to(edits, after);
@@ -4594,7 +4595,12 @@ mod tests {
             w.mouse_down(10, 3, false, false, cx);
             w.mouse_down(21, 1, true, false, cx);
             w.run(&Run(Command::Indent), window, cx);
-            assert_eq!(w.text(), "            one = 1\n         three\n");
+            assert_eq!(w.text(), "            one = 1\n        three\n");
+            w.tab_mut().document = Document::new("one\nx\n");
+            w.mouse_down(1, 3, false, false, cx);
+            w.mouse_down(5, 1, true, false, cx);
+            w.run(&Run(Command::Indent), window, cx);
+            assert_eq!(w.text(), "    one\nx   \n");
         });
     }
 

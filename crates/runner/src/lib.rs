@@ -1539,6 +1539,10 @@ impl Job {
             }
         }
         let any = !errors.is_empty();
+        // What follows in the headers comes from the same mistake, and doesn't always say so.
+        if errors.iter().any(|(.., moved)| *moved != Some(false)) {
+            errors.retain(|(.., moved)| *moved != Some(false));
+        }
         // One line of yours can lead to several errors in there. The first says the most.
         let mut led = vec![];
         errors.retain(|(place, _, moved)| {

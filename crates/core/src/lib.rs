@@ -271,6 +271,14 @@ impl Document {
         self.edit_as(edits, Kind::Other, None);
     }
 
+    /// Says where the cursors belong after the edit that was just made, also when it's redone.
+    pub fn place(&mut self, after: Vec<Selection>) {
+        self.set_selections(after);
+        if let Some(step) = self.undo.last_mut().and_then(|group| group.steps.last_mut()) {
+            step.after = self.selections.clone();
+        }
+    }
+
     /// Like `edit`, but says where the cursors go, in coordinates of the new text.
     pub fn edit_to(&mut self, edits: Vec<Edit>, after: Vec<Selection>) {
         self.edit_as(edits, Kind::Other, Some(after));
@@ -429,6 +437,12 @@ impl Document {
     /// Inserts spaces at every cursor, up to the next column that's a multiple of `width`. A tab is
     /// always that wide too, as it's drawn.
     pub fn insert_to_step(&mut self, width: usize) {
+        let spaces = self.spaces_to_step(width);
+        self.insert_each(|_, i| spaces[i].clone(), Kind::Other);
+    }
+
+    /// Those spaces, for every cursor or selection.
+    pub fn spaces_to_step(&self, width: usize) -> Vec<String> {
         // Where the cursor before is, its last space, and the column of that once it's there. An
         // accent from after what it replaced sits on that space, and has no place of its own.
         let (mut line, mut at, mut last, mut column) = (usize::MAX, 0, "", 0);
@@ -444,7 +458,7 @@ impl Document {
             spaces.push(" ".repeat(count));
             (line, at, last, column) = (self.line_of(range.end), range.end, " ", column + count - 1);
         }
-        self.insert_each(|_, i| spaces[i].clone(), Kind::Other);
+        spaces
     }
 
     /// Pastes. If there is one line per cursor, each cursor gets its own line. Lines end like
@@ -559,7 +573,8 @@ impl Document {
     pub fn cut(&mut self) {
         if self.selections.iter().any(|selection| !selection.is_empty()) {
             // Exactly what was copied, so nothing at the other cursors.
-            return self.delete_selected();
+            let selected = self.selections.iter().filter(|selection| !selection.is_empty());
+            return self.edit(selected.map(|selection| Edit { range: selection.range(), text: String::new() }).collect());
         }
         let mut lines: Vec<usize> = self.selections.iter().map(|s| self.line_of(s.head)).collect();
         lines.dedup();

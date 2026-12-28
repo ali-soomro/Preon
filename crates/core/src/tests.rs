@@ -404,6 +404,11 @@ fn cutting_lines() {
         assert_eq!(show(&document), before);
     }
     // Each one can be undone by itself.
+    let mut document = doc("one\n[two]\nthree");
+    document.cut();
+    document.delete(Motion::Left);
+    document.undo();
+    assert_eq!(show(&document), "one\n|\nthree");
     let mut document = doc("one = 12|\ntwo");
     document.delete(Motion::Left);
     document.cut();
