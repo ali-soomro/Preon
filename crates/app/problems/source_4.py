@@ -64,7 +64,10 @@ def check_copy(values, links):
         assert node.random is expected, f"random is wrong in the copy at position {i}"
     for node, value, after, link in zip(nodes, values, nodes[1:] + [None], links):
         assert node.val == value and node.next is after and node.random is (None if link is None else nodes[link]), "the original was changed"
-    assert copy_list(nodes[0]) is not copies[0], "a second copy of the same list has the nodes of the first one"
+    again = copy_list(nodes[0])
+    for _ in nodes:
+        assert again not in copies and again.random not in copies, "a second copy of the same list has nodes of the first one"
+        again = again.next
 """, wrong=["copies, node = {None: None}, head\nwhile node: copies[node] = Node(node.val); node = node.next\nfor node, copy in copies.items():\n    if node: copy.next, copy.random = copies[node.next], node.random\nreturn copies[head]",
             "copies, node = {}, head\nwhile node: copies[node.val] = Node(node.val); node = node.next\nnode = head\nwhile node:\n    copies[node.val].next = copies[node.next.val] if node.next else None\n    copies[node.val].random = copies[node.random.val] if node.random else None\n    node = node.next\nreturn copies[head.val]",
             "copies, node = [], head\nwhile node:\n    copies.append(Node(node.val)); node.val = len(copies) - 1; node = node.next\nnode = head\nfor copy, after in zip(copies, copies[1:] + [None]):\n    copy.next, copy.random = after, node.random and copies[node.random.val]; node = node.next\nreturn copies[0]"])

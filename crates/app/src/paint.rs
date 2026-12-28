@@ -602,7 +602,7 @@ impl Workspace {
         let problems = self.problems_screen.is_some().then(|| page("Problems", Page::Problems, cx));
         let tabs = if self.nothing_open() { &[] } else { &self.tabs[..] };
         let files = div().flex().children(tabs.iter().enumerate().map(|(index, tab)| {
-            let dot = if tab.document.is_modified() { " ●" } else { "" };
+            let dot = if tab.is_unsaved() { " ●" } else { "" };
             div()
                 .px_4()
                 .py_2()
@@ -685,7 +685,7 @@ impl Render for Workspace {
             None if self.nothing_open() => "Preon".into(),
             None => self.tab().name(),
         });
-        window.set_window_edited(self.tabs.iter().any(|tab| tab.document.is_modified()));
+        window.set_window_edited(self.tabs.iter().any(|tab| tab.is_unsaved()));
         self.update_background(cx);
         if let gpui::WindowBounds::Windowed(bounds) = window.window_bounds() {
             self.window_bounds = Some([bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].map(f32::from));

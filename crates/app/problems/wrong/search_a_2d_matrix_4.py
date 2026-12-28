@@ -8,11 +8,4 @@
 # Press Cmd+B to run the tests, which are in tests/test_search_a_2d_matrix.py.
 
 
-def contains(g,t):
-    rows=len(g); lo,hi=0,rows*len(g[0])-1
-    while lo<=hi:
-        mid=(lo+hi)//2; v=g[mid//rows][mid%rows]
-        if v==t: return True
-        if v<t: lo=mid+1
-        else: hi=mid-1
-    return False
+def contains(g,t): return t in sum(g,[])

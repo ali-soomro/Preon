@@ -457,7 +457,8 @@ impl Version {
         let whole = match self.language {
             Language::Python => Grammar::python_is_whole(&before.replace('\r', "\n")) && !goes_on(after),
             Language::Cpp => {
-                let code = without_text(before);
+                // A line can go on in the next one, also in the middle of a word.
+                let code = without_text(&before.replace("\\\n", ""));
                 let count = |what: &str| code.matches(what).count();
                 count("/*") == 0 && count("\"") == 0 && is_outside(&code) && !ends_in_if(&code)
             }
@@ -637,9 +638,7 @@ impl Workspace {
         let tab = self.tabs.iter().position(|tab| tab.path.as_deref().is_some_and(|open| is_same(open, &path)));
         if let Some(index) = tab.filter(|_| !path.exists()) {
             // So that closing it asks first.
-            let tab = &mut self.tabs[index];
-            tab.document.mark_unsaved();
-            tab.disk = None;
+            self.tabs[index].gone = true;
             self.activate(index, cx);
             self.message = format!("{} is gone from the practice folder, but it's still open here. Save it to keep it.", version.file);
             return;
@@ -1195,7 +1194,7 @@ mod tests {
         for (start, end) in [("", ""), ("# Can't be \"hard\"", ""), ("import math\n\nHARD = \"\"\"a\"\"\"", "def test_mine():\n    \"\"\"mine\"\"\"")] {
             assert!(own(start, end), "{start}");
         }
-        for (start, end) in [("/*", "*/"), ("  #if 0", "#endif"), ("# ifdef OLD", "#endif"), ("#if 1\n#endif\n#if 0", "#endif"), ("const char* old = R\"(", ")\";"), ("namespace old {", "}")] {
+        for (start, end) in [("/*", "*/"), ("  #if 0", "#endif"), ("# ifdef OLD", "#endif"), ("#i\\\nf 0", "#endif"), ("#if 1\n#endif\n#if 0", "#endif"), ("const char* old = R\"(", ")\";"), ("namespace old {", "}")] {
             assert!(!around(cpp, start, end), "{start}");
         }
         for start in ["", "// Can't be \"hard\" {", "/* if */", "#ifdef LOCAL\n#include <iostream>\n# endif", "#include \"mine.h\"\nnamespace a { int x; }"] {
