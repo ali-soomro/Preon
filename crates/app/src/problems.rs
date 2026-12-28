@@ -96,9 +96,40 @@ static LISTS: LazyLock<Vec<List>> = LazyLock::new(|| {
         .collect()
 });
 
-/// For the language server: C++ problems start with the headers you're likely to need, so it
-/// shouldn't complain that you don't need all of them.
-const CLANGD: &str = "CompileFlags:\n  Add: [-std=c++20]\nDiagnostics:\n  UnusedIncludes: None\n";
+/// For the C++ language server, around the folder with the `assert` that the tests use. Problems
+/// start with the headers you're likely to need, so it shouldn't complain that you don't need all.
+const CLANGD: [&str; 2] = ["CompileFlags:\n  Add: [-std=c++20", "]\nDiagnostics:\n  UnusedIncludes: None\n"];
+
+/// How C++ is formatted, around the width of the indentation. Only like the problems are written.
+const CLANG_FORMAT: [&str; 3] = ["BasedOnStyle: LLVM\nColumnLimit: 100\nPointerAlignment: Left\nIndentWidth: ", "\nAccessModifierOffset: -", "\n"];
+
+/// Makes the C++ language server see an answer as the test runner does, and format it with the
+/// indentation you've set. Nothing happens to files that aren't in the practice folder, or to
+/// settings that you've changed yourself.
+pub(crate) fn prepare_cpp(path: &Path) {
+    let folder = practice_folder();
+    if !real(&folder).is_ok_and(|folder| path.starts_with(folder)) {
+        return;
+    }
+    // Only a few warnings more if any of this fails.
+    let write = |path: &Path, text: &str, is_ours: &dyn Fn(&str) -> bool| {
+        let found = files::stamp(path);
+        let there = files::read_config(path);
+        if there.as_ref().map_or_else(|error| error.kind() == std::io::ErrorKind::NotFound, |there| there != text && is_ours(there)) {
+            let _ = files::write(path, found, std::iter::once(text));
+        }
+    };
+    let headers = data_folder().join("cpp");
+    let _ = std::fs::create_dir_all(&headers);
+    write(&headers.join("assert.h"), editor_runner::ASSERT, &|_| true);
+    let [start, end] = CLANGD;
+    let include = serde_json::to_string(&format!("-I{}", headers.display())).unwrap();
+    // Only the folder can be another one, or missing as it was at first.
+    let is_ours = |text: &str| text.strip_prefix(start).and_then(|rest| rest.strip_suffix(end)).is_some_and(|flags| flags.is_empty() || (flags.starts_with(", \"-I") && flags.ends_with("/cpp\"") && !flags.contains('\n')));
+    write(&folder.join(".clangd"), &format!("{start}, {include}{end}"), &is_ours);
+    let format = |width: usize| format!("{}{width}{}{width}{}", CLANG_FORMAT[0], CLANG_FORMAT[1], CLANG_FORMAT[2]);
+    write(&folder.join(".clang-format"), &format(look().tab.len()), &|text| (1..=16).any(|width| text == format(width)));
+}
 
 /// Tests used to be in the same file as the answer, below this.
 const OLD_TESTS: &str = "# ---- Tests ----";
@@ -650,11 +681,6 @@ impl Workspace {
         let version = PROBLEMS[index].version(language);
         let path = version.path();
         let mut then = Then::Show;
-        let clangd = practice_folder().join(".clangd");
-        if language == Language::Cpp && !clangd.exists() {
-            // Only a few warnings more if it fails.
-            let _ = std::fs::create_dir_all(practice_folder()).and_then(|()| files::write(&clangd, None, std::iter::once(CLANGD)).map(drop));
-        }
         // You can have closed it just now, before it was known that its file is gone.
         let closed = self.closed.iter().position(|(_, tab)| tab.path.as_deref().is_some_and(|closed| is_same(closed, &path)));
         if let Some((_, tab)) = closed.filter(|_| !path.exists()).map(|index| self.closed.remove(index)) {

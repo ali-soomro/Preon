@@ -356,6 +356,36 @@ fn formatting_leaves_what_came_with_a_problem(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn cpp_answers_are_seen_and_formatted_as_they_should_be(cx: &mut TestAppContext) {
+    let own = "\nvoid test_mine() {\n    vector<int> mine = {3, 3};\n    assert(products(mine) == vector<long long>{3, 3});\n    int wrong = misspelt;\n}\n";
+    let [answer, tests] = practice("product_of_array_except_self.cpp", own);
+    let folder = answer.parent().unwrap();
+    // As it was written before.
+    fs::write(folder.join(".clangd"), "CompileFlags:\n  Add: [-std=c++20]\nDiagnostics:\n  UnusedIncludes: None\n").unwrap();
+    let start_of_file = fs::read_to_string(&answer).unwrap();
+    let (w, cx) = start(cx, &[&tests]);
+    wait("the only mistake", &w, cx, |w| !w.problems().is_empty());
+    let problems = w.read_with(cx, |w, _| w.problems());
+    assert!(problems.len() == 1 && problems[0].contains("misspelt"), "{problems:?}");
+
+    w.update_in(cx, |w, window, cx| w.open(answer.clone(), window, cx));
+    cx.run_until_parked();
+    let body = start_of_file.find("\n    \n}").unwrap() + 5;
+    let written = "for(int i=0;i<3;i++){\n    if(i) numbers[i]=0;\n    }\n    return {};";
+    w.update_in(cx, |w, window, cx| w.open(answer.clone(), window, cx));
+    cx.simulate_keystrokes("cmd-down up up cmd-right");
+    for line in written.lines() {
+        cx.simulate_input(line.trim());
+        cx.simulate_keystrokes("escape enter");
+    }
+    cx.simulate_keystrokes("alt-shift-f");
+    wait("formatting", &w, cx, |w| w.text().contains("i < 3"));
+    let text = text(&w, cx);
+    assert_eq!(text[..body], start_of_file[..body]);
+    assert!(text.contains("\n    for (int i = 0; i < 3; i++) {\n        if (i)\n            numbers[i] = 0;\n    }\n    return {};\n"), "{text}");
+}
+
+#[gpui::test]
 fn formatting_keeps_windows_line_endings(cx: &mut TestAppContext) {
     let path = folder("crlf").join("main.cpp");
     fs::write(&path, "#include <vector>\r\n#include <map>\r\nint x;\r\n").unwrap();

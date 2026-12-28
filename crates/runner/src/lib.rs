@@ -1533,7 +1533,7 @@ impl Job {
 
 /// For assert.h. It's an option, because the project's options can include that before anything else.
 const IN_TESTS: &str = "-DEDITOR_TEST_RUN";
-const ASSERT: &str = include_str!("cpp/assert.h");
+pub const ASSERT: &str = include_str!("cpp/assert.h");
 /// What a `main` of yours is called while tests run, because there can only be one.
 const YOUR_MAIN: &str = "editor_test_your_main";
 /// Sends printed text on line by line, or a crash would lose it.

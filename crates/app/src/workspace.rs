@@ -2332,6 +2332,9 @@ impl Workspace {
         if self.tabs[index].stray_returns {
             return;
         }
+        if language.name == "C++" {
+            problems::prepare_cpp(&path);
+        }
         let key = (language.name, language.root(&path));
         // Not if it has stopped. What it needs can be there by now.
         let running = self.servers.get(&key).is_some_and(|server| server.client.is_some());
@@ -2658,6 +2661,8 @@ impl Workspace {
             own_lines = (given > 0).then(|| format!("--range={}-", tab.document.line_of(given + blank) + 1));
         }
         let (Some((name, args)), Some(path)) = (formatter, tab.path.clone()) else {
+            // The tab size can have changed.
+            tab.path.as_deref().inspect(|path| problems::prepare_cpp(path));
             return self.ask(Ask::Format);
         };
         let Some(program) = languages::find(name) else {
