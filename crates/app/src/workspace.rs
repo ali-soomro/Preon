@@ -882,6 +882,8 @@ impl Workspace {
     pub(crate) fn activate(&mut self, index: usize, cx: &mut Context<Self>) {
         self.active = index;
         self.front = None;
+        // The button can still be down after Command-click, and that drag was in the other place.
+        self.drag_from = None;
         if let Some(path) = self.tab().path.clone() {
             self.used(path);
         }
@@ -3727,6 +3729,20 @@ mod tests {
         });
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| assert_eq!([2, 3, 5].map(|tab| w.tabs[tab].text()), ["zold\n", "old\nz", "old\n"]));
+    }
+
+    #[gpui::test]
+    fn a_click_that_goes_to_a_definition_selects_nothing_there(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "int f;\nint g = f;\n");
+        workspace.update_in(cx, |w, window, cx| {
+            w.tab_mut().path = Some("/a.cpp".into());
+            w.mouse_down(15, 1, false, false, cx);
+            let there = json!({ "uri": "file:///a.cpp", "range": { "start": { "line": 0, "character": 4 }, "end": { "line": 0, "character": 5 } } });
+            w.answered(Ask::Definition, there, window, cx);
+            // The hand moves a little before you let go.
+            w.mouse_drag(12, cx);
+            assert_eq!(w.tab().document.selections(), [Selection::cursor(4)]);
+        });
     }
 
     #[gpui::test]
