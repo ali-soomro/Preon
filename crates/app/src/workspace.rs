@@ -633,6 +633,8 @@ impl Workspace {
             let started = this.update_in(cx, |this, window, cx| {
                 let Session { tabs, active, folder, recent, folders, window: _, screen: _ } = session;
                 let mut active_id = None;
+                // An earlier version also kept the one that stands in for no files.
+                let tabs = if tabs.len() == 1 && tabs[0].path.is_none() && tabs[0].unsaved.is_none() { vec![] } else { tabs };
                 for (index, tab) in tabs.into_iter().enumerate() {
                     // Unsaved text first. It's on this computer, so that's quick.
                     let Some(text) = tab.unsaved.clone() else {
@@ -754,6 +756,7 @@ impl Workspace {
         let mut tab_ = self.tabs.remove(index);
         tab_.scroll = tab.scroll;
         tab_.order = Some(order);
+        tab_.wanted = tab_.path.is_none();
         let id = tab_.id;
         let place = place_for(order, self.tabs.iter().map(|tab| tab.order));
         self.tabs.insert(place, tab_);
@@ -793,9 +796,12 @@ impl Workspace {
     fn current_session(&mut self) -> (Session, Vec<(u64, u64)>, u64) {
         self.snapshots += 1;
         // A tab that's being saved counts as unsaved until that has worked.
+        let nothing_open = self.nothing_open();
         let mut tabs: Vec<(Option<usize>, SavedTab, (u64, u64))> = self
             .tabs
             .iter()
+            // The empty tab that stands in for no files isn't one of yours.
+            .filter(|_| !nothing_open)
             .map(|tab| {
                 let saved = SavedTab {
                     path: tab.path.clone(),
@@ -813,6 +819,9 @@ impl Workspace {
             let place = place_for(*order, tabs.iter().map(|(order, ..)| *order));
             active += (place <= active) as usize;
             tabs.insert(place, (Some(*order), tab.clone(), (u64::MAX, *order as u64)));
+        }
+        if nothing_open {
+            active = 0;
         }
         tabs.extend(self.closed.iter().map(|(id, tab)| (None, tab.clone(), (*id, u64::MAX))));
         let (tabs, versions) = tabs.into_iter().map(|(_, tab, version)| (tab, version)).unzip();
@@ -1111,6 +1120,7 @@ impl Workspace {
     fn give_up_save(&mut self, index: usize) {
         let tab = &mut self.tabs[index];
         (tab.saving, tab.save_again, tab.close_when_saved) = (None, None, false);
+        tab.document.cancel_save();
         self.tests.after_saving = None;
     }
 
@@ -4052,6 +4062,28 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_cancelled_save_leaves_undo_as_it_was(cx: &mut TestAppContext) {
+        let (_, files) = session_with("cancelled", 1);
+        for (cancelled, undone) in [(true, "old\n"), (false, "aold\n")] {
+            std::fs::write(&files[0], "old\n").unwrap();
+            let (workspace, cx) = cx.add_window_view(Workspace::new);
+            workspace.update_in(cx, |w, window, cx| w.open(files[0].clone(), window, cx));
+            cx.run_until_parked();
+            std::fs::write(&files[0], "other").unwrap();
+            workspace.update_in(cx, |w, window, cx| { w.typed("a"); w.run(&Run(Command::Save), window, cx); });
+            cx.run_until_parked();
+            cx.simulate_prompt_answer(if cancelled { "Cancel" } else { "Replace" });
+            cx.run_until_parked();
+            workspace.update_in(cx, |w, window, cx| {
+                w.typed("b");
+                w.run(&Run(Command::Undo), window, cx);
+                assert_eq!(w.text(), undone);
+            });
+            close(&workspace, cx);
+        }
+    }
+
+    #[gpui::test]
     fn a_save_writes_what_was_there_when_you_asked(cx: &mut TestAppContext) {
         let (_, files) = session_with("asked", 1);
         let (workspace, cx) = with(cx, "");
@@ -4094,6 +4126,27 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_empty_tab_comes_back(cx: &mut TestAppContext) {
+        let (store, files) = session_with("empty-tab", 1);
+        for (tabs, names) in [(false, vec!["untitled"]), (true, vec!["untitled", "0.txt"])] {
+            let _ = std::fs::remove_dir_all(&store);
+            for first in [true, false] {
+                let (workspace, cx) = cx.add_window_view(Workspace::new);
+                workspace.update_in(cx, |w, window, cx| w.restore(&store, vec![], window, cx));
+                cx.run_until_parked();
+                if first && tabs {
+                    workspace.update_in(cx, |w, window, cx| { w.run(&Run(Command::New), window, cx); w.open(files[0].clone(), window, cx); });
+                    cx.run_until_parked();
+                }
+                // Without any, there's nothing open the next time either.
+                workspace.read_with(cx, |w, _| assert_eq!((w.tab_names(), w.nothing_open()), (names.iter().map(|name| name.to_string()).collect(), !tabs), "{first}"));
+                workspace.update(cx, |w, _| assert!(w.save_session()));
+                close(&workspace, cx);
+            }
+        }
+    }
+
+    #[gpui::test]
     fn the_last_folder_neither_holds_up_the_session_nor_replaces_a_newer_one(cx: &mut TestAppContext) {
         let (store, files) = session_with("folder", 1);
         let (old, new) = (store.with_file_name("old"), store.with_file_name("new"));
@@ -4110,7 +4163,7 @@ mod tests {
             });
             if choose {
                 cx.simulate_path_prompt_response(|_| Some(vec![new.clone()]));
-                while workspace.read_with(cx, |w, _| w.folder.is_none()) { assert!(cx.executor().tick()); }
+                while workspace.read_with(cx, |w, _| w.folder.as_ref() != Some(&new)) { assert!(cx.executor().tick()); }
             }
             while workspace.read_with(cx, |w, _| w.restoring) { assert!(cx.executor().tick()); }
             // Whether the folder is still there isn't known yet.
