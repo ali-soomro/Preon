@@ -1391,6 +1391,10 @@ fn older_problem_files_get_the_latest_tests(cx: &mut TestAppContext) {
     assert_eq!((ran(&w, "test_mine", cx), fs::read_to_string(&file).unwrap(), fs::read_to_string(&tests).unwrap()), (1, now.clone(), format!("{now_tests}{own}")));
     // Deleting them brings the original ones back, also while they're open.
     fs::remove_file(&tests).unwrap();
+    // You did that in another program, and come back.
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
     run(&w, cx);
     assert_eq!((ran(&w, "test_mine", cx), fs::read_to_string(&tests).unwrap(), text(&w, cx)), (0, now_tests.clone(), now_tests.clone()));
     assert!(!w.read_with(cx, |w, _| w.is_modified()));
