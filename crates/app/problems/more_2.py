@@ -1628,7 +1628,48 @@ quick_when_full:
   for (int i = 0; i < 400'000; i++) cache.put(i, i);
   assert(cache.get(199'999) == -1);
   assert(cache.get(200'000) == 200'000);
-""")
+""", wrong=["""
+class LRUCache {
+public:
+    LRUCache(int size) { capacity = size; }
+    int get(int key) {
+        auto found = items.find(key);
+        if (found == items.end()) return -1;
+        use(found->second);
+        return found->second.value;
+    }
+    void put(int key, int value) {
+        Item& item = items[key];
+        item.key = key;
+        item.value = value;
+        use(item);
+        if (items.size() > capacity) {
+            Item* oldest = ends.after;
+            remove(*oldest);
+            items.erase(oldest->key);
+        }
+    }
+private:
+    // They're linked in a circle: after ends comes the oldest, and before it is the newest.
+    struct Item {
+        int key = 0, value = 0;
+        Item *before = this, *after = this;
+    } ends;
+    inline static int capacity;
+    unordered_map<int, Item> items;
+
+    void remove(Item& item) {
+        item.before->after = item.after;
+        item.after->before = item.before;
+    }
+    void use(Item& item) {
+        remove(item);
+        item.before = ends.before;
+        item.after = &ends;
+        item.before->after = ends.before = &item;
+    }
+};
+"""])
 
 def make(r):
     values = different(r, -20, 40, 2, 11)

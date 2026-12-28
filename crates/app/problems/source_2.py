@@ -982,6 +982,15 @@ quick_when_full:
   for i in range(120_000):
       cache.put(i, i)
   assert [cache.get(59_999), cache.get(60_000)] == [-1, 60_000]
+each_has_its_own_space:
+  large = LRUCache(2)
+  small = LRUCache(1)
+  large.put(1, 10)
+  large.put(2, 20)
+  small.put(1, 30)
+  small.put(2, 40)
+  assert [large.get(1), large.get(2)] == [10, 20]
+  assert [small.get(1), small.get(2)] == [-1, 40]
 """, """
 class LRUCache:
     def __init__(self, capacity): self.capacity, self.items = capacity, {}
@@ -1012,7 +1021,17 @@ class LRUCache:
 
     def put(self, key, value):
         pass
-""")
+""", wrong=["""
+class LRUCache:
+    def __init__(self, capacity): LRUCache.capacity, self.items = capacity, {}
+    def get(self, key):
+        if key not in self.items: return -1
+        value = self.items.pop(key); self.items[key] = value
+        return value
+    def put(self, key, value):
+        self.items.pop(key, None); self.items[key] = value
+        if len(self.items) > self.capacity: del self.items[next(iter(self.items))]
+"""])
 
 P("kth-smallest-element-in-a-bst", "kth_smallest(root, k)", """
 In a binary search tree, everything on a node's left is smaller and everything on its right is bigger. Return the k-th smallest value, where 1 means the smallest.

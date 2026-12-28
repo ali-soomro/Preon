@@ -127,10 +127,10 @@ template <class T> constexpr bool holds(const T& condition) {
 // Without the const that `const T&` adds, for an operator that was written without it.
 template <class T> constexpr T& unlocked(const T& value) { return const_cast<T&>(value); }
 
-// What was a temporary can't be changed, unless nothing else fits.
+// As it was: something that can change, or a temporary. A number may have been either.
 template <class R, class T> constexpr decltype(auto) given(T& value) {
-    if constexpr (std::is_lvalue_reference_v<R>) return (value);
-    else return std::as_const(value);
+    if constexpr (std::is_lvalue_reference_v<R> || std::is_const_v<T>) return (value);
+    else return std::move(value);
 }
 
 template <class L, bool Temporary = false> struct Left {

@@ -36,6 +36,11 @@ pub(crate) struct Tests {
 }
 
 impl Tests {
+    /// Where a result of this run is by now.
+    fn find(&self, number: u64, name: &str, status: Status) -> Option<usize> {
+        self.results.iter().position(|result| result.name == name && result.status == status).filter(|_| self.number == number)
+    }
+
     fn add(&mut self, result: TestResult) {
         let failed = result.status == Status::Failed;
         let failures = self.results.iter().filter(|result| result.status == Status::Failed).count();
@@ -273,13 +278,19 @@ impl Workspace {
             let detail = |text: String, tint: u32| div().pl(px(22.)).text_color(rgb(tint)).child(text);
             // Code lines up only in a font for code.
             let code = |text: String, tint: u32| detail(text, tint).font_family(look().font.clone()).text_size(px(12.));
+            let (number, name, status) = (tests.number, result.name.clone(), result.status);
             let mut row = div()
                 .flex()
                 .flex_col()
                 .px_4()
                 .py(px(2.))
                 .when(tests.selected == Some(index), |row| row.bg(rgb(look().theme.selected)))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| this.show_result(index, window, cx)))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                    // Others can have arrived since this was drawn.
+                    if let Some(index) = this.tests.find(number, &name, status) {
+                        this.show_result(index, window, cx);
+                    }
+                }))
                 .child(
                     div()
                         .flex()
@@ -353,7 +364,9 @@ mod tests {
             tests.selected.map(|index| tests.results[index].name.clone())
         };
         add(&mut tests, "a", Status::Passed);
+        assert_eq!(tests.find(0, "a", Status::Passed), Some(0));
         assert_eq!(add(&mut tests, "b", Status::Failed), None);
+        assert_eq!((tests.find(0, "a", Status::Passed), tests.find(0, "a", Status::Failed), tests.find(1, "a", Status::Passed)), (Some(1), None, None));
         for selected in ["a", "b"] {
             tests.selected = tests.results.iter().position(|result| result.name == selected);
             for status in [Status::Failed, Status::Passed, Status::Skipped, Status::Failed] {

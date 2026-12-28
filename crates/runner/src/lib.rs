@@ -173,10 +173,15 @@ pub fn can_run(file: &Path) -> bool {
 
 static PYTHON_TESTS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^(async\s+)?def\s+test|^class\s+(Test\w*|\w+\(.*TestCase.*\))").unwrap());
-static C_TESTS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"^(?:static\s+|inline\s+|extern\s*"\s*)*void\s+(test\w*)\s*\(\s*(?:void\s*)?\)\s*(?:noexcept\s*(?:\((?:[^()]|\([^()]*\))*\)\s*)?)?$"#).unwrap());
+static C_TESTS: LazyLock<Regex> = LazyLock::new(|| {
+    // What's in the parentheses of noexcept, with more of them in it.
+    let inside = (0..5).fold("[^()]*".to_string(), |inside, _| format!(r"(?:[^()]|\({inside}\))*"));
+    Regex::new(&format!(r#"^(?:static\s+|inline\s+|extern\s*"\s*)*void\s+(test\w*)\s*\(\s*(?:void\s*)?\)\s*(?:noexcept\s*(?:\({inside}\)\s*)?)?$"#)).unwrap()
+});
 static C_TEST_LIKE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(test_\w+)\s*\([^()]*\)[^()=]*$").unwrap());
 static C_VOID_TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bvoid\s+(test\w*)\s*\(\s*(?:void\s*)?\)").unwrap());
+static C_SPELLED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bvoid\s+(test\w*)\s*$").unwrap());
+static C_ANNOUNCED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bvoid\s+test\w*\s*\(\s*(?:void\s*)?\)\s*(?:noexcept\s*)?$").unwrap());
 static C_NAMESPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:inline\s+)?namespace\b\s*((?:\w+\s*(?:::\s*(?:inline\s+)?\w+\s*)*)?)$").unwrap());
 static C_INLINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\binline\s").unwrap());
 /// After the name, and in <>, there can be parentheses: `struct S : function<void()>`.
@@ -201,7 +206,8 @@ struct CTests {
     names: Vec<String>,
     /// The first and last line inside each of them, from 1.
     bodies: Vec<(usize, usize)>,
-    /// The line where each of them starts, with its brace.
+    /// The line where each of them starts, with its brace. It's the one that the compiler says: it
+    /// doesn't count lines inside of a comment or a text, until the next one begins.
     starts: Vec<usize>,
     /// Look like tests, but can't be called as one.
     unusable: Vec<String>,
@@ -209,6 +215,8 @@ struct CTests {
     unclear: Vec<String>,
     /// Whether there's a main function.
     main: bool,
+    /// The names of everything that's written out as a test, wherever it is.
+    spelled: Vec<String>,
     /// Which of the tests are made by macros, if the compiler was asked.
     by_macro: Vec<bool>,
     /// Whether it depends on an #if or a macro what's there.
@@ -244,8 +252,9 @@ impl CTests {
     }
 }
 
-/// The rest of a raw string, such as R"(a)", from after its first quote.
-fn skip_raw(chars: &mut std::iter::Peekable<std::str::Chars>) {
+/// The rest of a raw string, such as R"(a)", from after its first quote. Returns how many lines it
+/// went on for.
+fn skip_raw(chars: &mut std::iter::Peekable<std::str::Chars>) -> usize {
     let mark: String = std::iter::from_fn(|| chars.next_if(|c| *c != '(')).collect();
     let (end, mut seen) = (format!("){mark}\""), String::new());
     for c in chars.by_ref() {
@@ -254,6 +263,7 @@ fn skip_raw(chars: &mut std::iter::Peekable<std::str::Chars>) {
             break;
         }
     }
+    seen.matches('\n').count()
 }
 
 /// Skips the ends of lines that go on in the next one, because of a backslash. C++ takes those out
@@ -286,8 +296,8 @@ fn open_raw(line: &str, mut open: Option<String>) -> Option<String> {
         if from.starts_with('"') && before.ends_with('R') {
             let (mark, text) = from[1..].split_once('(')?;
             (open, rest) = (Some(format!("){mark}\"")), text);
-        } else if from.starts_with('\'') && before.ends_with(|c: char| c.is_ascii_hexdigit()) {
-            // Between digits, as in 1'000. Or u8'a', where the quote after it is skipped next.
+        } else if from.starts_with('\'') && before.rsplit(|c: char| !c.is_ascii_alphanumeric()).next().is_some_and(|word| word.starts_with(|c: char| c.is_ascii_digit())) {
+            // Between digits, as in 1'000.
             (open, rest) = (None, &from[1..]);
         } else {
             let mut chars = from[1..].chars().peekable();
@@ -369,9 +379,15 @@ fn lines_from(text: &str, line: usize) -> Option<(usize, usize)> {
     let (mut close, mut depth, mut start, mut previous) = (' ', 0, 0, ' ');
     // Without a call, only its braces can come after the line with the macro.
     let mut next_line = false;
+    // Whether the word that's being read is a number, where an apostrophe separates digits.
+    let mut number: Option<bool> = None;
     while let Some(c) = chars.next() {
         let before = std::mem::replace(&mut previous, c);
         next_line |= c == '\n';
+        if c == '\'' && number == Some(true) {
+            continue;
+        }
+        number = (c.is_ascii_alphanumeric() || c == '_').then(|| number.unwrap_or(c.is_ascii_digit()));
         match c {
             '/' if chars.peek() == Some(&'/') => drop(skip_line(&mut chars)),
             '/' if chars.peek() == Some(&'*') => {
@@ -382,8 +398,7 @@ fn lines_from(text: &str, line: usize) -> Option<(usize, usize)> {
                 }
             }
             _ if start == 0 && next_line && !c.is_whitespace() && c != '{' => return None,
-            '"' if before == 'R' => skip_raw(&mut chars),
-            '\'' if before.is_ascii_hexdigit() => {}
+            '"' if before == 'R' => drop(skip_raw(&mut chars)),
             '"' | '\'' => drop(skip_quotes(&mut chars, c)),
             '(' | '{' if depth == 0 => (close, depth, start) = (if c == '(' { ')' } else { '}' }, 1, at(&chars)),
             '(' if close == ')' => depth += 1,
@@ -419,9 +434,21 @@ fn c_tests(text: &str) -> CTests {
     // Whether the word that's being read is a number.
     let mut number: Option<bool> = None;
     let mut ifs: Vec<If> = vec![];
-    while let Some(c) = chars.next() {
+    // How many lines comments and texts went on for since the last line began.
+    let mut inside = 0;
+    loop {
+        // Also a line that goes on in the next one, because of a backslash.
+        inside += skip_joints(&mut chars);
+        let Some(c) = chars.next() else { break };
+        if c == '\n' {
+            inside = 0;
+        }
         let first = line_start;
         line_start = c == '\n' || (line_start && c.is_whitespace());
+        if first && !line_start && !(c == '/' && matches!(chars.peek(), Some('/' | '*'))) {
+            // A line begins with the first thing that isn't a comment.
+            inside = 0;
+        }
         let before = std::mem::replace(&mut previous, c);
         // An apostrophe can also separate digits: 1'000.
         if c == '\'' && number == Some(true) && chars.peek().is_some_and(char::is_ascii_alphanumeric) {
@@ -436,6 +463,7 @@ fn c_tests(text: &str) -> CTests {
                 chars.next();
                 let mut last = ' ';
                 for c in chars.by_ref() {
+                    inside += usize::from(c == '\n');
                     if last == '*' && c == '/' {
                         break;
                     }
@@ -445,7 +473,7 @@ fn c_tests(text: &str) -> CTests {
                 // A # can follow it.
                 line_start = first;
             }
-            '"' if before == 'R' => skip_raw(&mut chars),
+            '"' if before == 'R' => inside += skip_raw(&mut chars),
             // Not compiled. But something in quotes still can't start a comment, and can be
             // left open, as in "don't".
             _ if skipped && !(c == '#' && first) => {
@@ -484,7 +512,7 @@ fn c_tests(text: &str) -> CTests {
                     let in_word = separator || c.is_ascii_alphanumeric() || c == '_';
                     number = in_word.then(|| number.unwrap_or(c.is_ascii_digit()));
                     match c {
-                        '"' if last == 'R' => skip_raw(&mut chars),
+                        '"' if last == 'R' => drop(skip_raw(&mut chars)),
                         '"' | '\'' if !separator => {
                             quoted = chars.clone().take_while(|next| *next != c && *next != '\n').collect();
                             let _ = skip_quotes(&mut chars, c);
@@ -538,7 +566,7 @@ fn c_tests(text: &str) -> CTests {
                 }
             }
             '"' | '\'' => {
-                let _ = skip_quotes(&mut chars, c);
+                inside += skip_quotes(&mut chars, c);
                 head.push('"');
             }
             '{' => {
@@ -546,12 +574,12 @@ fn c_tests(text: &str) -> CTests {
                 let start = start.trim();
                 let reachable = open.iter().all(|brace| matches!(brace, Brace::Space(_)));
                 tests.depends |= reachable && C_SYSTEM_NAME.is_match(start);
-                let mut inside = if C_CLASS.is_match(start) { Brace::Class } else { Brace::Other };
+                let mut what = if C_CLASS.is_match(start) { Brace::Class } else { Brace::Other };
                 if let Some(space) = C_NAMESPACE.captures(start) {
                     tests.depends |= space[1].split(|c: char| !c.is_alphanumeric() && c != '_').any(|name| tests.macros.iter().any(|other| other == name));
-                    inside = Brace::Space(C_INLINE.replace_all(&space[1], "").split_whitespace().collect());
+                    what = Brace::Space(C_INLINE.replace_all(&space[1], "").split_whitespace().collect());
                 } else if start == "extern \"" {
-                    inside = Brace::Space(String::new());
+                    what = Brace::Space(String::new());
                 } else if let Some(found) = C_TESTS.captures(start).filter(|_| reachable) {
                     let spaces = open.iter().filter_map(|brace| if let Brace::Space(name) = brace { Some(name.as_str()) } else { None });
                     let name = spaces.filter(|name| !name.is_empty()).chain([&found[1]]).collect::<Vec<_>>().join("::");
@@ -559,7 +587,7 @@ fn c_tests(text: &str) -> CTests {
                     test = Some((tests.names.len(), open.len(), at));
                     // Two parts of an #if can have one with the same name.
                     tests.names.push(name);
-                    tests.starts.push(text[..at].matches('\n').count() + 1);
+                    tests.starts.push(text[..at].matches('\n').count() + 1 - inside);
                     // Unless it isn't finished yet, this is filled in later.
                     tests.bodies.push((0, 0));
                 } else if C_MAIN.is_match(start) {
@@ -572,7 +600,7 @@ fn c_tests(text: &str) -> CTests {
                     let list = if reachable { &mut tests.unusable } else if open.last() == Some(&Brace::Class) { &mut members } else { &mut tests.unclear };
                     list.push(test[1].to_string());
                 }
-                open.push(inside);
+                open.push(what);
                 head.clear();
             }
             '}' => {
@@ -586,8 +614,19 @@ fn c_tests(text: &str) -> CTests {
                     test = None;
                 }
             }
-            ';' => head.clear(),
-            c => head.push(c),
+            ';' => {
+                // Only announced here.
+                if C_ANNOUNCED.is_match(&head) {
+                    tests.spelled.pop();
+                }
+                head.clear();
+            }
+            c => {
+                if c == '(' && let Some(found) = C_SPELLED.captures(&head) {
+                    tests.spelled.push(found[1].to_string());
+                }
+                head.push(c);
+            }
         }
     }
     let uneven = uneven || !open.is_empty();
@@ -735,9 +774,9 @@ fn without_outputs(flags: Vec<OsString>) -> Vec<OsString> {
         loop {
             let flag = flags.next()?;
             let name = flag.to_string_lossy();
-            if matches!(&*name, "-MF" | "-MT" | "-MQ" | "-MJ" | "-o") {
+            if matches!(&*name, "-MF" | "-MT" | "-MQ" | "-MJ" | "-o" | "--output") {
                 flags.next();
-            } else if !name.starts_with("-M") && !name.starts_with("-save-temps") && !name.starts_with("--save-temps") {
+            } else if !["-o", "--output=", "-M"].iter().any(|start| name.starts_with(start)) && !name.starts_with("-save-temps") && !name.starts_with("--save-temps") {
                 return Some(flag);
             }
         }
@@ -1223,22 +1262,31 @@ impl Job {
                 *there = written;
                 continue;
             }
-            there.by_macro = there.starts.iter().map(|start| !written.starts.contains(start)).collect();
+            // Even if it isn't clear from what's written where it belongs.
+            let short = |name: &str| name.rsplit("::").next().unwrap_or("").to_string();
+            there.by_macro = there.names.iter().map(|name| !written.spelled.contains(&short(name))).collect();
+            // The same test in what's written: by its place, or by its name if no other one has it. A
+            // macro can make the namespace that it's in.
+            let short_names = [&written.names, &there.names].map(|names| names.iter().map(|name| short(name)).collect::<Vec<_>>());
+            let only = |name: &String| short_names.iter().all(|names| names.iter().filter(|other| *other == name).count() == 1);
+            let same: Vec<Option<usize>> = (there.starts.iter().zip(&short_names[1]))
+                .map(|(start, name)| {
+                    let by_name = || short_names[0].iter().position(|other| other == name && only(name));
+                    written.starts.iter().position(|line| line == start).or_else(by_name)
+                })
+                .collect();
             // The compiler puts all of a macro's call on its first line, and what's after it too. So
             // where a test ends is taken from what's written, unless that's in the next one.
             for (number, start) in there.starts.iter().enumerate() {
-                let same = written.starts.iter().position(|line| line == start).map(|number| written.bodies[number]);
+                let same = same[number].map(|number| written.bodies[number]);
                 let next = there.starts.get(number + 1).copied().unwrap_or(usize::MAX);
                 let body = same.or_else(|| lines_from(self.text(file), *start));
                 if let Some(body) = body.filter(|body| body.1 >= there.bodies[number].1 && body.1 <= next) {
                     there.bodies[number] = body;
                 }
             }
-            // By its place, because its namespace can be another one. Its name only helps if no
-            // other one has it, but its place isn't right if it's after a long text on the same line.
-            let same_name = |name: &String| written.names.iter().filter(|other| *other == name).count();
-            let is_there = |name: &String, line: &usize| there.starts.contains(line) || there.names.contains(name) && same_name(name) == 1;
-            left_out.extend(written.names.iter().zip(&written.starts).filter(|(name, line)| !is_there(name, line)).map(|(name, _)| name.clone()));
+            let left = written.names.iter().enumerate().filter(|(number, _)| !same.contains(&Some(*number)) && !there.starts.contains(&written.starts[*number]));
+            left_out.extend(left.map(|(_, name)| name.clone()));
         }
         Ok(Some((read, left_out, true)))
     }
@@ -1368,7 +1416,7 @@ impl Job {
         // counts all of it as one line.
         let mut raw: Option<String> = None;
         let mut command = self.command(compiler);
-        command.arg(IN_TESTS).args(without_outputs(self.language_flags(extension, scratch))).args(["-E", "-w"]).arg(source);
+        command.arg(IN_TESTS).args(without_outputs(self.language_flags(extension, scratch))).args(["-E", "-w", "-o", "-"]).arg(source);
         let ended = self.watch(&mut command, None, |text, kind| {
             if kind != Pipe::Output {
             } else if let Some(place) = PLACE.captures(&text).filter(|_| raw.is_none()) {

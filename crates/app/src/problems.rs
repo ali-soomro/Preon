@@ -152,7 +152,9 @@ fn uses_test_globally(code: &str) -> bool {
     // Not one in something else, such as `mine::test` or `thing.test`, or one that's only used.
     let own = |before: &str| {
         let start = before.rsplit([';', '{', '}', ',']).next().unwrap_or("").trim_start();
-        start.starts_with("using ") || !start.contains('=') && !["::", ".", "->"].iter().any(|mark| before.trim_end().ends_with(mark))
+        // `namespace test {` can be opened again, but not after `namespace test = ...`.
+        let reopened = before.trim_end().ends_with("namespace") && !outside[before.len() + "test".len()..].trim_start().starts_with('=');
+        !reopened && (start.starts_with("using ") || !start.contains('=') && !["::", ".", "->"].iter().any(|mark| before.trim_end().ends_with(mark)))
     };
     TEST.find_iter(&outside).any(|found| own(&outside[..found.start()]))
 }
@@ -979,13 +981,13 @@ mod tests {
         // Something with that name inside of something else is fine.
         for answer in [
             "int f(int test) { return test; }", "int f() { int test = 1; return test; }", "struct S { int test; void g() { test = 1; } };",
-            "#define test(x) (x)\nint one = test(1);", "#define all(x) \\\n  test(x)\nint two;",
+            "namespace test { inline int seed = 7; }", "#define test(x) (x)\nint one = test(1);", "#define all(x) \\\n  test(x)\nint two;",
             "namespace mine { bool test(int); }\nusing namespace mine;\nconst bool positive = test(1);",
             "namespace mine { int test() { return 1; } }\nint n = mine::test();", "int m = thing.test + other->test;", "enum class Kind { test };", "// test\nint one;", "int x[] = {test};",
         ] {
             assert!(version.renewed_tests(&format!("{old}\n\n#include \"mine.h\"\n"), answer).contains(OLD_SPACE), "{answer}");
         }
-        for answer in ["int test = 1;", "struct test {};", "extern \"C\" { int test(); }", "enum { test };", "enum { one = 1, test };", "namespace calc { void test() {} }\nusing calc::test;", "int one = 1, test = 2;", "enum Kind : int { one, test };", "  # define test 1", "void f() {\n#if A\n}\n#else\n}\n#endif\nint test;"] {
+        for answer in ["int test = 1;", "struct test {};", "extern \"C\" { int test(); }", "enum { test };", "namespace other {}\nnamespace test = other;", "enum { one = 1, test };", "namespace calc { void test() {} }\nusing calc::test;", "int one = 1, test = 2;", "enum Kind : int { one, test };", "  # define test 1", "void f() {\n#if A\n}\n#else\n}\n#endif\nint test;"] {
             assert!(!version.renewed_tests(&format!("{old}\n\n#include \"mine.h\"\n"), answer).contains(OLD_SPACE), "{answer}");
         }
         // It isn't there if they don't, because an answer can have a function with that name.
