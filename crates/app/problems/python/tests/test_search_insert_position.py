@@ -78,6 +78,14 @@ class Counted(list):
     def extend(self, items):
         list.extend(self, list(items))
 
+    def __iadd__(self, items):
+        self.extend(items)
+        return self
+
+    def __imul__(self, times):
+        self[:] = self * times
+        return self
+
     def insert(self, i, item):
         self.looks += 1 + self.after(i)
         list.insert(self, i, item)
