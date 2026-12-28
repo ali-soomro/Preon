@@ -153,20 +153,21 @@ impl Store {
         for tab in value["tabs"].as_array().ok_or_else(|| damaged("the session file is damaged"))? {
             let path = tab["path"].as_str().map(PathBuf::from);
             let unsaved = match tab.get("text") {
-                Some(Value::Null) => None,
-                Some(Value::String(name)) if is_text_file(name) => match files::read_config(&self.folder.join(name)) {
-                    Ok(text) => Some(Rope::from_str(&text)),
-                    Err(error) => {
-                        let what = path.as_ref().map_or("an untitled tab".into(), |path| path.display().to_string());
-                        problem = Some(format!("the unsaved text of {what} is missing ({error})"));
-                        if path.is_none() {
-                            continue;
-                        }
-                        None
-                    }
-                },
+                Some(Value::Null) => Ok(None),
+                Some(Value::String(name)) if is_text_file(name) => files::read_config(&self.folder.join(name)).map(|text| Some(Rope::from_str(&text))),
                 // Its text may be there, but there's no telling which one it is.
-                _ => return Err(damaged("the session file is damaged")),
+                _ => Err(damaged("the session file is damaged")),
+            };
+            let unsaved = match unsaved {
+                Ok(unsaved) => unsaved,
+                Err(error) => {
+                    let what = path.as_ref().map_or("an untitled tab".into(), |path| path.display().to_string());
+                    problem = Some(format!("the unsaved text of {what} is missing ({error})"));
+                    if path.is_none() {
+                        continue;
+                    }
+                    None
+                }
             };
             let number = |value: &Value| value.as_u64().unwrap_or(0) as usize;
             let selections = tab["selections"].as_array().into_iter().flatten();
@@ -404,6 +405,18 @@ mod tests {
         assert_eq!(found.tabs.len(), 1);
         assert_eq!(found.tabs[0].unsaved, Some("also".into()));
         assert!(problem.unwrap().contains("untitled"));
+        // What's wrong with one tab says nothing about the others.
+        store.write(&session, &[(1, 3), (2, 3)], 0).unwrap();
+        let whole: Value = serde_json::from_str(&fs::read_to_string(folder.join("session.json")).unwrap()).unwrap();
+        for (damaged, texts) in [(0, vec![Some("also")]), (1, vec![Some("precious"), None])] {
+            let mut value = whole.clone();
+            value["tabs"][damaged].as_object_mut().unwrap().remove("text");
+            fs::write(folder.join("session.json"), value.to_string()).unwrap();
+            let (found, problem) = store.read();
+            assert_eq!(found.tabs.iter().map(|tab| tab.unsaved.as_ref().map(Rope::to_string)).collect::<Vec<_>>(), texts.into_iter().map(|text| text.map(str::to_string)).collect::<Vec<_>>());
+            let kept = PathBuf::from(problem.unwrap().rsplit_once(" kept in ").unwrap().1);
+            assert_eq!(count(&kept), 2);
+        }
         // A name that leads elsewhere is never followed. And without a proper name, there's no
         // telling which text belongs there.
         for tab in [r#"{"text":"../../secret"}"#, r#"{"text":0}"#, r#"{"txt":"text-0.txt"}"#, "5"] {
