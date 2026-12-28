@@ -58,14 +58,13 @@ impl Search {
     /// The edits that replace every match, or only the one at `only`.
     pub fn replace(&self, text: &Rope, with: &str, only: Option<Range<usize>>) -> Result<Vec<Edit>, String> {
         let regex = self.compile()?;
-        let with = &if self.regex { template(&regex, with)? } else { with.to_string() };
-        let expand = |captures: &Captures| {
-            if !self.regex {
-                return with.to_string();
-            }
-            let mut out = String::new();
-            captures.expand(with, &mut out);
-            out
+        let parts = if self.regex { parts(&regex, with)? } else { vec![Part::Text(with)] };
+        let expand = |captures: &Captures| -> String {
+            let text = |part: &Part| match *part {
+                Part::Text(text) => text.to_string(),
+                Part::Group(index) => captures.get(index).map_or(String::new(), |found| found.as_str().to_string()),
+            };
+            parts.iter().map(text).collect()
         };
         let mut edits = vec![];
         let complete = blocks(text, self.regex, |start, block| {
@@ -86,28 +85,34 @@ impl Search {
     }
 }
 
-/// What `expand` needs to put in the groups that `with` names. It would take $1_a for a group called
-/// 1_a, and leave out groups that don't exist.
-fn template(regex: &Regex, with: &str) -> Result<String, String> {
+/// A piece of what a match is replaced with.
+enum Part<'a> {
+    Text(&'a str),
+    /// What the group with this number found.
+    Group(usize),
+}
+
+/// Reads a replacement. The library's own way takes $1_a for a group called 1_a, and leaves out
+/// groups that don't exist without a word.
+fn parts<'a>(regex: &Regex, with: &'a str) -> Result<Vec<Part<'a>>, String> {
     static GROUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$(?:\$|\{([^}]*)\}|([0-9]+|[A-Za-z_][0-9A-Za-z_]*))").unwrap());
-    let mut missing = None;
-    let template = GROUP.replace_all(with, |found: &Captures| {
-        let Some(name) = found.get(1).or(found.get(2)) else { return found[0].to_string() };
-        let name = name.as_str();
-        let exists = match name.parse::<usize>() {
-            Ok(number) => number < regex.captures_len(),
-            Err(_) => regex.capture_names().flatten().any(|other| other == name),
+    let (mut parts, mut end) = (vec![], 0);
+    for found in GROUP.captures_iter(with) {
+        let whole = found.get_match();
+        parts.push(Part::Text(&with[end..whole.start()]));
+        end = whole.end();
+        let Some(name) = found.get(1).or(found.get(2)).map(|name| name.as_str()) else {
+            parts.push(Part::Text("$"));
+            continue;
         };
-        if !exists {
-            missing.get_or_insert(name.to_string());
-        }
-        format!("${{{name}}}")
-    });
-    let template = template.into_owned();
-    match missing {
-        Some(name) => Err(format!("There's no group {name}. For a dollar sign, type $$")),
-        None => Ok(template),
+        let index = match name.parse::<usize>() {
+            Ok(number) => Some(number).filter(|number| *number < regex.captures_len()),
+            Err(_) => regex.capture_names().position(|other| other == Some(name)),
+        };
+        parts.push(Part::Group(index.ok_or_else(|| format!("There's no group {name}. For a dollar sign, type $$"))?));
     }
+    parts.push(Part::Text(&with[end..]));
+    Ok(parts)
 }
 
 /// Calls `visit` with each piece of the text and where it starts, until it returns false.
@@ -183,13 +188,11 @@ mod tests {
         assert_eq!(named("$1_old"), "a_old c_old", "the number ends before other letters");
         assert_eq!(named("<${key}$2>$"), "<ab>$ <c>$", "nothing for a group without a match");
         assert_eq!(named("$$1 $${1} $key"), "$1 ${1} a $1 ${1} c");
-        for (with, name) in [("$5", "5"), ("$12", "12"), ("${1", ""), ("${3}", "3"), ("$1 $key_", "key_"), ("${}", "")] {
+        assert_eq!(named("${1"), "${1 ${1");
+        assert_eq!(named("${$1 ${$key ${$$"), "${a ${a ${$ ${c ${c ${$", "a bracket without an end is only text");
+        for (with, name) in [("$5", "5"), ("$12", "12"), ("${3}", "3"), ("$1 $key_", "key_"), ("${}", ""), ("${$1}", "$1")] {
             let result = Search { regex: true, ..search(r"(?<key>\w+)=(\w+)?") }.replace(&Rope::from_str("a=b"), with, None);
-            if with == "${1" {
-                assert_eq!(result.unwrap()[0].text, "${1");
-            } else {
-                assert_eq!(result.unwrap_err(), format!("There's no group {name}. For a dollar sign, type $$"), "{with}");
-            }
+            assert_eq!(result.unwrap_err(), format!("There's no group {name}. For a dollar sign, type $$"), "{with}");
         }
         let text = Rope::from_str("x x x");
         assert_eq!(search("x").replace(&text, "y", Some(2..3)).unwrap(), [Edit { range: 2..3, text: "y".into() }]);

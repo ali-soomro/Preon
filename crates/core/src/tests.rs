@@ -223,6 +223,11 @@ fn knows_what_is_in_a_string_or_comment() {
 fn indentation_far_down_a_file() {
     let string = format!("s = \"\"\"\n{}  (\n        |\n\"\"\"", "x\n".repeat(6000));
     assert!(typing(&string, ")", Indent::Python).ends_with("\n        )|\n\"\"\""));
+    // Too far down to know what's in a string, so nothing is taken away. In plain text it's never one.
+    let far = format!("{}s = \"\"\"\n        |\n\"\"\"", "x = 'some text'\n".repeat(40_000));
+    for (language, kept) in [(Indent::Python, "        "), (Indent::Braces, "        "), (Indent::Keep, "")] {
+        assert!(typing(&far, "⏎", language).ends_with(&format!("\n{kept}\n        |\n\"\"\"")), "{language:?}");
+    }
     // Whatever is a few thousand lines above.
     let block = "def f():\n    \"\"\"One.\n\n    Two.\n    \"\"\"\n    return 1\n\n";
     for lines in 0..7 {
@@ -348,6 +353,19 @@ fn line_start_with_many_cursors_in_a_line() {
     document.delete(Motion::LineStart);
     assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
     assert_eq!(show(&document), "  |");
+    // Nor may its indentation be read again for each of them.
+    for delete in [false, true] {
+        let mut document = Document::new(&format!("x\n{}y", " ".repeat(count)));
+        document.set_selections((0..count).map(|i| Selection::cursor(2 + i)).collect());
+        let started = std::time::Instant::now();
+        if delete { document.delete(Motion::LineStart) } else { document.move_all(Motion::LineStart, false) }
+        assert!(started.elapsed().as_secs() < 2, "{:?}", started.elapsed());
+        assert_eq!(show(&document), if delete { "x\n| y".into() } else { format!("x\n{}|y", " ".repeat(count)) });
+    }
+    // Each line has its own.
+    let mut document = doc("  a|\n    b| c|\n|  d");
+    document.move_all(Motion::LineStart, false);
+    assert_eq!(show(&document), "  |a\n    |b c\n  |d");
 }
 
 #[test]

@@ -271,7 +271,9 @@ def together(p, tests):
         name = MORE[p["slug"]]["name"]
         for one, other in itertools.permutations([code for test, code in tests if test.startswith("random_")], 2):
             other = [re.sub(rf"^(assert )?{name}\b", rf"\1other_{name}", line) for line in other]
-            code = one[:len(one) // 2] + other + one[len(one) // 2:]
+            # Right after the other one, it's asked something, before a change could put things right again.
+            middle = next((i for i in range(len(one) // 2, len(one)) if one[i].startswith("assert ")), len(one) // 2)
+            code = one[:middle] + other + one[middle:]
             if not any(passes({**space, title(p): sharing(space[title(p)], empties)}, code) for empties in (True, False)):
                 return [("two_of_them_share_nothing", code)]
     own = {name for name, _, _ in lines(MORE[p["slug"]]["cpp_tests"])}

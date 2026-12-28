@@ -7,7 +7,7 @@ mod indent;
 pub use indent::Indent;
 pub use ropey::Rope;
 use std::ops::Range;
-use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
+use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete, UnicodeSegmentation};
 
 /// A cursor, or a selection from `anchor` to `head`. The cursor is drawn at `head`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -394,7 +394,8 @@ impl Document {
         self.insert_each(|_, _| text.to_string(), kind);
     }
 
-    /// Inserts spaces at every cursor, up to the next column that's a multiple of `width`.
+    /// Inserts spaces at every cursor, up to the next column that's a multiple of `width`. A tab is
+    /// always that wide too, as it's drawn.
     pub fn insert_to_step(&mut self, width: usize) {
         // Where the cursor before is, and its column once the spaces are there.
         let (mut line, mut at, mut column) = (usize::MAX, 0, 0);
@@ -404,7 +405,8 @@ impl Document {
                 line = self.line_of(range.start);
                 (at, column) = (self.line_start(line), 0);
             }
-            column += self.text.byte_slice(at..range.start).len_chars();
+            let before = self.slice(at..range.start);
+            column += before.graphemes(true).map(|shown| if shown == "\t" { width } else { 1 }).sum::<usize>();
             let count = width - column % width;
             spaces.push(" ".repeat(count));
             (line, at, column) = (self.line_of(range.end), range.end, column + count);
@@ -464,6 +466,7 @@ impl Document {
 
     /// Deletes selections, or from each cursor to where `motion` leads.
     pub fn delete(&mut self, motion: Motion) {
+        let mut indent = None;
         let mut ranges: Vec<Range<usize>> = self
             .selections
             .iter()
@@ -471,7 +474,7 @@ impl Document {
                 if !selection.is_empty() {
                     return selection.range();
                 }
-                let mut to = self.destination(selection.head, motion);
+                let mut to = self.destination(selection.head, motion, &mut indent);
                 // That moves right in the indentation, but this deletes only what's on the left.
                 if matches!(motion, Motion::LineStart) && to > selection.head {
                     to = self.line_start(self.line_of(selection.head));
@@ -571,11 +574,12 @@ impl Document {
             self.vertical(&heads, rows, &mut goals)
         } else {
             goals.fill(None);
+            let mut indent = None;
             // Left and right first collapse a selection to that side.
             let head = |selection: &Selection| match motion {
                 Motion::Left if !extend && !selection.is_empty() => selection.range().start,
                 Motion::Right if !extend && !selection.is_empty() => selection.range().end,
-                _ => self.destination(selection.head, motion),
+                _ => self.destination(selection.head, motion, &mut indent),
             };
             self.selections.iter().map(head).collect()
         };
@@ -586,7 +590,9 @@ impl Document {
         self.normalize();
     }
 
-    fn destination(&self, at: usize, motion: Motion) -> usize {
+    /// `indent` keeps the line that was last looked at and where its indentation ends, because many
+    /// cursors can be in a line with a lot of it.
+    fn destination(&self, at: usize, motion: Motion, indent: &mut Option<(usize, usize)>) -> usize {
         let line = self.line_of(at);
         match motion {
             Motion::Left => self.previous_grapheme(at),
@@ -599,9 +605,11 @@ impl Document {
             Motion::LineStart => {
                 // First to the indentation, then to the very start.
                 let start = self.line_start(line);
-                let blank = self.text.byte_slice(start..).bytes().take_while(|byte| matches!(byte, b' ' | b'\t'));
-                let indent = start + blank.count();
-                if at == indent { start } else { indent }
+                if indent.is_none_or(|(of, _)| of != line) {
+                    let blank = self.text.byte_slice(start..).bytes().take_while(|byte| matches!(byte, b' ' | b'\t'));
+                    *indent = Some((line, start + blank.count()));
+                }
+                indent.map(|(_, end)| end).filter(|end| *end != at).unwrap_or(start)
             }
             Motion::LineEnd => self.line_end(line),
             Motion::DocumentStart => 0,

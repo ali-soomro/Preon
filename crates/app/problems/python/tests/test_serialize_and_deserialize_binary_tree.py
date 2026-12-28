@@ -71,14 +71,15 @@ def test_text_is_enough():
         child = os.fork()
         if child == 0:
             try:
-                file.write(serialize(tree(1, 2, None, 3)))
+                file.write(serialize(tree(123_456, -234_567, None, 345_678)))
                 file.flush()
             finally:
                 os._exit(0)
         os.waitpid(child, 0)
         file.seek(0)
         text = file.read()
-    assert level_order(deserialize(text)) == [1, 2, None, 3]
+    # No other test has these numbers, so nothing about them can be known here.
+    assert level_order(deserialize(text)) == [123_456, -234_567, None, 345_678]
 
 
 def test_biggest_and_smallest_numbers():

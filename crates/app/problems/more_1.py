@@ -1100,7 +1100,24 @@ quick_when_removing:
       assert(stack.get_min() == x);
       stack.pop();
   }
-""")
+""", wrong=["""
+class MinStack {
+public:
+    void push(int x) {
+        smallest = items.empty() ? x : min(x, smallest);
+        items.push_back({x, smallest});
+    }
+    void pop() {
+        items.pop_back();
+        if (!items.empty()) smallest = items.back().second;
+    }
+    int top() { return items.back().first; }
+    int get_min() { return smallest; }
+private:
+    inline static int smallest;
+    vector<pair<int, int>> items;
+};
+"""])
 
 M("reverse-linked-list", """
 ListNode* reverse(ListNode* head) {

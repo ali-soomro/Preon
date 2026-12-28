@@ -24,9 +24,9 @@ use gpui::{
     PathPromptOptions, Pixels, Point, PromptLevel, UTF16Selection, Window, prelude::*,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Arc, LazyLock, Mutex},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
     ops::Range,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -159,6 +159,8 @@ pub struct Tab {
     order: Option<usize>,
     /// Where a save is being written right now.
     pub(crate) saving: Option<PathBuf>,
+    /// When the last save began.
+    save_began: Option<Instant>,
     close_when_saved: bool,
     /// You made this empty file or typed in it, so it's more than a stand-in for no files.
     wanted: bool,
@@ -245,7 +247,9 @@ pub(crate) struct Find {
     /// What `matches` describes, and what's being searched right now.
     found: Option<Searched>,
     running: bool,
-    jump: Option<Jump>,
+    /// Where to go once the search is done, and the tab and the value of `Workspace::acts` when you
+    /// asked.
+    jump: Option<(Jump, u64, u64)>,
     /// Where the cursor was when you started typing the query.
     origin: usize,
 }
@@ -451,7 +455,7 @@ pub(crate) enum Then {
     Show,
     /// To a place in the file, and then perhaps a little further.
     GoTo(Position, Option<Motion>),
-    /// To a place that a language server gave.
+    /// To a place that a language server gave, but not at all if you've done something since.
     Definition(Position),
 }
 
@@ -715,7 +719,8 @@ impl Workspace {
             });
             // The rest comes from files, which can be on a slow drive.
             let Ok((files, show)) = started else { return };
-            for (index, tab) in files {
+            let mut files = VecDeque::from(files);
+            while let Some((index, tab)) = files.pop_front() {
                 let path = tab.path.clone();
                 let read = cx.background_spawn(async move {
                     match path {
@@ -725,11 +730,16 @@ impl Workspace {
                 });
                 let read = read.await;
                 let updated = this.update(cx, |this, cx| {
+                    let open = tab.path.is_some() && this.tabs.iter().any(|other| other.path == tab.path);
+                    // Another tab is being saved over it. If that fails, it still has to come back.
+                    if !open && tab.path.as_ref().is_some_and(|path| this.has(path)) {
+                        return Some((index, tab));
+                    }
                     this.arriving.retain(|(other, _)| *other != index);
                     cx.notify();
                     // Opened by you in the meantime.
-                    if tab.path.as_ref().is_some_and(|path| this.has(path)) {
-                        return;
+                    if open {
+                        return None;
                     }
                     match read {
                         Ok((document, disk)) => {
@@ -745,9 +755,15 @@ impl Workspace {
                         // It had no unsaved changes, so nothing is lost.
                         Err(error) => this.message = format!("Couldn't reopen {}: {error}", tab.path.unwrap_or_default().display()),
                     }
+                    None
                 });
-                if updated.is_err() {
-                    return;
+                match updated {
+                    Ok(None) => {}
+                    Ok(Some(later)) => {
+                        files.push_back(later);
+                        cx.background_executor().timer(Duration::from_millis(200)).await;
+                    }
+                    Err(_) => return,
                 }
             }
         })
@@ -928,6 +944,7 @@ impl Workspace {
             read: disk,
             order: None,
             saving: None,
+            save_began: None,
             close_when_saved: false,
             wanted: false,
             save_again: None,
@@ -950,8 +967,6 @@ impl Workspace {
     pub(crate) fn activate(&mut self, index: usize, cx: &mut Context<Self>) {
         self.active = index;
         self.front = None;
-        // It was for the other file.
-        self.find.jump = None;
         if let Some(path) = self.tab().path.clone() {
             self.used(path);
         }
@@ -1002,19 +1017,32 @@ impl Workspace {
     /// `acts` is from when you asked for it. If you've done something since, it only gets a tab.
     fn open_since(&mut self, acts: u64, path: PathBuf, then: Then, window: &mut Window, cx: &mut Context<Self>) {
         let open = |this: &Self, path: &Path| this.tabs.iter().position(|tab| tab.path.as_deref() == Some(path));
-        if self.acts == acts && let Some(index) = open(self, &path) {
+        // A language server means what's in the tab. Any other path can be a link by now, also if
+        // a tab still has the file that was there before.
+        if matches!(then, Then::Definition(_)) && self.acts == acts && let Some(index) = open(self, &path) {
             self.opened(index, then, cx);
             return;
         }
+        let known: Vec<PathBuf> = self.tabs.iter().filter_map(|tab| tab.path.clone()).collect();
         let reading = cx.background_spawn(async move {
             // One path per file, so a file can't be open twice under different names.
             let path = std::fs::canonicalize(&path).or_else(|_| std::path::absolute(&path)).unwrap_or(path);
-            let read = if path.exists() { files::read(&path) } else { Ok((String::new(), None)) };
+            let read = if known.contains(&path) {
+                // Going to its tab doesn't have to wait until a big file is read again.
+                Err(std::io::Error::other("it was closed just now"))
+            } else if path.exists() {
+                files::read(&path)
+            } else {
+                Ok((String::new(), None))
+            };
             (path, read.map(|(text, disk)| (Document::new(&text), disk)))
         });
         cx.spawn_in(window, async move |this, cx| {
             let (path, result) = reading.await;
             this.update(cx, |this, cx| {
+                if matches!(then, Then::Definition(_)) && this.acts != acts {
+                    return;
+                }
                 cx.notify();
                 // It can be open already under this path, or since this was reading.
                 let (index, new) = match (open(this, &path), result) {
@@ -1030,10 +1058,8 @@ impl Workspace {
                 };
                 // You're doing something else by now, so it only gets a tab.
                 if this.acts != acts {
-                    match then {
-                        Then::GoTo(position, motion) if new => this.put_cursor(index, position, motion),
-                        Then::Definition(position) if new && !this.tabs[index].stray_returns => this.put_cursor(index, position, None),
-                        _ => {}
+                    if let Then::GoTo(position, motion) = then && new {
+                        this.put_cursor(index, position, motion);
                     }
                     // It can be the file behind the box now.
                     this.update_goto();
@@ -1153,7 +1179,7 @@ impl Workspace {
             return cx.notify();
         }
         // From here on, closing and other saves wait for this one.
-        tab.saving = Some(path.clone());
+        (tab.saving, tab.save_began) = (Some(path.clone()), Some(cx.background_executor().now()));
         let (id, state, text) = (tab.id, tab.document.begin_save(), tab.document.snapshot());
         // In the background, because a drive can take long to answer.
         let looking = cx.background_spawn(async move {
@@ -1289,9 +1315,6 @@ impl Workspace {
         // Answers still on their way may describe text that only this tab had.
         self.edits += 1;
         self.disconnect(index);
-        if index == self.active {
-            self.find.jump = None;
-        }
         self.tabs.remove(index);
         if self.tabs.is_empty() {
             self.add_tab(None, Document::new(""), None);
@@ -1305,7 +1328,10 @@ impl Workspace {
 
     /// Whether the window can close now. If not, asks what to do with unsaved files.
     pub(crate) fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.closing && self.tabs.iter().any(|tab| tab.saving.is_some()) {
+        // A save gets a moment to finish, but the drive may never answer.
+        let now = cx.background_executor().now();
+        let just_began = |tab: &Tab| tab.save_began.is_some_and(|began| now.duration_since(began) < Duration::from_secs(2));
+        if !self.closing && self.tabs.iter().any(|tab| tab.saving.is_some() && just_began(tab)) {
             self.message = "Still saving. Try again in a moment.".into();
             cx.notify();
             return false;
@@ -1313,7 +1339,7 @@ impl Workspace {
         self.may_end(window, cx)
     }
 
-    /// The same, but doesn't wait for a save. The drive may never answer.
+    /// The same, but doesn't give a save any time.
     pub(crate) fn may_end(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // During a save, it isn't known yet which text the file will have.
         let unsaved: Vec<String> =
@@ -1647,7 +1673,7 @@ impl Workspace {
         let query = self.find.boxes[0].slice(0..self.find.boxes[0].len());
         if query != self.find.options.query {
             self.find.options.query = query;
-            self.find.jump = Some(Jump::First);
+            self.find.jump = Some((Jump::First, self.tab().id, self.acts));
         }
     }
 
@@ -1657,7 +1683,7 @@ impl Workspace {
             self.message = "Nothing to search for yet".into();
             return;
         }
-        self.find.jump = Some(jump);
+        self.find.jump = Some((jump, self.tab().id, self.acts));
         self.finish_jump();
     }
 
@@ -1674,7 +1700,12 @@ impl Workspace {
         if !self.matches_are_current() {
             return;
         }
-        let Some(jump) = self.find.jump.take() else { return };
+        let Some((jump, tab, acts)) = self.find.jump.take() else { return };
+        // Another file can be there by now. And finding all takes the keyboard to the file, which
+        // mustn't happen while you're typing in a box.
+        if tab != self.tab().id || jump == Jump::All && acts != self.acts {
+            return;
+        }
         let ranges = &self.find.matches.ranges;
         if ranges.is_empty() {
             if jump != Jump::First {
@@ -1695,8 +1726,6 @@ impl Workspace {
                 let all = ranges.iter().map(|range| Selection { anchor: range.start, head: range.end }).collect();
                 self.tab_mut().document.set_selections(all);
                 self.find.focus = None;
-                // What was being composed is in the box that had the keyboard.
-                self.marked = None;
                 return;
             }
         };
@@ -2509,9 +2538,10 @@ impl Workspace {
         }
     }
 
-    /// Takes the one that was clicked.
-    pub(crate) fn take_completion(&mut self, row: usize) {
-        if let Some(popup) = self.popup.as_mut().filter(|popup| row < popup.shown.len()) {
+    /// Takes the one that was clicked. The list can have changed since it was drawn.
+    pub(crate) fn take_completion(&mut self, item: &Completion) {
+        let Some(popup) = &mut self.popup else { return };
+        if let Some(row) = (0..popup.shown.len()).find(|row| popup.item(*row).is_like(item)) {
             popup.selected = row;
             self.accept_completion();
         }
@@ -3809,24 +3839,44 @@ mod tests {
 
     #[gpui::test]
     fn finding_all_late_changes_only_what_you_searched(cx: &mut TestAppContext) {
-        for (text, after) in [("🙂 foo", "🙂 nih"), ("abcdef foo", "abcdef nih")] {
-            let (workspace, cx) = with(cx, text);
+        // Typing in the box goes on there, and nothing is selected any more.
+        for composing in [true, false] {
+            let (workspace, cx) = with(cx, "🙂 foo");
             workspace.update_in(cx, |w, window, cx| {
                 w.run(&Run(Command::FindReplace), window, cx);
                 w.typed("foo");
                 w.run(&Run(Command::Indent), window, cx);
                 w.run(&Run(Command::FindAll), window, cx);
                 // The search isn't done yet.
-                w.replace_and_mark_text_in_range(None, "ni", None, window, cx);
-                assert_eq!(w.find.focus, Some(1));
+                if composing { w.replace_and_mark_text_in_range(None, "ni", None, window, cx) } else { w.replace_text_in_range(None, "ni", window, cx) }
             });
             cx.run_until_parked();
             workspace.update_in(cx, |w, window, cx| {
+                assert_eq!((w.find.focus, w.selected(), w.match_count()), (Some(1), vec![String::new()], 1));
+                if composing { w.replace_and_mark_text_in_range(None, "nih", None, window, cx) }
+                w.replace_text_in_range(None, if composing { "你" } else { "h" }, window, cx);
+                let box_text = w.find.boxes[1].slice(0..w.find.boxes[1].len());
+                assert_eq!((w.text(), box_text.as_str()), ("🙂 foo".into(), if composing { "你" } else { "nih" }));
+                // While something is composed and the search is done, it's left as it is.
+                w.replace_and_mark_text_in_range(None, "´", None, window, cx);
+                w.run(&Run(Command::FindAll), window, cx);
                 assert_eq!((w.find.focus, w.selected()), (None, vec!["foo".to_string()]));
-                w.replace_and_mark_text_in_range(None, "nih", None, window, cx);
-                assert_eq!(w.text(), after);
+                w.replace_and_mark_text_in_range(None, "n", None, window, cx);
+                assert_eq!(w.text(), "🙂 n");
             });
         }
+        // A file that opens takes the place of the empty tab.
+        let (workspace, cx) = cx.add_window_view(Workspace::new);
+        workspace.update_in(cx, |w, window, cx| {
+            w.run(&Run(Command::Find), window, cx);
+            w.typed("foo");
+            w.run(&Run(Command::FindAll), window, cx);
+            let tab = w.new_tab(Some("/a.txt".into()), Document::new("a foo foo"), None);
+            w.insert_tab(tab);
+            assert_eq!(w.tabs.len(), 1);
+        });
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| assert_eq!((w.selected(), w.match_count()), (vec![String::new()], 2)));
         for close in [false, true] {
             let (workspace, cx) = with(cx, "foo foo");
             workspace.update_in(cx, |w, window, cx| {
@@ -3869,6 +3919,37 @@ mod tests {
         });
         cx.run_until_parked();
         workspace.read_with(cx, |w, _| assert_eq!(w.goto_rows(), ["Two", "one"]));
+        // Enter before they're there takes the one you typed, unless you've done something since.
+        // If the box stays, it shows you the one it found.
+        for (name, more, closes, at) in [("one", "", true, 20), ("on", "e", false, 20), ("three", "", false, 0)] {
+            workspace.update_in(cx, |w, window, cx| {
+                w.goto = None;
+                w.tab_mut().document.set_selections(vec![Selection::cursor(0)]);
+                w.run(&Run(Command::GotoSymbol), window, cx);
+                w.typed(name);
+                w.run(&Run(Command::Newline), window, cx);
+                assert!(w.goto.is_some() && w.goto_rows().is_empty());
+                if !more.is_empty() { w.typed(more) }
+            });
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| {
+                assert_eq!((w.goto.is_none(), w.tab().document.newest()), (closes, at), "{name}{more}");
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn a_wide_sign_is_part_of_a_name(cx: &mut TestAppContext) {
+        let (workspace, cx) = with(cx, "one\ntwo\n");
+        workspace.update_in(cx, |w, window, cx| {
+            w.recent = ["＠notes.py", "＞cafe\u{301}.py", "：2.py"].map(|name| Path::new("/a").join(name)).to_vec();
+            for (typed, found) in [("＠notes", "＠notes.py"), ("＞caf\u{e9}", "＞cafe\u{301}.py"), ("：2", "：2.py"), ("＠notes:2", "＠notes.py"), (":2", "Line 2")] {
+                w.goto = None;
+                w.run(&Run(Command::Goto), window, cx);
+                w.typed(typed);
+                assert_eq!(w.goto_rows(), [found], "{typed}");
+            }
+        });
     }
 
     #[gpui::test]
@@ -3915,6 +3996,11 @@ mod tests {
             w.tab_mut().document.set_selections(vec![Selection::cursor(5), Selection { anchor: 6, head: 8 }, Selection::cursor(9)]);
             w.run(&Run(Command::Indent), window, cx);
             assert_eq!(w.text(), "abc\na   b   e   f");
+            // By what's drawn, where an accent has no place of its own and a tab has several.
+            w.tab_mut().document = Document::new("aX\ne\u{301}X\nb\tX");
+            w.tab_mut().document.set_selections([1, 6, 10].map(Selection::cursor).to_vec());
+            w.run(&Run(Command::Indent), window, cx);
+            assert_eq!(w.text(), "a   X\ne\u{301}   X\nb\t   X");
         });
     }
 
@@ -3934,7 +4020,14 @@ mod tests {
         let at = near(workspace.read_with(cx, |w, _| w.box_caret));
         click(cx, at);
         workspace.read_with(cx, |w, _| assert_eq!((w.goto_rows(), w.cursor().line), (vec!["Line 7".to_string()], 6)));
+        // A row that has changed since it was drawn isn't the one you clicked.
+        workspace.update_in(cx, |w, _, _| w.typed("1"));
+        click(cx, at + gpui::point(gpui::px(0.), gpui::px(30.)));
+        workspace.read_with(cx, |w, _| assert_eq!(w.goto_rows(), ["Line 51"]));
+        click(cx, at + gpui::point(gpui::px(0.), gpui::px(30.)));
+        workspace.read_with(cx, |w, _| assert_eq!((w.goto.is_none(), w.cursor().line), (true, 50)));
         workspace.update_in(cx, |w, window, cx| {
+            w.tab_mut().document.set_selections(vec![Selection::cursor(0)]);
             w.run(&Run(Command::Cancel), window, cx);
             w.rename = Some((Document::new("text"), (w.cursor(), w.tab().document.version())));
             cx.notify();
@@ -3953,6 +4046,14 @@ mod tests {
         });
         cx.run_until_parked();
         let at = workspace.read_with(cx, |w, _| w.caret + gpui::point(gpui::px(30.), gpui::px(look().line_height * 2.5)));
+        // Also if there's a newer list that isn't drawn yet, or that no longer has it.
+        workspace.update_in(cx, |w, window, cx| {
+            let drawn = w.popup.as_ref().unwrap().item(1).clone();
+            w.answered(Ask::Completion, json!([{ "label": "some" }, { "label": "sort" }]), window, cx);
+            w.take_completion(&drawn);
+            assert_eq!((w.text().starts_with("ssome text\n"), w.completions()), (true, vec!["some".to_string(), "sort".into()]));
+            w.answered(Ask::Completion, json!([{ "label": "sum" }, { "label": "some" }, { "label": "sort" }]), window, cx);
+        });
         click(cx, at);
         workspace.read_with(cx, |w, _| assert!(w.text().starts_with("sumsome text\n") && w.popup.is_none(), "{:?}", w.cursor()));
         assert_eq!(workspace.read_with(cx, |w, _| w.cursor()), Position { line: 0, utf16: 3 });
@@ -4059,6 +4160,28 @@ mod tests {
             workspace.read_with(cx, |w, _| assert_eq!(w.tabs.iter().filter(|tab| tab.path.as_ref() == Some(&files[1])).count(), 1, "{ticks}"));
             close(&workspace, cx);
         }
+        // If the save fails, the tab that was coming back still does, with its place in the file.
+        for ticks in 0..12 {
+            let (store, files) = session_with("one-tab-fails", 2);
+            std::fs::set_permissions(&files[1], std::os::unix::fs::PermissionsExt::from_mode(0o400)).unwrap();
+            let (workspace, cx) = cx.add_window_view(Workspace::new);
+            workspace.update_in(cx, |w, window, cx| w.restore(&store, vec![], window, cx));
+            while workspace.read_with(cx, |w, _| w.arriving.len() != 1) { assert!(cx.executor().tick()); }
+            workspace.update_in(cx, |w, window, cx| {
+                w.new_file();
+                w.typed("mine");
+                w.write(w.active, files[1].clone(), Over::Agreed(files::stamp(&files[1])), SystemTime::now(), window, cx);
+            });
+            for _ in 0..ticks { cx.executor().tick(); }
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_millis(300));
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| {
+                assert_eq!(w.tab_names(), ["0.txt", "1.txt", "untitled"], "{ticks}");
+                assert!(w.arriving.is_empty() && w.text() == "mine");
+            });
+            close(&workspace, cx);
+        }
         // Unsaved text that comes back for it gets a tab of its own.
         let (workspace, cx) = with(cx, "mine");
         workspace.update(cx, |w, _| {
@@ -4084,6 +4207,12 @@ mod tests {
         open(cx, &files[1]);
         open(cx, &link);
         workspace.read_with(cx, |w, _| assert_eq!((w.tab().path.as_ref(), w.tabs.len()), (Some(&files[0]), 4), "it's the same file"));
+        // An open file can become a link to another one, such as in another branch.
+        std::fs::remove_file(&files[1]).unwrap();
+        std::os::unix::fs::symlink(&files[0], &files[1]).unwrap();
+        workspace.update(cx, |w, cx| w.activate(1, cx));
+        open(cx, &files[1]);
+        workspace.read_with(cx, |w, _| assert_eq!((w.tab().path.as_ref(), w.tabs.len()), (Some(&files[0]), 4)));
         // Another program changes it. Asking the drive about that happens in the background, so
         // nothing is known yet right after pressing the keys.
         std::fs::write(&files[0], "theirs\n").unwrap();
@@ -4117,6 +4246,12 @@ mod tests {
             assert!(!w.may_close(window, cx));
         });
         assert!(cx.cx.update(crate::quit::may_quit));
+        // ⌘Q and the red button only give it a moment.
+        let long_ago = |w: &mut Workspace| w.tab_mut().save_began = w.tab().save_began.and_then(|began| began.checked_sub(Duration::from_secs(3)));
+        workspace.update_in(cx, |w, window, cx| {
+            long_ago(w);
+            assert!(w.may_close(window, cx));
+        });
         // If the session can't have the text either, it asks, and doesn't wait for the save.
         let allow = |mode: u32| std::fs::set_permissions(&store, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
         allow(0o500);
@@ -4127,10 +4262,14 @@ mod tests {
                 if back { while w.tab().document.is_modified() { w.run(&Run(Command::Undo), window, cx); } }
             });
             assert!(!cx.cx.update(crate::quit::may_quit) && cx.has_pending_prompt(), "{back}");
-            if !back { workspace.update(cx, |w, _| w.asking_to_close = false); }
+            workspace.update(cx, |w, _| w.asking_to_close = false);
         }
+        workspace.update_in(cx, |w, window, cx| {
+            w.run(&Run(Command::Quit), window, cx);
+            assert!(w.asking_to_close);
+        });
         allow(0o700);
-        for _ in 0..2 { cx.simulate_prompt_answer("Go Back"); }
+        for _ in 0..3 { cx.simulate_prompt_answer("Go Back"); }
         cx.run_until_parked();
         close(&workspace, cx);
         assert_eq!(Store::take(&store).unwrap().unwrap().read().0.tabs[0].unsaved, Some("mineold\n".into()));
@@ -4214,6 +4353,39 @@ mod tests {
     }
 
     #[gpui::test]
+    fn escape_goes_back_in_a_file_that_opened_behind_the_box(cx: &mut TestAppContext) {
+        let (store, files) = session_with("goto-escape", 1);
+        std::fs::write(&files[0], "line\n".repeat(500)).unwrap();
+        // It was left with the cursor at the start, but scrolled down.
+        let tab = SavedTab { path: Some(files[0].clone()), disk: None, unsaved: None, selections: vec![Selection::cursor(0)], scroll: (0., 2000.) };
+        Store::take(&store).unwrap().unwrap().write(&Session { tabs: vec![tab], ..Default::default() }, &[(1, 0)], 1).unwrap();
+        for from_session in [true, false] {
+            let (workspace, cx) = cx.add_window_view(Workspace::new);
+            workspace.update_in(cx, |w, window, cx| {
+                if from_session {
+                    w.restore(&store, vec![], window, cx);
+                } else {
+                    w.open_then(files[0].clone(), Then::GoTo(Position { line: 300, utf16: 0 }, None), window, cx);
+                }
+                w.run(&Run(Command::Goto), window, cx);
+                w.typed(":1");
+            });
+            cx.run_until_parked();
+            workspace.update_in(cx, |w, window, cx| {
+                assert!(w.goto.is_some() && w.tab().path.is_some());
+                assert_eq!((w.cursor().line, w.tab().scroll.1), (0, 0.), "it shows the first line");
+                w.run(&Run(Command::Cancel), window, cx);
+            });
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| {
+                let scroll = w.tab().scroll.1;
+                assert!(if from_session { scroll == 2000. } else { w.cursor().line == 300 && scroll > 2000. }, "{from_session} {scroll}");
+            });
+            close(&workspace, cx);
+        }
+    }
+
+    #[gpui::test]
     fn a_late_definition_doesnt_take_your_typing(cx: &mut TestAppContext) {
         let (_, files) = session_with("late-definition", 3);
         let (workspace, cx) = cx.add_window_view(Workspace::new);
@@ -4264,6 +4436,22 @@ mod tests {
                 w.mouse_up();
                 assert_eq!((w.active == 0, w.selected()), (goes, vec![if goes { "" } else { "ol" }.to_string()]));
             });
+        }
+        // The answer comes at once, but the file it's in doesn't. By then, you've closed this one.
+        for (command, names) in [(None, vec!["1.txt", "2.txt"]), (Some(Command::CloseTab), vec!["untitled"])] {
+            workspace.update_in(cx, |w, window, cx| {
+                while !w.nothing_open() { w.remove_tab(w.tab().id, cx); }
+                w.open(files[1].clone(), window, cx);
+            });
+            cx.run_until_parked();
+            workspace.update_in(cx, |w, window, cx| {
+                let at = json!({ "line": 1, "character": 0 });
+                let place = json!({ "uri": format!("file://{}", files[2].display()), "range": { "start": at, "end": at } });
+                w.answered(Ask::Definition, place, window, cx);
+                if let Some(command) = command { w.run(&Run(command), window, cx); }
+            });
+            cx.run_until_parked();
+            workspace.read_with(cx, |w, _| assert_eq!((w.tab_names(), w.cursor().line), (names.iter().map(|name| name.to_string()).collect(), command.is_none() as usize)));
         }
     }
 

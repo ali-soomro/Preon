@@ -20,10 +20,22 @@ pub(crate) struct Goto {
     symbols: Option<(Version, Vec<(String, usize)>)>,
     /// The version that's being looked through for them.
     collecting: Option<Version>,
+    /// The value of `Workspace::acts` when you pressed Enter before they were there.
+    entered: Option<u64>,
     rows: Vec<Row>,
     selected: usize,
     /// Where you were, to go back to if you change your mind.
-    before: (u64, Vec<Selection>, (f64, f64)),
+    before: Before,
+    /// You're being shown another place than that.
+    previewing: bool,
+}
+
+/// The tab, what's selected in it, how far it's scrolled, and whether it still has to scroll to
+/// the cursor.
+type Before = (u64, Vec<Selection>, (f64, f64), bool);
+
+fn place_in(tab: &Tab) -> Before {
+    (tab.id, tab.document.selections().to_vec(), tab.scroll, tab.reveal)
 }
 
 /// The tab, its text and its colours.
@@ -143,8 +155,7 @@ impl Workspace {
     pub(crate) fn open_goto(&mut self, start: &str, cx: &mut Context<Self>) {
         self.front = None;
         self.close_popups();
-        let tab = self.tab();
-        let before = (tab.id, tab.document.selections().to_vec(), tab.scroll);
+        let before = place_in(self.tab());
         let near = || self.tab().path.as_ref().or(self.recent.first()).and_then(|path| project(path));
         let root = self.folder.clone().or_else(near);
         let mut input = Document::new(start);
@@ -155,7 +166,7 @@ impl Workspace {
             found.map_or(String::new(), |shortcut| keymap::pretty(&shortcut.keys))
         };
         let commands = Command::ALL.iter().map(|(command, _)| (*command, command.title(), keys(*command))).collect();
-        self.goto = Some(Goto { input, folders: None, commands, root: root.clone(), files: self.recent.clone(), symbols: None, collecting: None, rows: vec![], selected: 0, before });
+        self.goto = Some(Goto { input, folders: None, commands, root: root.clone(), files: self.recent.clone(), symbols: None, collecting: None, entered: None, rows: vec![], selected: 0, before, previewing: false });
         self.update_goto();
         let Some(root) = root else { return };
         let listing = cx.background_spawn(async move { (list(&root, vec![], |_| true), root) });
@@ -180,7 +191,7 @@ impl Workspace {
         let goto = self.goto.as_ref().filter(|goto| goto.folders.is_none())?;
         let tab = self.tab();
         let colours = tab.colours.as_ref().filter(|_| tab.document.len() <= editor_syntax::MAX_BYTES)?;
-        if !plain(&goto.input.slice(0..goto.input.len())).starts_with('@') {
+        if !goto.input.slice(0..goto.input.len()).starts_with('@') {
             return None;
         }
         Some(colours.current().map(|(id, tree)| ((tab.id, tab.document.version(), id), colours.grammar, tree)))
@@ -202,6 +213,12 @@ impl Workspace {
                 let Some(goto) = this.goto.as_mut().filter(|goto| goto.collecting == Some(version)) else { return };
                 goto.symbols = Some((version, symbols));
                 this.update_goto();
+                let ready = this.symbols().is_some();
+                let Some(goto) = &mut this.goto else { return };
+                // The first one is shown already, so it only has to stay.
+                if ready && goto.entered.take() == Some(this.acts) && !goto.rows.is_empty() {
+                    this.goto = None;
+                }
                 cx.notify();
             })
             .ok();
@@ -216,14 +233,21 @@ impl Workspace {
         (*from == version).then_some(symbols)
     }
 
+    /// Whether it shows functions, but they aren't known yet.
+    fn is_finding_symbols(&self) -> bool {
+        self.wanted_symbols().is_some() && self.symbols().is_none()
+    }
+
     pub(crate) fn update_goto(&mut self) {
         let Some(goto) = &self.goto else { return };
-        let query = plain(&goto.input.slice(0..goto.input.len()));
+        // What it starts with is as you typed it. A file's name can begin with a wide ＠.
+        let query = goto.input.slice(0..goto.input.len());
         let tab = self.tab();
         let document = &tab.document;
         let mut rows: Vec<(i32, Row)> = vec![];
         if let Some(folders) = &goto.folders {
             let home = std::env::var("HOME").unwrap_or_default();
+            let query = plain(&query);
             for (i, folder) in folders.iter().enumerate() {
                 let shown = folder.to_string_lossy().replacen(&home, "~", 1);
                 let Some(score) = score(&query, &shown) else { continue };
@@ -232,15 +256,15 @@ impl Workspace {
                 rows.push((score, Row { title, detail: shown, target: Target::Folder(folder.clone()) }));
             }
             rows.push((i32::MIN, Row { title: "Open another folder…".into(), detail: String::new(), target: Target::Command(Command::OpenFolder) }));
-        } else if let Some(name) = query.strip_prefix('>') {
+        } else if let Some(name) = query.strip_prefix('>').map(plain) {
             for (i, (command, title, keys)) in goto.commands.iter().enumerate() {
-                let Some(score) = score(name, title) else { continue };
+                let Some(score) = score(&name, title) else { continue };
                 let score = if name.trim().is_empty() { -(i as i32) } else { score };
                 rows.push((score, Row { title: title.clone(), detail: keys.clone(), target: Target::Command(*command) }));
             }
-        } else if let Some(name) = query.strip_prefix('@') {
+        } else if let Some(name) = query.strip_prefix('@').map(plain) {
             // All of them, in the order of the file, until something is typed.
-            let score = |title: &str| if name.trim().is_empty() { Some(0) } else { score(name, title) };
+            let score = |title: &str| if name.trim().is_empty() { Some(0) } else { score(&name, title) };
             let mut found: Vec<_> = self.symbols().unwrap_or_default().iter().filter_map(|symbol| Some((score(&symbol.0)?, symbol))).collect();
             found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
             rows.extend(found.into_iter().take(MAX_ROWS).map(|(score, (title, at))| {
@@ -253,6 +277,7 @@ impl Workspace {
             rows.push((0, Row { title: format!("Line {line}"), detail: format!("of {}", document.line_count()), target }));
         } else if !query.starts_with(':') {
             let (name, line) = split_line(&query);
+            let name = plain(name);
             let root = goto.root.as_deref();
             for (i, file) in goto.files.iter().enumerate() {
                 // The file you're in comes last when you haven't typed anything.
@@ -261,7 +286,7 @@ impl Workspace {
                 let shown = inside.unwrap_or(file).to_string_lossy().into_owned();
                 // The long path of a recent file from elsewhere would match almost anything.
                 let searched = if inside.is_some() { shown.clone() } else { file.file_name().unwrap_or_default().to_string_lossy().into_owned() };
-                let Some(score) = score(name, &searched) else { continue };
+                let Some(score) = score(&name, &searched) else { continue };
                 let recent = self.recent.len().saturating_sub(i).min(20) as i32 * 10;
                 let score = if name.trim().is_empty() { -(i as i32) - if here { 1 << 20 } else { 0 } } else { score + recent };
                 let title = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -282,27 +307,27 @@ impl Workspace {
 
     /// Shows the selected line or function while you're still choosing.
     fn preview_goto(&mut self) {
-        let tab = &self.tabs[self.active];
+        let tab = &mut self.tabs[self.active];
         let Some(goto) = &mut self.goto else { return };
         // A file can open behind the box, in place of the empty tab.
         if tab.id != goto.before.0 {
-            goto.before = (tab.id, tab.document.selections().to_vec(), tab.scroll);
+            (goto.before, goto.previewing) = (place_in(tab), false);
         }
-        let (_, selections, scroll) = goto.before.clone();
         let target = match goto.rows.get(goto.selected) {
             Some(Row { target: Target::Offset(at), .. }) => Some(*at),
             _ => None,
         };
-        let tab = self.tab_mut();
         match target {
             Some(at) => {
+                goto.previewing = true;
                 tab.document.set_selections(vec![Selection::cursor(at.min(tab.document.len()))]);
                 tab.reveal = true;
             }
-            None if tab.document.selections() != selections => {
+            None if goto.previewing => {
+                goto.previewing = false;
+                let (_, selections, scroll, reveal) = goto.before.clone();
                 tab.document.set_selections(selections);
-                tab.scroll = scroll;
-                tab.reveal = false;
+                (tab.scroll, tab.reveal) = (scroll, reveal);
             }
             None => {}
         }
@@ -310,6 +335,7 @@ impl Workspace {
 
     /// Keys while the box is open. Returns whether the key was used.
     pub(crate) fn run_in_goto(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let finding = self.is_finding_symbols();
         let Some(goto) = &mut self.goto else { return false };
         let count = goto.rows.len();
         match command {
@@ -317,6 +343,7 @@ impl Workspace {
                 goto.selected = (goto.selected + if command == Command::Up { count - 1 } else { 1 }) % count;
                 self.preview_goto();
             }
+            Command::Newline if count == 0 && finding => goto.entered = Some(self.acts),
             Command::Newline => {
                 let selected = goto.selected;
                 self.accept_goto(selected, window, cx);
@@ -413,6 +440,7 @@ impl Workspace {
         let goto = self.goto.as_ref()?;
         let theme = &look().theme;
         let rows = goto.rows.iter().enumerate().map(|(index, row)| {
+            let clicked = row.clone();
             div()
                 .flex()
                 .gap_4()
@@ -424,11 +452,14 @@ impl Workspace {
                 .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(row.detail.clone()))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.accept_goto(index, window, cx);
+                    // The list can have changed since it was drawn.
+                    let index = this.goto.as_ref().and_then(|goto| goto.rows.iter().position(|row| *row == clicked));
+                    if let Some(index) = index {
+                        this.accept_goto(index, window, cx);
+                    }
                     cx.notify();
                 }))
         });
-        let waiting = self.wanted_symbols().is_some() && self.symbols().is_none();
         let place = goto.root.as_ref().map_or("Open a file or folder first".into(), |root| root.display().to_string());
         let hint = if goto.folders.is_some() { "Recent folders".into() } else { format!(":line   @function   >command   in {place}") };
         let list = div()
@@ -442,7 +473,7 @@ impl Workspace {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(render_box(&goto.input, true, &cx.entity()).overflow_hidden())
             .children(rows)
-            .children(goto.rows.is_empty().then(|| div().px_2().py_1().child(if waiting { "Looking for functions…" } else { "Nothing matches" })))
+            .children(goto.rows.is_empty().then(|| div().px_2().py_1().child(if self.is_finding_symbols() { "Looking for functions…" } else { "Nothing matches" })))
             .child(div().px_2().pt_2().overflow_hidden().whitespace_nowrap().child(hint));
         Some(div().absolute().top_0().left_0().right_0().flex().justify_center().child(list))
     }

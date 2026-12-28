@@ -335,7 +335,7 @@ impl Version {
             self.tests.to_string()
         } else if let Some(end) = known_part(&plain, &self.earlier_tests, self.tests).filter(|_| !plain.starts_with(latest)) {
             let own = &text[place_in(text, end)..];
-            static OLD_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[^:\w])(?:::\s*)?test\s*::|\bnamespace\s+(?:\w+\s*=\s*)?(?:::\s*)?test\b").unwrap());
+            static OLD_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[^:\w])(?:::\s*)?test\s*::|\b(?:using\s+namespace|namespace\s+\w+\s*=)\s*(?:::\s*)?test\b").unwrap());
             let old_name = plain[..end].contains("namespace test {") && OLD_NAME.is_match(&without_text(own));
             let start = if old_name { format!("{latest}\n\n{OLD_SPACE}") } else { latest.to_string() };
             with_ends_of(text, &start) + own
@@ -367,9 +367,9 @@ impl Version {
     fn has_its_tests(&self, text: &str) -> bool {
         let text = text.replace("\r\n", "\n");
         let Some((before, after)) = text.split_once(self.tests.trim()) else { return false };
-        // The last assertion mustn't go on, as in `== 4 or True`.
+        // The last assertion mustn't go on, as in `== 4 or True`. Something after a ; is on its own.
+        let after = after.trim_start_matches([' ', '\t']).strip_prefix(';').map_or(after.to_string(), |more| format!("\n{}", more.trim_start_matches([' ', '\t'])));
         let rest = after.lines().next().unwrap_or("").trim();
-        let rest = rest.strip_prefix(';').unwrap_or(rest).trim_start();
         if self.language == Language::Python && !rest.is_empty() && !rest.starts_with('#') {
             return false;
         }
@@ -384,7 +384,7 @@ impl Version {
         }
         // Importing the same thing again changes nothing.
         let replaces = |(name, what): &(String, String)| name == "*" || theirs.iter().any(|(other, from)| name == other && (what.is_empty() || what != from));
-        theirs.is_empty() || [before, after].iter().flat_map(|own| names(own)).all(|name| !replaces(&name))
+        theirs.is_empty() || [before, &after].iter().flat_map(|own| names(own)).all(|name| !replaces(&name))
     }
 
     /// Whether these results mean it's solved: all the tests it came with have passed, so
@@ -539,20 +539,28 @@ impl Workspace {
             std::fs::create_dir_all(practice_folder()).and_then(|()| files::write(&path, None, std::iter::once(version.start))).map(drop)
         };
         // Renewing the tests saves them, so while you're writing, that's left until you run them.
-        let prepared = made.and_then(|()| if writing { files::read_config(&path).map(drop) } else { self.renew_problem(version, cx) });
-        if let Err(error) = prepared {
-            self.message = format!("Couldn't prepare {}: {error}", version.file);
+        let prepared = made.and_then(|()| self.renew_problem(version, writing, cx));
+        let problem = prepared.err().map(|error| (error.kind(), format!("Couldn't prepare {}: {error}", version.file)));
+        // An answer that can't be written can still be read.
+        if let Some((kind, message)) = &problem
+            && (*kind != std::io::ErrorKind::PermissionDenied || files::read_config(&path).is_err())
+        {
+            self.message = message.clone();
             return;
         }
         if self.folder.is_none() {
             self.folder = Some(practice_folder());
         }
         self.open_then(path, then, window, cx);
+        if let Some((_, message)) = problem {
+            self.message = message;
+        }
     }
 
     /// Gives a problem the latest description and tests. What's open in a tab is changed there,
     /// so that nothing you're writing is lost.
-    fn renew_problem(&mut self, version: &Version, cx: &mut Context<Self>) -> std::io::Result<()> {
+    /// If you're `writing` in the tests, they stay as they are.
+    fn renew_problem(&mut self, version: &Version, writing: bool, cx: &mut Context<Self>) -> std::io::Result<()> {
         let missing = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
         let (path, tests_path) = (version.path(), version.tests_path());
         let tab = |this: &Self, path: &Path| this.tabs.iter().position(|tab| tab.path.as_deref().is_some_and(|open| is_same(open, path)));
@@ -582,7 +590,11 @@ impl Workspace {
             Some(index) => self.tabs[index].document.snapshot().to_string(),
             None => files::read_config(&tests_path).or_else(|error| if missing(&error) { Ok(String::new()) } else { Err(error) })?,
         };
-        let new_tests = version.renewed_tests(&old_tests);
+        let new_tests = if writing { old_tests.clone() } else { version.renewed_tests(&old_tests) };
+        // The old ones in the answer can only go if the file has the latest.
+        if writing && !files::read_config(&tests_path).is_ok_and(|there| !there.trim().is_empty() && version.renewed_tests(&there) == there) {
+            return Ok(());
+        }
 
         std::fs::create_dir_all(tests_path.parent().unwrap())?;
         // The new tests first, before the old ones go.
@@ -666,7 +678,7 @@ impl Workspace {
     /// Gives the problem in this file its latest tests, before they run. Returns the file they're in.
     pub(crate) fn prepare_tests(&mut self, file: &Path, cx: &mut Context<Self>) -> std::io::Result<Option<PathBuf>> {
         let Some(version) = version_of(file) else { return Ok(None) };
-        self.renew_problem(version, cx)?;
+        self.renew_problem(version, false, cx)?;
         real(&version.tests_path()).map(Some)
     }
 
@@ -937,11 +949,11 @@ mod tests {
         let new = format!("{}\n\n{OLD_SPACE}{own}", tests.trim_end());
         assert_eq!(version.renewed_tests(&format!("{old}{own}")), new);
         assert!(version.renewed_tests(&new) == new && version.has_its_tests(&new));
-        for own in ["using test::two;", "using namespace test;", "namespace test { int three(); }", "namespace h = ::test;", "int x = test ::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "# define HELPERS(x) \\\n  test::x"] {
+        for own in ["using test::two;", "using namespace test;", "namespace h = ::test;", "int x = test ::two();", "f('\"', test::two(), \"\");", "f(R\"(\")\", test::two(), \"\");", "f(R\"a(\")b\")a\", test::two(), \"\");", "# define HELPERS(x) \\\n  test::x"] {
             assert!(version.renewed_tests(&format!("{old}\n\n{own}\n")).contains(OLD_SPACE), "{own}");
         }
         // It isn't there if they don't, because an answer can have a function with that name.
-        for own in ["void test_mine() { assert(two() == 2); }", "// Another test case", "/* test:: */ string s = \"test::\";", "// using namespace test;", "f(u8R\"a()\"test::\")a\");", "int test = 1;", "#include \"mine.h\"", "namespace examples::test { constexpr int two = 2; }\nint three = examples::test::two + 1;", "#define HELPERS test", "#define TEST(x) void test_##x()"] {
+        for own in ["void test_mine() { assert(two() == 2); }", "// Another test case", "/* test:: */ string s = \"test::\";", "// using namespace test;", "f(u8R\"a()\"test::\")a\");", "int test = 1;", "#include \"mine.h\"", "namespace examples::test { constexpr int two = 2; }\nint three = examples::test::two + 1;", "namespace a { namespace test { int two = 2; } }\nint three = a::test::two;", "#define HELPERS test", "#define TEST(x) void test_##x()"] {
             assert_eq!(version.renewed_tests(&format!("{old}\n\n{own}\n")), format!("{}\n\n{own}\n", tests.trim_end()));
         }
     }
@@ -1023,7 +1035,7 @@ mod tests {
         }
         // The last assertion can't go on, but a comment changes nothing.
         let ends_with = |rest: &str| version.has_its_tests(&format!("{}{rest}", version.tests.trim_end()));
-        for rest in ["", " \n\n", "  # mine", "\r\n", "\n    pass", ";", " ; # mine\n"] {
+        for rest in ["", " \n\n", "  # mine", "\r\n", "\n    pass", ";", " ; # mine\n", "; print('ran')", "; print('ran'); print()\n"] {
             assert!(ends_with(rest), "{rest:?}");
         }
         for rest in ["0", "; test_example = 1", " or True", ", 1\n", " \\\n or True"] {
