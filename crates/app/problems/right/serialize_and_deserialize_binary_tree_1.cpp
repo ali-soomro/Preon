@@ -23,7 +23,7 @@ struct TreeNode {
     TreeNode(int val = 0, TreeNode* left = nullptr, TreeNode* right = nullptr) : val(val), left(left), right(right) {}
 };
 
-int read = 0;
+int position = 0;
 
 string serialize(TreeNode* root) {
     if (!root) return "#,";
@@ -31,9 +31,9 @@ string serialize(TreeNode* root) {
 }
 
 TreeNode* build(const string& text) {
-    size_t comma = text.find(',', read);
-    string item = text.substr(read, comma - read);
-    read = comma + 1;
+    size_t comma = text.find(',', position);
+    string item = text.substr(position, comma - position);
+    position = comma + 1;
     if (item == "#") return nullptr;
     TreeNode* node = new TreeNode(stoi(item));
     node->left = build(text);
@@ -42,7 +42,7 @@ TreeNode* build(const string& text) {
 }
 
 TreeNode* deserialize(string text) {
-    read = 0;
+    position = 0;
     return build(text);
 }
 

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <functional>
 #include <queue>
 #include <string>
 #include <unordered_map>

@@ -33,7 +33,7 @@ jobs:
           fetch-depth: 2
       - id: parts
         run: |
-          parts='{"name": "Everything else", "run": "cargo test --release --workspace -- --skip every_problem"}'
+          parts='{"name": "Everything else", "on": "macos-26", "run": "cargo test --release --workspace -- --skip every_problem"}'
           practice=1
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             # 0 if nothing here has changed, 1 if something has. File names are never shown or
@@ -45,9 +45,10 @@ jobs:
           # Anything else means that it couldn't tell. Then nothing runs, instead of too little.
           [ "$practice" -le 1 ]
           if [ "$practice" = 1 ]; then
-            # In thirds, so that they finish sooner.
+            # In thirds, so that they finish sooner. On Linux, because GitHub often has no Mac to
+            # spare, and these don't open any windows.
             for part in 0 1 2; do
-              parts="$parts, {\"name\": \"Practice problems $((part + 1))\", \"run\": \"cargo test --release -p editor --lib -- every_problem\", \"part\": \"$part/3\"}"
+              parts="$parts, {\"name\": \"Practice problems $((part + 1))\", \"on\": \"ubuntu-24.04\", \"run\": \"cargo test --release -p editor --lib -- every_problem\", \"part\": \"$part/3\"}"
             done
           fi
           echo "parts=[$parts]" | tee -a "$GITHUB_OUTPUT"
@@ -60,7 +61,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.parts) }}
     name: ${{ matrix.name }}
-    runs-on: macos-26
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,7 +75,14 @@ jobs:
           key: ${{ runner.os }}-${{ env.RUST }}-${{ matrix.name }}-${{ hashFiles('Cargo.lock') }}
       - name: Install Rust
         run: rustup toolchain install $RUST --profile minimal && rustup default $RUST
+      # The one that comes with Ubuntu is older, and stops deep recursion sooner.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: runner.os == 'Linux'
+        with:
+          python-version: "3.15"
+      # The practice problems don't use them.
       - name: Install the Python language server and formatter
+        if: runner.os == 'macOS'
         working-directory: ${{ runner.temp }}
         run: |
           npm install --prefix ~/.local/share/preon/servers pyright@1.1.414
