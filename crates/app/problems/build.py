@@ -369,7 +369,9 @@ def cpp_file(p, info, answer):
         notes.append("Some numbers are nearly as big as their type allows, so mind overflow along the way. The result always fits.")
     first, *rest = info["about"].split("\n")
     info["about"] = "\n".join([" ".join([first, *notes]), *rest])
-    parts = [description(info, "//", info["stem"], "cpp"), cpp.INCLUDES, cpp.STRUCTS.get(p["uses"], "").strip("\n"), MORE[p["slug"]]["before"], answer]
+    # Some compilers' other headers happen to include it, but not all.
+    includes = cpp.INCLUDES.replace("#include <queue>", "#include <functional>\n#include <queue>") if "function<" in given(p) else cpp.INCLUDES
+    parts = [description(info, "//", info["stem"], "cpp"), includes, cpp.STRUCTS.get(p["uses"], "").strip("\n"), MORE[p["slug"]]["before"], answer]
     return "\n\n".join(part for part in parts if part) + "\n"
 
 ABOUT = "Tests for {stem}.{extension}. Press Cmd+B in either file to run them.", "You can add your own at the end. They're kept when these change."

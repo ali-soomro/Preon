@@ -1119,7 +1119,9 @@ impl Job {
         let (mut printed, mut errors) = (String::new(), String::new());
         let program = PathBuf::from(command.get_program());
         let names = if cfg!(target_os = "macos") { "symbolize=0" } else { "symbolize=1" };
-        command.env("ASAN_OPTIONS", names).env("UBSAN_OPTIONS", format!("{names}:print_stacktrace=1"));
+        // On Linux, it also looks for memory that's never freed, which is fine in a practice answer.
+        let leaks = if cfg!(target_os = "macos") { "" } else { ":detect_leaks=0" };
+        command.env("ASAN_OPTIONS", format!("{names}{leaks}")).env("UBSAN_OPTIONS", format!("{names}:print_stacktrace=1"));
         let ended = self.watch(command.env("EDITOR_TEST_MARKER", marker), limit, |line, kind| {
             match event(&line, marker) {
                 Some(event) => problem = Some(event),
